@@ -14,7 +14,6 @@ def active_tokens():
     return APIToken.objects.filter(
         Q(expired_at__isnull=True) | Q(expired_at__gt=timezone.now()),
         is_active=True,
-        is_service=False,
         user__is_active=True,
     )
 

@@ -11,7 +11,6 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from zxcvbn import zxcvbn
 
 # Django imports
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
@@ -28,11 +27,12 @@ from plane.license.models import Instance
 from plane.db.models import User
 from plane.license.utils.instance_value import get_configuration_value
 from plane.authentication.utils.host import base_host
+from plane.authentication.utils.password import is_password_strong
 from plane.authentication.adapter.error import (
     AuthenticationException,
     AUTHENTICATION_ERROR_CODES,
 )
-from plane.authentication.rate_limit import AuthenticationThrottle
+from plane.authentication.rate_limit import AuthenticationThrottle, throttle_auth_redirect
 
 
 def generate_password_token(user):
@@ -97,13 +97,14 @@ class ForgotPasswordEndpoint(APIView):
 
 
 class ResetPasswordEndpoint(View):
+    @throttle_auth_redirect(is_app=True)
     def post(self, request, uidb64, token):
         try:
             # Decode the id from the uidb64
             try:
                 id = smart_str(urlsafe_base64_decode(uidb64))
                 user = User.objects.get(id=id)
-            except (ValueError, User.DoesNotExist):
+            except (ValueError, ValidationError, User.DoesNotExist):
                 exc = AuthenticationException(
                     error_code=AUTHENTICATION_ERROR_CODES["INVALID_PASSWORD_TOKEN"],
                     error_message="INVALID_PASSWORD_TOKEN",
@@ -142,8 +143,7 @@ class ResetPasswordEndpoint(View):
                 return HttpResponseRedirect(url)
 
             # Check the password complexity
-            results = zxcvbn(password)
-            if results["score"] < 3:
+            if not is_password_strong(password):
                 exc = AuthenticationException(
                     error_code=AUTHENTICATION_ERROR_CODES["PASSWORD_TOO_WEAK"],
                     error_message="PASSWORD_TOO_WEAK",
@@ -157,6 +157,8 @@ class ResetPasswordEndpoint(View):
             # set_password also hashes the password that the user will get
             user.set_password(password)
             user.is_password_autoset = False
+            # The reset link is only sent to the account's mailbox
+            user.is_email_verified = True
             user.save()
 
             url = urljoin(

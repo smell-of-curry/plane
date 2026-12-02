@@ -8,10 +8,12 @@ import { useState } from "react";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
 import { observer } from "mobx-react";
-import { RotateCcw, Trash2 } from "lucide-react";
-import { Button } from "@plane/ui";
+import { RestoreOutline as RotateCcw, DeleteOutline as Trash2 } from "@makeplane/propel/icons";
+import { Button } from "@makeplane/propel/components/button";
 import { RecentlyDeletedService } from "@/services/recently-deleted.service";
 import type { DeletedItem } from "@/services/recently-deleted.service";
+import { AppSidebarToggleButton } from "@/components/sidebar/sidebar-toggle-button";
+import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { useUser } from "@/hooks/store/user";
 
 const service = new RecentlyDeletedService();
@@ -39,6 +41,7 @@ function errorMessage(error: unknown): string {
 
 function RecentlyDeletedPage() {
   const { workspaceSlug } = useParams();
+  const { sidebarCollapsed } = useAppTheme();
   const { data: currentUser } = useUser();
   const workspace = String(workspaceSlug);
   const [type, setType] = useState("");
@@ -70,6 +73,7 @@ function RecentlyDeletedPage() {
     <div className="h-full overflow-y-auto p-6 md:p-10">
       <div className="mx-auto max-w-5xl space-y-6">
         <div className="flex items-center gap-3">
+          {sidebarCollapsed && <AppSidebarToggleButton />}
           <Trash2 className="size-6 text-secondary" />
           <h1 className="text-24 font-semibold">Recently Deleted</h1>
         </div>
@@ -102,9 +106,7 @@ function RecentlyDeletedPage() {
               </option>
             ))}
           </select>
-          <Button variant="neutral-primary" size="sm" onClick={() => void mutate()}>
-            Refresh
-          </Button>
+          <Button stretch="auto" variant="secondary" size="sm" onClick={() => void mutate()} label="Refresh" />
         </div>
         {message && (
           <p role="status" className="text-14 text-primary">
@@ -148,40 +150,42 @@ function RecentlyDeletedPage() {
                   )}
                 </div>
                 <Button
-                  variant="neutral-primary"
+                  stretch="auto"
+                  variant="secondary"
                   size="sm"
                   disabled={restoring !== null || !item.can_restore}
                   onClick={() => void restore(item)}
-                >
-                  <RotateCcw className="mr-1 size-3.5" />
-                  {restoring === `${item.type}:${item.id}`
-                    ? "Restoring…"
-                    : item.can_restore
-                      ? "Restore"
-                      : "Needs recovery"}
-                </Button>
+                  label={
+                    restoring === `${item.type}:${item.id}`
+                      ? "Restoring…"
+                      : item.can_restore
+                        ? "Restore"
+                        : "Needs recovery"
+                  }
+                  icon={<RotateCcw className="mr-1 size-3.5" />}
+                />
               </li>
             ))}
           </ul>
         )}
         <div className="flex items-center justify-end gap-3">
           <Button
-            variant="neutral-primary"
+            stretch="auto"
+            variant="secondary"
             size="sm"
             disabled={offset === 0 || isLoading || restoring !== null}
             onClick={() => setOffset(Math.max(0, offset - 50))}
-          >
-            Previous
-          </Button>
+            label="Previous"
+          />
           <span className="text-13 text-secondary">Page {Math.floor(offset / 50) + 1}</span>
           <Button
-            variant="neutral-primary"
+            stretch="auto"
+            variant="secondary"
             size="sm"
             disabled={!data?.has_more || isLoading || restoring !== null}
             onClick={() => setOffset(offset + 50)}
-          >
-            Next
-          </Button>
+            label="Next"
+          />
         </div>
       </div>
     </div>

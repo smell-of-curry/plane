@@ -210,6 +210,12 @@ export const coreRoutes: RouteConfigEntry[] = [
               "./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/pages/(list)/page.tsx"
             ),
           ]),
+          // Project design boards
+          route(
+            ":workspaceSlug/projects/:projectId/boards/:boardId?",
+            "./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/boards/page.tsx"
+          ),
+
           // Intake list
           layout("./(all)/[workspaceSlug]/(projects)/projects/(detail)/[projectId]/intake/layout.tsx", [
             route(
