@@ -24,7 +24,7 @@ import { isAxiosError } from "axios";
 import { getFileURL } from "@plane/utils";
 import { boardService } from "./service";
 import type { Board, BoardDetail, BoardItem, ItemInput, Point, Rect } from "./service";
-import { fitItems, initialCamera, strokeBounds, worldPoint, zoomAt } from "./geometry";
+import { fitItems, initialCamera, placeCard, strokeBounds, worldPoint, zoomAt } from "./geometry";
 import type { Camera } from "./geometry";
 import type { BoardForm } from "./board-dialog";
 import { errorMessage, noteColors } from "./board-dialog";
@@ -132,9 +132,8 @@ export function BoardCanvas({
   }
 
   function place(width: number, height: number): Rect {
-    const [x, y] = worldPoint(center(), camera);
-    const offset = (board.items.length % 5) * 12;
-    return { x: Math.round(x - width / 2 + offset), y: Math.round(y - height / 2 + offset), width, height };
+    const el = viewport.current;
+    return placeCard(board.items, camera, [el?.clientWidth ?? 600, el?.clientHeight ?? 400], width, height);
   }
 
   async function insert(item: ItemInput) {

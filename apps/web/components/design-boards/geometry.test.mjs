@@ -5,7 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fitItems, initialCamera, strokeBounds, worldPoint, zoomAt } from "./geometry.ts";
+import { fitItems, initialCamera, placeCard, strokeBounds, worldPoint, zoomAt } from "./geometry.ts";
 
 test("zoom keeps the world point under the cursor fixed after panning", () => {
   const camera = { x: -220, y: 190, zoom: 1.5 };
@@ -45,4 +45,12 @@ test("strokes store local coordinates and retain their original position and dim
       [0, 80],
     ]).width >= 1
   );
+});
+
+test("a newly added note leaves existing notes visible when the viewport has room", () => {
+  const viewport = [1000, 650];
+  const first = placeCard([], initialCamera, viewport, 200, 160);
+  const next = placeCard([first], initialCamera, viewport, 200, 160);
+  assert.ok(next.x >= first.x + first.width);
+  assert.ok(next.x + next.width <= viewport[0]);
 });

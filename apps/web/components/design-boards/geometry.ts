@@ -32,6 +32,49 @@ export function fitItems(items: Rect[], width: number, height: number): Camera {
     zoom: fit,
   };
 }
+/** Prefer an empty patch near the viewport center. A full viewport still accepts cards. */
+export function placeCard(items: Rect[], camera: Camera, viewport: Point, width: number, height: number): Rect {
+  const [cx, cy] = worldPoint([viewport[0] / 2, viewport[1] / 2], camera);
+  const center = { x: Math.round(cx - width / 2), y: Math.round(cy - height / 2), width, height };
+  const padding = 16;
+  const offsets = [
+    [0, 0],
+    [1, 0],
+    [-1, 0],
+    [0, 1],
+    [0, -1],
+    [1, 1],
+    [-1, 1],
+    [1, -1],
+    [-1, -1],
+  ];
+  for (const [dx, dy] of offsets) {
+    const x = center.x + dx * (width + padding);
+    const y = center.y + dy * (height + padding);
+    const left = x * camera.zoom + camera.x;
+    const top = y * camera.zoom + camera.y;
+    if (
+      left < 8 ||
+      top < 55 ||
+      left + width * camera.zoom > viewport[0] - 8 ||
+      top + height * camera.zoom > viewport[1] - 45
+    )
+      continue;
+    if (
+      items.every(
+        (item) =>
+          x + width + padding <= item.x ||
+          item.x + item.width + padding <= x ||
+          y + height + padding <= item.y ||
+          item.y + item.height + padding <= y
+      )
+    )
+      return { ...center, x, y };
+  }
+  const offset = (items.length % 5) * 12;
+  return { ...center, x: center.x + offset, y: center.y + offset };
+}
+
 export function strokeBounds(path: Point[]): Rect & { points: Point[] } {
   const xs = path.map(([x]) => x);
   const ys = path.map(([, y]) => y);
