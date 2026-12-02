@@ -7,16 +7,21 @@
 import { useState } from "react";
 import { observer } from "mobx-react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
-import { Download, Folder, FolderPlus } from "lucide-react";
+import {
+  DownloadOutline as Download,
+  FolderOutline as Folder,
+  CreateFolderOutline as FolderPlus,
+} from "@makeplane/propel/icons";
 // constants
 import { EPageAccess } from "@plane/constants";
 // plane types
-import { Button } from "@plane/propel/button";
-import { PageIcon } from "@plane/propel/icons";
-import { TOAST_TYPE, setToast } from "@plane/propel/toast";
+import { Button } from "@makeplane/propel/components/button";
+import { PagesOutline } from "@makeplane/propel/icons";
+import { setToast } from "@plane/blocks/toast";
 import type { TPage } from "@plane/types";
 // plane ui
-import { Breadcrumbs, Header } from "@plane/ui";
+import { Breadcrumbs } from "@plane/blocks/breadcrumb";
+import { Header } from "@plane/blocks/layout";
 import { getPageName } from "@plane/utils";
 // helpers
 import { BreadcrumbLink } from "@/components/common/breadcrumb-link";
@@ -26,6 +31,7 @@ import { FolderNameModal } from "@/components/pages/modals/folder-name-modal";
 import { useProject } from "@/hooks/store/use-project";
 // plane web imports
 import { CommonProjectBreadcrumbs } from "@/components/breadcrumbs/common";
+import { useProjectCrumbProps } from "@/components/breadcrumbs/use-project-crumb-props";
 import { EPageStoreType, usePageStore } from "@/hooks/store";
 
 export const PagesListHeader = observer(function PagesListHeader() {
@@ -37,6 +43,7 @@ export const PagesListHeader = observer(function PagesListHeader() {
   // router
   const router = useRouter();
   const { workspaceSlug, projectId } = useParams();
+  const projectCrumb = useProjectCrumbProps(workspaceSlug?.toString(), projectId?.toString());
   const searchParams = useSearchParams();
   const pageType = searchParams.get("type") || "public";
   const folderId = searchParams.get("folder");
@@ -79,7 +86,7 @@ export const PagesListHeader = observer(function PagesListHeader() {
       })
       .catch((err) => {
         setToast({
-          type: TOAST_TYPE.ERROR,
+          type: "error",
           title: "Error!",
           message: err?.error || err?.data?.error || "Page could not be created. Please try again.",
         });
@@ -96,7 +103,7 @@ export const PagesListHeader = observer(function PagesListHeader() {
     })
       .then(() => {
         setToast({
-          type: TOAST_TYPE.SUCCESS,
+          type: "success",
           title: "Success!",
           message: "Folder created.",
         });
@@ -104,7 +111,7 @@ export const PagesListHeader = observer(function PagesListHeader() {
       })
       .catch((err) => {
         setToast({
-          type: TOAST_TYPE.ERROR,
+          type: "error",
           title: "Error!",
           message: err?.error || err?.data?.error || "Folder could not be created. Please try again.",
         });
@@ -124,13 +131,17 @@ export const PagesListHeader = observer(function PagesListHeader() {
       />
       <Header.LeftItem>
         <Breadcrumbs isLoading={loader === "init-loader"}>
-          <CommonProjectBreadcrumbs workspaceSlug={workspaceSlug?.toString()} projectId={projectId?.toString()} />
+          <CommonProjectBreadcrumbs
+            workspaceSlug={workspaceSlug?.toString()}
+            projectId={projectId?.toString()}
+            {...projectCrumb}
+          />
           <Breadcrumbs.Item
             component={
               <BreadcrumbLink
                 label="Pages"
                 href={pagesHref}
-                icon={<PageIcon className="h-4 w-4 text-tertiary" />}
+                icon={<PagesOutline className="h-4 w-4 text-tertiary" />}
                 isLast={!folderCrumbs.length}
               />
             }
@@ -156,10 +167,10 @@ export const PagesListHeader = observer(function PagesListHeader() {
         <Header.RightItem>
           {folderId && (
             <Button
+              stretch="auto"
               variant="secondary"
               size="lg"
               loading={isDownloadingFolder}
-              className="flex items-center gap-1"
               onClick={() => {
                 setIsDownloadingFolder(true);
                 void downloadFolderAsText({
@@ -169,26 +180,29 @@ export const PagesListHeader = observer(function PagesListHeader() {
                   folderName: folderCrumbs.at(-1)?.name || "folder",
                 }).finally(() => setIsDownloadingFolder(false));
               }}
-            >
-              <Download className="h-4 w-4" />
-              Download folder
-            </Button>
+              label="Download folder"
+              icon={<Download className="h-4 w-4" />}
+            />
           )}
           {canCurrentUserCreatePage && pageType !== "archived" && (
             <>
               <Button
+                stretch="auto"
                 variant="secondary"
                 size="lg"
                 onClick={() => setFolderModalOpen(true)}
                 loading={isCreatingFolder}
-                className="flex items-center gap-1"
-              >
-                <FolderPlus className="h-4 w-4" />
-                {isCreatingFolder ? "Adding" : "Add folder"}
-              </Button>
-              <Button variant="primary" size="lg" onClick={handleCreatePage} loading={isCreatingPage}>
-                {isCreatingPage ? "Adding" : "Add page"}
-              </Button>
+                label={isCreatingFolder ? "Adding" : "Add folder"}
+                icon={<FolderPlus className="h-4 w-4" />}
+              />
+              <Button
+                stretch="auto"
+                variant="primary"
+                size="lg"
+                onClick={handleCreatePage}
+                loading={isCreatingPage}
+                label={isCreatingPage ? "Adding" : "Add page"}
+              />
             </>
           )}
         </Header.RightItem>
