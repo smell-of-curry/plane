@@ -17,6 +17,8 @@ test("workspace URLs round-trip, with project IDs and message anchors preserved"
     "/browse/ABC-7/",
     "/settings/members/",
     "/projects/p/boards/?board=b",
+    "/projects/p/pages/?folder=parent",
+    "/projects/p/pages/child/#outline",
   ]) {
     assert.equal(clean("/studio" + suffix), suffix);
     assert.equal(clean(origin + "/studio" + suffix), origin + suffix);

@@ -106,6 +106,7 @@ export function sidebarRows(index: TTeamIndex, kind: "people" | "groups"): Sideb
     });
   }
   if (kind === "people") {
+    const pins = new Set(sidebar?.pins);
     const contacts = people
       .filter((person) => !seen.has(person.id))
       .sort(
@@ -118,7 +119,7 @@ export function sidebarRows(index: TTeamIndex, kind: "people" | "groups"): Sideb
         id: person.id,
         label: person.name,
         avatar: person.avatar,
-        pinned: sidebar?.pins.includes(person.id) ?? false,
+        pinned: pins.has(person.id),
       });
     }
   }

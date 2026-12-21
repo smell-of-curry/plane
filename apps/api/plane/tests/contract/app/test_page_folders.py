@@ -4,12 +4,11 @@
 
 """Contract tests for project page folders (PokeBedrock fork)."""
 
-from uuid import uuid4
 
 import pytest
 from rest_framework import status
 
-from plane.db.models import Page, Project, ProjectMember, ProjectPage, Workspace, WorkspaceMember, User
+from plane.db.models import Page, Project, ProjectMember, ProjectPage
 
 
 @pytest.fixture
@@ -66,6 +65,20 @@ class TestPageFolders:
         assert child_list.status_code == status.HTTP_200_OK
         child_ids = {row["id"] for row in child_list.data}
         assert page_res.data["id"] in child_ids
+
+    def test_same_owner_folder_archive_restores_the_nested_page(self, session_client, workspace, project, create_user):
+        folder = Page.objects.create(workspace=workspace, name="Work", owned_by=create_user, node_type=Page.FOLDER_NODE)
+        page = Page.objects.create(workspace=workspace, name="Draft", owned_by=create_user, parent=folder)
+        for entry in (folder, page):
+            ProjectPage.objects.create(project=project, page=entry, workspace=workspace)
+        url = archive_url(workspace.slug, project.id, folder.id)
+        assert session_client.post(url).status_code == status.HTTP_200_OK
+        page.refresh_from_db()
+        assert page.archived_at
+        assert session_client.delete(url).status_code == status.HTTP_204_NO_CONTENT
+        page.refresh_from_db()
+        assert page.archived_at is None
+        assert page.parent_id == folder.id
 
     def test_reject_page_as_parent(self, session_client, workspace, project):
         page_res = session_client.post(

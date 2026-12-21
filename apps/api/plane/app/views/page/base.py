@@ -8,7 +8,7 @@ from datetime import datetime
 from django.core.serializers.json import DjangoJSONEncoder
 
 # Django imports
-from django.db import connection
+from django.db import connection, transaction
 from django.db.models import (
     Exists,
     OuterRef,
@@ -58,20 +58,30 @@ from plane.bgtasks.copy_s3_object import copy_s3_objects_of_description_and_asse
 from plane.app.permissions import ProjectPagePermission
 
 
-def unarchive_archive_page_and_descendants(page_id, archived_at):
-    # Your SQL query
-    sql = """
-    WITH RECURSIVE descendants AS (
-        SELECT id FROM pages WHERE id = %s
-        UNION ALL
-        SELECT pages.id FROM pages, descendants WHERE pages.parent_id = descendants.id
-    )
-    UPDATE pages SET archived_at = %s WHERE id IN (SELECT id FROM descendants);
-    """
-
-    # Execute the SQL query
-    with connection.cursor() as cursor:
-        cursor.execute(sql, [page_id, archived_at])
+def page_tree_for_archive(page, project_id, user):
+    """Return this project's affected rows or reject the entire folder change."""
+    if page.node_type != Page.FOLDER_NODE:
+        return {page.pk}
+    admin = ProjectMember.objects.filter(
+        workspace_id=page.workspace_id, project_id=project_id, member=user, role=ROLE.ADMIN.value, is_active=True
+    ).exists()
+    project_pages = ProjectPage.objects.filter(workspace_id=page.workspace_id, project_id=project_id).values("page_id")
+    visited = {page.pk}
+    frontier = {page.pk}
+    while frontier:
+        children = list(
+            Page.objects.select_for_update()
+            .filter(workspace_id=page.workspace_id, pk__in=project_pages, parent_id__in=frontier)
+            .only("id", "owned_by_id", "access", "archived_at")
+        )
+        if any(
+            child.owned_by_id != user.id and (not admin or child.access == Page.PRIVATE_ACCESS) for child in children
+        ):
+            return None
+        # Restore only children archived together with their parent.
+        frontier = {child.pk for child in children if child.archived_at == page.archived_at} - visited
+        visited.update(frontier)
+    return visited
 
 
 def page_would_create_cycle(page_id, parent_id):
@@ -84,7 +94,7 @@ def page_would_create_cycle(page_id, parent_id):
     sql = """
     WITH RECURSIVE ancestors AS (
         SELECT id, parent_id FROM pages WHERE id = %s AND deleted_at IS NULL
-        UNION ALL
+        UNION
         SELECT pages.id, pages.parent_id
         FROM pages
         INNER JOIN ancestors ON pages.id = ancestors.parent_id
@@ -101,12 +111,12 @@ def get_project_page(slug, project_id, page_id):
     return Page.objects.get(
         pk=page_id,
         workspace__slug=slug,
-        projects__id=project_id,
+        project_pages__project_id=project_id,
         project_pages__deleted_at__isnull=True,
     )
 
 
-def validate_page_parent(slug, project_id, parent_id, page_id=None, access=None):
+def validate_page_parent(slug, project_id, parent_id, user, page_id=None, access=None):
     """Validate parent folder constraints for create/update. Returns (parent, error_response)."""
     if parent_id in (None, "", "null"):
         return None, None
@@ -116,6 +126,8 @@ def validate_page_parent(slug, project_id, parent_id, page_id=None, access=None)
     except Page.DoesNotExist:
         return None, Response({"error": "Parent folder not found"}, status=status.HTTP_400_BAD_REQUEST)
 
+    if parent.access == Page.PRIVATE_ACCESS and parent.owned_by_id != user.id:
+        return None, Response({"error": "Parent folder not found"}, status=status.HTTP_400_BAD_REQUEST)
     if parent.node_type != Page.FOLDER_NODE:
         return None, Response({"error": "Parent must be a folder"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -235,14 +247,17 @@ class PageViewSet(BaseViewSet):
         # Default list remains root-only; retrieve/detail use get_base_queryset.
         return self.get_base_queryset(roots_only=True)
 
+    @transaction.atomic
     def create(self, request, slug, project_id):
+        if request.data.get("parent"):
+            Project.objects.select_for_update().get(pk=project_id, workspace__slug=slug)
         node_type = request.data.get("node_type", Page.PAGE_NODE)
         if node_type not in (Page.PAGE_NODE, Page.FOLDER_NODE):
             return Response({"error": "Invalid node_type"}, status=status.HTTP_400_BAD_REQUEST)
 
         access = request.data.get("access", Page.PUBLIC_ACCESS)
         parent_id = request.data.get("parent", None)
-        parent, parent_error = validate_page_parent(slug, project_id, parent_id, access=access)
+        parent, parent_error = validate_page_parent(slug, project_id, parent_id, request.user, access=access)
         if parent_error:
             return parent_error
 
@@ -253,14 +268,18 @@ class PageViewSet(BaseViewSet):
             if name_error:
                 return name_error
 
-        description_html = "<p></p>" if node_type == Page.FOLDER_NODE else request.data.get("description_html", "<p></p>")
+        description_html = (
+            "<p></p>" if node_type == Page.FOLDER_NODE else request.data.get("description_html", "<p></p>")
+        )
         serializer = PageSerializer(
             data=request.data,
             context={
                 "project_id": project_id,
                 "owned_by_id": request.user.id,
                 "description_json": {} if node_type == Page.FOLDER_NODE else request.data.get("description_json", {}),
-                "description_binary": None if node_type == Page.FOLDER_NODE else request.data.get("description_binary", None),
+                "description_binary": None
+                if node_type == Page.FOLDER_NODE
+                else request.data.get("description_binary", None),
                 "description_html": description_html,
             },
         )
@@ -279,8 +298,12 @@ class PageViewSet(BaseViewSet):
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
+    @transaction.atomic
     def partial_update(self, request, slug, project_id, page_id):
         try:
+            # Serialize concurrent folder moves so that two valid individual moves cannot create a cycle.
+            if "parent" in request.data:
+                Project.objects.select_for_update().get(pk=project_id, workspace__slug=slug)
             page = get_project_page(slug, project_id, page_id)
 
             if page.is_locked:
@@ -293,11 +316,24 @@ class PageViewSet(BaseViewSet):
                 return Response({"error": "node_type cannot be changed"}, status=status.HTTP_400_BAD_REQUEST)
 
             access = data.get("access", page.access)
+            if (
+                "parent" in data
+                and page.owned_by_id != request.user.id
+                and not ProjectMember.objects.filter(
+                    workspace__slug=slug,
+                    project_id=project_id,
+                    member=request.user,
+                    role=ROLE.ADMIN.value,
+                    is_active=True,
+                ).exists()
+            ):
+                # Public text edits are collaborative. Moving another owner's page is an administrative action.
+                data.pop("parent")
             parent_provided = "parent" in data
             parent_id = data.get("parent") if parent_provided else page.parent_id
             if parent_provided:
                 parent, parent_error = validate_page_parent(
-                    slug, project_id, parent_id, page_id=page_id, access=access
+                    slug, project_id, parent_id, request.user, page_id=page_id, access=access
                 )
                 if parent_error:
                     return parent_error
@@ -305,7 +341,7 @@ class PageViewSet(BaseViewSet):
             elif page.parent_id and access != page.access:
                 # Access change while nested must stay aligned with parent folder.
                 parent, parent_error = validate_page_parent(
-                    slug, project_id, page.parent_id, page_id=page_id, access=access
+                    slug, project_id, page.parent_id, request.user, page_id=page_id, access=access
                 )
                 if parent_error:
                     return parent_error
@@ -380,6 +416,18 @@ class PageViewSet(BaseViewSet):
             project_pages__deleted_at__isnull=True,
         )
 
+        # only the owner or an admin can lock the page, as for archive
+        if (
+            ProjectMember.objects.filter(
+                project_id=project_id, member=request.user, is_active=True, role__lte=15
+            ).exists()
+            and request.user.id != page.owned_by_id
+        ):
+            return Response(
+                {"error": "Only the owner or admin can lock the page"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         page.is_locked = True
         page.save()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -427,7 +475,7 @@ class PageViewSet(BaseViewSet):
         elif parent_param in (None, "", "null", "root"):
             queryset = queryset.filter(parent__isnull=True)
         else:
-            parent, parent_error = validate_page_parent(slug, project_id, parent_param)
+            parent, parent_error = validate_page_parent(slug, project_id, parent_param, request.user)
             if parent_error:
                 return parent_error
             queryset = queryset.filter(parent_id=parent.id)
@@ -445,27 +493,22 @@ class PageViewSet(BaseViewSet):
         ):
             queryset = queryset.filter(owned_by=request.user)
 
-        queryset = queryset.order_by(
-            Case(
-                When(node_type=Page.FOLDER_NODE, then=Value(0)),
-                default=Value(1),
-                output_field=IntegerField(),
-            ),
-            "sort_order",
-            "name",
-            "-is_favorite",
-            "-created_at",
-        )
+        if not request.query_params.get("order_by"):
+            queryset = queryset.order_by(
+                Case(When(node_type=Page.FOLDER_NODE, then=Value(0)), default=Value(1), output_field=IntegerField()),
+                "sort_order",
+                "name",
+                "-is_favorite",
+                "-created_at",
+                "id",
+            )
         pages = PageSerializer(queryset, many=True).data
         return Response(pages, status=status.HTTP_200_OK)
 
+    @transaction.atomic
     def archive(self, request, slug, project_id, page_id):
-        page = Page.objects.get(
-            pk=page_id,
-            workspace__slug=slug,
-            projects__id=project_id,
-            project_pages__deleted_at__isnull=True,
-        )
+        Project.objects.select_for_update().get(pk=project_id, workspace__slug=slug)
+        page = get_project_page(slug, project_id, page_id)
 
         # only the owner or admin can archive the page
         if (
@@ -479,24 +522,25 @@ class PageViewSet(BaseViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        ids = page_tree_for_archive(page, project_id, request.user)
+        if not ids:
+            return Response(
+                {"error": "A project administrator is needed for this folder."}, status=status.HTTP_403_FORBIDDEN
+            )
         UserFavorite.objects.filter(
             entity_type="page",
             entity_identifier=page_id,
             project_id=project_id,
             workspace__slug=slug,
         ).delete()
+        archived_at = page.archived_at or datetime.now().date()
+        Page.objects.filter(pk__in=ids).update(archived_at=archived_at)
+        return Response({"archived_at": str(archived_at)}, status=status.HTTP_200_OK)
 
-        unarchive_archive_page_and_descendants(page_id, datetime.now())
-
-        return Response({"archived_at": str(datetime.now())}, status=status.HTTP_200_OK)
-
+    @transaction.atomic
     def unarchive(self, request, slug, project_id, page_id):
-        page = Page.objects.get(
-            pk=page_id,
-            workspace__slug=slug,
-            projects__id=project_id,
-            project_pages__deleted_at__isnull=True,
-        )
+        Project.objects.select_for_update().get(pk=project_id, workspace__slug=slug)
+        page = get_project_page(slug, project_id, page_id)
 
         # only the owner or admin can un archive the page
         if (
@@ -510,12 +554,14 @@ class PageViewSet(BaseViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # if parent archived then page will be un archived breaking hierarchy
+        ids = page_tree_for_archive(page, project_id, request.user)
+        if not ids:
+            return Response(
+                {"error": "A project administrator is needed for this folder."}, status=status.HTTP_403_FORBIDDEN
+            )
         if page.parent_id and page.parent.archived_at:
-            page.parent = None
-            page.save(update_fields=["parent"])
-
-        unarchive_archive_page_and_descendants(page_id, None)
+            Page.objects.filter(pk=page.pk).update(parent=None)
+        Page.objects.filter(pk__in=ids).update(archived_at=None)
 
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -737,9 +783,6 @@ class PageDuplicateEndpoint(BaseAPIView):
         if page.access == Page.PRIVATE_ACCESS and page.owned_by_id != request.user.id:
             return Response({"error": "Permission denied"}, status=status.HTTP_403_FORBIDDEN)
 
-        # get all the project ids where page is present
-        project_ids = ProjectPage.objects.filter(page_id=page_id).values_list("project_id", flat=True)
-
         original_parent_id = page.parent_id
         page.pk = None
         page.name = f"{page.name} (Copy)"
@@ -748,17 +791,32 @@ class PageDuplicateEndpoint(BaseAPIView):
         page.created_by = request.user
         page.updated_by = request.user
         # Keep same-project folder placement; folders themselves are not duplicated into nested trees.
-        page.parent_id = original_parent_id if page.node_type == Page.PAGE_NODE else None
+        keep_folder = (
+            original_parent_id
+            and page.node_type == Page.PAGE_NODE
+            and Page.objects.filter(
+                id=original_parent_id,
+                workspace__slug=slug,
+                node_type=Page.FOLDER_NODE,
+                project_pages__project_id=project_id,
+                project_pages__deleted_at__isnull=True,
+                archived_at__isnull=True,
+                access=page.access,
+            )
+            .filter(Q(owned_by=request.user) | Q(access=Page.PUBLIC_ACCESS))
+            .exists()
+        )
+        page.parent_id = original_parent_id if keep_folder else None
         page.save()
 
-        for project_id in project_ids:
-            ProjectPage.objects.create(
-                workspace_id=page.workspace_id,
-                project_id=project_id,
-                page_id=page.id,
-                created_by_id=page.created_by_id,
-                updated_by_id=page.updated_by_id,
-            )
+        # link the copy only to the project it was duplicated in, where the caller's access was checked
+        ProjectPage.objects.create(
+            workspace_id=page.workspace_id,
+            project_id=project_id,
+            page_id=page.id,
+            created_by_id=page.created_by_id,
+            updated_by_id=page.updated_by_id,
+        )
 
         page_transaction.delay(
             new_description_html=page.description_html,

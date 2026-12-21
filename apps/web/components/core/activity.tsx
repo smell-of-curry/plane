@@ -363,7 +363,7 @@ const activityDetails: {
           <>
             added this{" "}
             <a
-              href={`${activity.new_value}`}
+              href={publicWorkspaceUrl(`${activity.new_value}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
@@ -383,7 +383,7 @@ const activityDetails: {
           <>
             updated the{" "}
             <a
-              href={`${activity.old_value}`}
+              href={publicWorkspaceUrl(`${activity.old_value}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
@@ -403,7 +403,7 @@ const activityDetails: {
           <>
             removed this{" "}
             <a
-              href={`${activity.old_value}`}
+              href={publicWorkspaceUrl(`${activity.old_value}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"

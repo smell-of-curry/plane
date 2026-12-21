@@ -55,6 +55,12 @@ export function TeamSidebar(props: SidebarProps) {
     );
   }, [index, needle, contacts]);
   const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
+  const pins = new Set(index.sidebar?.pins);
+  const directByPerson = new Map(
+    index.rooms
+      .filter((room) => room.kind === "direct")
+      .map((room) => [room.members.find((id) => id !== index.me), room] as const)
+  );
   const people = contacts.filter((person) => !inChats.has(person.id));
   const projects = needle
     ? index.projects.filter(
@@ -160,7 +166,7 @@ export function TeamSidebar(props: SidebarProps) {
           <section>
             <h2 className={heading}>Contacts</h2>
             {people.map((person) => {
-              const existing = index.rooms.find((room) => room.kind === "direct" && room.members.includes(person.id));
+              const existing = directByPerson.get(person.id);
               return (
                 <div key={person.id} className={rowStyle}>
                   <button type="button" className={openStyle} onClick={() => onSelectPerson(person.id)}>
@@ -185,7 +191,7 @@ export function TeamSidebar(props: SidebarProps) {
                     roomId={existing?.id}
                     personId={person.id}
                     name={person.name}
-                    pinned={existing?.pinned ?? index.sidebar?.pins.includes(person.id) ?? false}
+                    pinned={existing?.pinned ?? pins.has(person.id)}
                   />
                 </div>
               );

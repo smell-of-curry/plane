@@ -6,6 +6,7 @@
 
 import { observer } from "mobx-react";
 import { ChatOutline } from "@makeplane/propel/icons";
+import { publicWorkspaceUrl } from "@plane/utils";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 // components
@@ -34,7 +35,7 @@ export const IssueLinkActivity = observer(function IssueLinkActivity(props: TIss
           <>
             <span>added </span>
             <a
-              href={`${activity.new_value}`}
+              href={publicWorkspaceUrl(`${activity.new_value}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
@@ -46,7 +47,7 @@ export const IssueLinkActivity = observer(function IssueLinkActivity(props: TIss
           <>
             <span>updated the </span>
             <a
-              href={`${activity.old_value}`}
+              href={publicWorkspaceUrl(`${activity.old_value}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"
@@ -58,7 +59,7 @@ export const IssueLinkActivity = observer(function IssueLinkActivity(props: TIss
           <>
             <span>removed this </span>
             <a
-              href={`${activity.old_value}`}
+              href={publicWorkspaceUrl(`${activity.old_value}`)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 font-medium text-primary hover:underline"

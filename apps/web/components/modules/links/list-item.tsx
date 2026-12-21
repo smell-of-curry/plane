@@ -15,7 +15,7 @@ import { setToast } from "@plane/blocks/toast";
 import { Tooltip } from "@makeplane/propel/components/tooltip";
 import type { ILinkDetails } from "@plane/types";
 // plane ui
-import { getIconForLink, copyTextToClipboard, calculateTimeAgo } from "@plane/utils";
+import { getIconForLink, copyTextToClipboard, calculateTimeAgo, publicWorkspaceUrl } from "@plane/utils";
 // helpers
 //
 // hooks
@@ -40,7 +40,8 @@ export const ModulesLinksListItem = observer(function ModulesLinksListItem(props
   // platform os
   const { isMobile } = usePlatformOS();
 
-  const Icon = getIconForLink(link.url);
+  const publicUrl = publicWorkspaceUrl(link.url);
+  const Icon = getIconForLink(publicUrl);
 
   const copyToClipboard = (text: string) => {
     copyTextToClipboard(text).then(() =>
@@ -52,7 +53,7 @@ export const ModulesLinksListItem = observer(function ModulesLinksListItem(props
     );
   };
 
-  const linkLabel = link.title && link.title !== "" ? link.title : link.url;
+  const linkLabel = link.title && link.title !== link.url ? link.title : publicUrl;
 
   return (
     <div className="group/link flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 hover:bg-layer-1-hover">
@@ -62,7 +63,7 @@ export const ModulesLinksListItem = observer(function ModulesLinksListItem(props
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <Tooltip label={linkLabel} layout="stacked" disabled={isMobile}>
           <a
-            href={link.url}
+            href={publicUrl}
             target="_blank"
             rel="noopener noreferrer"
             className="max-w-full min-w-0 self-start truncate text-body-xs-medium text-primary"
@@ -97,7 +98,7 @@ export const ModulesLinksListItem = observer(function ModulesLinksListItem(props
           size="xs"
           aria-label={t("copy_link")}
           icon={<PropelIcon icon={CopyOutline} />}
-          onClick={() => copyToClipboard(link.url)}
+          onClick={() => copyToClipboard(publicUrl)}
         />
         {isEditingAllowed && (
           <IconButton

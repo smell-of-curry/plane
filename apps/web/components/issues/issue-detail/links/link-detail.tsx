@@ -7,7 +7,7 @@
 import { DeleteOutline, EditOutline, NewTabOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { Tooltip } from "@makeplane/propel/components/tooltip";
-import { getIconForLink, copyTextToClipboard, calculateTimeAgo } from "@plane/utils";
+import { getIconForLink, copyTextToClipboard, calculateTimeAgo, publicWorkspaceUrl } from "@plane/utils";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
@@ -35,7 +35,8 @@ export function IssueLinkDetail(props: TIssueLinkDetail) {
   const linkDetail = getLinkById(linkId);
   if (!linkDetail) return <></>;
 
-  const Icon = getIconForLink(linkDetail.url);
+  const publicUrl = publicWorkspaceUrl(linkDetail.url);
+  const Icon = getIconForLink(publicUrl);
 
   const toggleIssueLinkModal = (modalToggle: boolean) => {
     toggleIssueLinkModalStore(modalToggle);
@@ -50,7 +51,7 @@ export function IssueLinkDetail(props: TIssueLinkDetail) {
         <div
           className="flex w-full cursor-pointer items-start justify-between gap-2"
           onClick={() => {
-            copyTextToClipboard(linkDetail.url);
+            copyTextToClipboard(publicUrl);
             setToast({
               type: "success",
               title: "Link copied!",
@@ -63,12 +64,12 @@ export function IssueLinkDetail(props: TIssueLinkDetail) {
               <Icon className="size-3 flex-shrink-0 stroke-2 text-tertiary group-hover:text-primary" />
             </span>
             <Tooltip
-              label={linkDetail.title && linkDetail.title !== "" ? linkDetail.title : linkDetail.url}
+              label={linkDetail.title && linkDetail.title !== linkDetail.url ? linkDetail.title : publicUrl}
               layout="stacked"
               disabled={isMobile}
             >
               <span className="truncate text-caption-sm-regular">
-                {linkDetail.title && linkDetail.title !== "" ? linkDetail.title : linkDetail.url}
+                {linkDetail.title && linkDetail.title !== linkDetail.url ? linkDetail.title : publicUrl}
               </span>
             </Tooltip>
           </div>
@@ -87,7 +88,7 @@ export function IssueLinkDetail(props: TIssueLinkDetail) {
                 <EditOutline className="h-3 w-3 text-secondary" />
               </button>
               <a
-                href={linkDetail.url}
+                href={publicUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-center p-1 hover:bg-layer-1"
