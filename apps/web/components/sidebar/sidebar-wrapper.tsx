@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { observer } from "mobx-react";
 // plane helpers
 import { useOutsideClickDetector } from "@plane/hooks";
@@ -47,16 +47,6 @@ export const SidebarWrapper = observer(function SidebarWrapper(props: TSidebarWr
       toggleSidebar(true);
     }
   });
-
-  useEffect(() => {
-    const narrowViewport = window.matchMedia("(max-width: 767px)");
-    const collapseOnMobile = () => {
-      if (narrowViewport.matches) toggleSidebar(true);
-    };
-    collapseOnMobile();
-    narrowViewport.addEventListener("change", collapseOnMobile);
-    return () => narrowViewport.removeEventListener("change", collapseOnMobile);
-  }, [toggleSidebar]);
 
   return (
     <>

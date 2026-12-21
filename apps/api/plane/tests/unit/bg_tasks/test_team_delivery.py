@@ -13,7 +13,7 @@ from django.test import override_settings
 from django.utils import timezone
 
 from plane.db.models import Issue, Project, ProjectMember, User, WorkspaceMember
-from plane.team.delivery import deliver_pending, notify
+from plane.team.delivery import _deliver_digests, deliver_pending, notify
 from plane.team.models import Alert, Device, Message, Participant, Profile, Room
 
 pytestmark = pytest.mark.unit
@@ -402,6 +402,26 @@ def test_crashed_worker_with_receipt_does_not_resend(team_env):
 
 
 @pytest.mark.django_db
+def test_fresh_send_claim_is_not_repeated_when_batch_lock_expires(team_env):
+    alert = _notify(team_env)
+    Alert.objects.filter(pk=alert.pk).update(
+        push_status="skipped",
+        email_status="sending",
+        created_at=timezone.now() - timedelta(hours=1),
+        updated_at=timezone.now(),
+        due=timezone.now(),
+    )
+    patches, _, _, _, mail_cls = _deliver()
+    try:
+        deliver_pending()
+    finally:
+        _stop(patches)
+    mail_cls.return_value.send.assert_not_called()
+    alert.refresh_from_db()
+    assert alert.email_status == "sending"
+
+
+@pytest.mark.django_db
 def test_duplicate_worker_lock_skips_second_run(team_env):
     _notify(team_env)
     patches, _, _, expo, _ = _deliver(redis_client=_redis(lock=False))
@@ -469,3 +489,128 @@ def test_daily_digest_sends_once_without_raw_text(team_env):
     body = mail_cls.call_args.kwargs["body"]
     assert SECRET_TEXT not in body
     assert "You were mentioned" in body
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_individual_email_includes_html_with_workspace_and_no_secrets(team_env):
+    alert = _notify(team_env, kind="question", key="question:html")
+    patches, _, _, _, mail_cls = _deliver(redis_client=_redis(online=True))
+    try:
+        Alert.objects.filter(pk=alert.id).update(created_at=timezone.now() - timedelta(minutes=11), due=timezone.now())
+        deliver_pending()
+    finally:
+        _stop(patches)
+    alert.refresh_from_db()
+    assert alert.email_status == "sent"
+    mail = mail_cls.return_value
+    mail.attach_alternative.assert_called_once()
+    html = mail.attach_alternative.call_args[0][0]
+    assert team_env["workspace"].name in html
+    assert "View question" in html
+    assert SECRET_TEXT not in html
+    assert SECRET_TEXT not in mail_cls.call_args.kwargs["body"]
+    assert mail_cls.call_args.kwargs["subject"] == "Question waiting"
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_email_send_zero_stays_retryable(team_env):
+    alert = _notify(team_env, kind="question", key="question:retry")
+    patches, _, _, _, mail_cls = _deliver(redis_client=_redis(online=True))
+    mail_cls.return_value.send.return_value = 0
+    try:
+        Alert.objects.filter(pk=alert.id).update(created_at=timezone.now() - timedelta(minutes=11), due=timezone.now())
+        deliver_pending()
+    finally:
+        _stop(patches)
+    alert.refresh_from_db()
+    assert alert.email_status == "queued"
+    assert alert.attempts >= 1
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_bot_recipient_keeps_alert_skips_email_and_push(team_env):
+    bot = _user("bot-agent@plane.so")
+    bot.is_bot = True
+    bot.save(update_fields=["is_bot"])
+    WorkspaceMember.objects.create(workspace=team_env["workspace"], member=bot, role=15)
+    ProjectMember.objects.create(
+        project=team_env["project"],
+        member=bot,
+        workspace=team_env["workspace"],
+        role=15,
+    )
+    alert = Alert.objects.create(
+        workspace=team_env["workspace"],
+        recipient=bot,
+        project=team_env["project"],
+        issue=team_env["issue"],
+        kind="assignment",
+        text="",
+        key="assignment:bot:1",
+        due=timezone.now(),
+    )
+    patches, _, _, expo, mail_cls = _deliver()
+    try:
+        deliver_pending()
+    finally:
+        _stop(patches)
+    alert.refresh_from_db()
+    assert alert.push_status == "skipped"
+    assert alert.email_status == "skipped"
+    assert (alert.receipt or {}).get("skipped") == "bot"
+    expo.assert_not_called()
+    mail_cls.return_value.send.assert_not_called()
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_daily_digest_attaches_html_with_workspace(team_env):
+    team_env["profile"].preferences = {"email": True, "push": False, "digest": True}
+    team_env["profile"].save(update_fields=["preferences"])
+    alert = _notify(team_env)
+    frozen = timezone.now()
+    if frozen.hour < 8:
+        frozen = frozen.replace(hour=9, minute=0, second=0, microsecond=0)
+    Alert.objects.filter(pk=alert.id).update(
+        created_at=frozen - timedelta(minutes=16),
+        due=frozen,
+        push_status="skipped",
+    )
+    patches, _, _, _, mail_cls = _deliver()
+    try:
+        with mock.patch("plane.team.delivery.timezone.now", return_value=frozen):
+            deliver_pending()
+    finally:
+        _stop(patches)
+    mail = mail_cls.return_value
+    mail.attach_alternative.assert_called_once()
+    html = mail.attach_alternative.call_args[0][0]
+    assert team_env["workspace"].name in html
+    assert "Plane daily digest" in html
+    assert SECRET_TEXT not in html
+    assert mail_cls.call_args.kwargs["subject"] == "Plane daily digest"
+
+
+@pytest.mark.django_db
+def test_digest_retries_only_when_due_and_counts_one_message(team_env):
+    team_env["profile"].preferences = {"email": True, "push": False, "digest": True}
+    team_env["profile"].save(update_fields=["preferences"])
+    frozen = timezone.now().replace(hour=12, minute=0, second=0)
+    alert = _notify(team_env)
+    Alert.objects.filter(pk=alert.id).update(created_at=frozen - timedelta(hours=1), due=frozen, push_status="skipped")
+    patches, _, _, _, mail_cls = _deliver(mail_send=mock.Mock(side_effect=[0, 1]))
+    try:
+        with mock.patch("plane.team.delivery.timezone.now", return_value=frozen):
+            assert _deliver_digests() == 0
+            assert _deliver_digests() == 0
+            alert.refresh_from_db()
+            assert alert.email_status == "queued" and alert.attempts == 1
+        with mock.patch("plane.team.delivery.timezone.now", return_value=alert.due):
+            assert _deliver_digests() == 1
+            assert _deliver_digests() == 0
+    finally:
+        _stop(patches)
+    assert mail_cls.return_value.send.call_count == 2

@@ -37,6 +37,7 @@ export type TTeamRoom = {
   unread: number;
   updated_at: string;
   preview: string;
+  has_messages?: boolean;
   working: string[];
   typing: string[];
 };
@@ -76,7 +77,12 @@ export type TTeamAlert = {
   created_at: string;
 };
 
+export type SectionKey = "navigation" | "favorites" | "projects" | "groups" | "people";
+export type SidebarOrder = { sections: SectionKey[]; groups: string[]; people: string[]; pins: string[] };
+export type SidebarPatch = Partial<Omit<SidebarOrder, "pins">> & { pin?: { person: string; pinned: boolean } };
+
 export type TTeamIndex = {
+  sidebar?: SidebarOrder;
   me: string;
   admin: boolean;
   people: TTeamPerson[];

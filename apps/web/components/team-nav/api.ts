@@ -6,7 +6,7 @@
 
 import { API_BASE_URL } from "@plane/constants";
 import { APIService } from "@/services/api.service";
-import type { TTeamFeed, TTeamIndex, TTeamPost } from "./types";
+import type { SidebarOrder, SidebarPatch, TTeamFeed, TTeamIndex, TTeamPost } from "./types";
 
 class TeamNavService extends APIService {
   constructor() {
@@ -19,6 +19,10 @@ class TeamNavService extends APIService {
       .catch((error) => {
         throw error?.response?.data ?? error;
       });
+  }
+
+  async saveSidebar(workspaceSlug: string, data: SidebarPatch): Promise<SidebarOrder> {
+    return this.post(`/api/workspaces/${workspaceSlug}/team/sidebar/`, data).then((response) => response.data);
   }
 
   async getFeed(workspaceSlug: string): Promise<TTeamFeed> {

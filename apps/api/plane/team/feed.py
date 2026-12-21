@@ -20,7 +20,11 @@ from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, 
 from plane.db.models.state import StateGroup
 
 from .access import TeamView, active, item, project_ids, projects, refresh, visible_rooms
+
 from .models import Agent, Device, Message, Profile, Update
+
+SIDEBAR_SECTIONS = ("navigation", "favorites", "projects", "groups", "people")
+SIDEBAR_LIMIT = 500
 
 CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 EXPO = re.compile(r"^(ExponentPushToken|ExpoPushToken)\[[^\[\]]+\]$")
@@ -69,6 +73,74 @@ def preferences(profile):
         "quiet_start": raw.get("quiet_start") or "",
         "quiet_end": raw.get("quiet_end") or "",
     }
+
+
+def _sidebar_block(profile):
+    block = (profile.preferences or {}).get("sidebar") if profile else None
+    return block if isinstance(block, dict) else {}
+
+
+def _valid_sections(value):
+    return (
+        isinstance(value, list)
+        and len(value) == len(SIDEBAR_SECTIONS)
+        and all(isinstance(key, str) and key in SIDEBAR_SECTIONS for key in value)
+        and len(set(value)) == len(value)
+    )
+
+
+def sidebar(profile, directory, rooms, user):
+    """Keep only the viewer's explicit ordering. Unsorted rows still follow recent activity."""
+    stored = _sidebar_block(profile)
+    sections = stored.get("sections")
+    available = {str(row["id"]) for row in directory} - {str(user)}
+    groups = {str(row["id"]) for row in rooms if row["kind"] != "direct"}
+
+    def visible(key, allowed):
+        values = stored.get(key)
+        if not isinstance(values, list):
+            return []
+        return list(dict.fromkeys(v for v in values[:SIDEBAR_LIMIT] if isinstance(v, str) and v in allowed))
+
+    return {
+        "sections": sections if _valid_sections(sections) else list(SIDEBAR_SECTIONS),
+        "people": visible("people", available),
+        "groups": visible("groups", groups),
+        "pins": visible("pins", available),
+    }
+
+
+def _write_notification_preferences(profile, data):
+    current = preferences(profile)
+    for key in ("email", "push", "digest"):
+        if key in data:
+            value = data.get(key)
+            if not isinstance(value, bool):
+                raise ValidationError({"detail": f"Invalid {key}."})
+            current[key] = value
+    for key in ("quiet_start", "quiet_end"):
+        if key in data:
+            value = data.get(key) or ""
+            if not isinstance(value, str) or (value and not CLOCK.match(value)):
+                raise ValidationError({"detail": "Quiet hours must be HH:MM or empty."})
+            current[key] = value
+    return {**(profile.preferences or {}), **current}
+
+
+def pin_contact(profile, peer, pinned):
+    # A personal bookmark does not start a DM or add an empty conversation to someone else's sidebar.
+    stored = _sidebar_block(profile)
+    current = list(stored.get("pins", []))
+    if pinned and peer not in current:
+        if len(current) >= SIDEBAR_LIMIT:
+            raise ValidationError({"detail": "Unpin another person first."})
+        current.append(peer)
+    elif not pinned and peer in current:
+        current.remove(peer)
+    else:
+        return
+    profile.preferences = {**(profile.preferences or {}), "sidebar": {**stored, "pins": current}}
+    profile.save(update_fields=["preferences"])
 
 
 def people(workspace_id, viewer_id):
@@ -601,30 +673,60 @@ class ProfileView(TeamView):
 
 
 class PreferencesView(TeamView):
+    @transaction.atomic
     def post(self, request, slug, **kwargs):
-        current = preferences(_profile(self.workspace, request.user))
-        payload = {}
-        for key in ("email", "push", "digest"):
-            if key in request.data:
-                value = request.data.get(key)
-                if not isinstance(value, bool):
-                    raise ValidationError({"detail": f"Invalid {key}."})
-                payload[key] = value
-            else:
-                payload[key] = current[key]
-        for key in ("quiet_start", "quiet_end"):
-            if key in request.data:
-                value = request.data.get(key) or ""
-                if not isinstance(value, str) or (value and not CLOCK.match(value)):
-                    raise ValidationError({"detail": "Quiet hours must be HH:MM or empty."})
-                payload[key] = value
-            else:
-                payload[key] = current[key]
-        profile = _profile(self.workspace, request.user)
-        profile.preferences = payload
+        profile, _ = Profile.objects.select_for_update().get_or_create(workspace=self.workspace, user=request.user)
+        profile.preferences = _write_notification_preferences(profile, request.data)
         profile.save(update_fields=["preferences"])
         refresh(self.workspace.id, [request.user.id])
         return Response(preferences(profile))
+
+
+class SidebarView(TeamView):
+    @transaction.atomic
+    def post(self, request, slug, **kwargs):
+        data = request.data
+        if not isinstance(data, dict) or not data or set(data) - {"sections", "people", "groups", "pin"}:
+            raise ValidationError({"detail": "Invalid sidebar settings."})
+        ws, user = self.workspace.id, request.user.id
+        profile, _ = Profile.objects.select_for_update().get_or_create(workspace=self.workspace, user=request.user)
+        directory = people(ws, user)
+        rooms = list(visible_rooms(ws, user).exclude(kind="direct").values("id", "kind"))
+        allowed = {
+            "people": {person["id"] for person in directory} - {str(user)},
+            "groups": {str(room["id"]) for room in rooms},
+        }
+        current = sidebar(profile, directory, rooms, user)
+        if "sections" in data:
+            if not _valid_sections(data["sections"]):
+                raise ValidationError({"detail": "Invalid sections."})
+            current["sections"] = data["sections"]
+        for key, available in allowed.items():
+            if key not in data:
+                continue
+            values = data[key]
+            if (
+                not isinstance(values, list)
+                or len(values) > SIDEBAR_LIMIT
+                or not all(isinstance(item, str) and item in available for item in values)
+                or len(values) != len(set(values))
+            ):
+                raise ValidationError({"detail": f"Invalid {key}."})
+            current[key] = values
+        profile.preferences = {**(profile.preferences or {}), "sidebar": current}
+        profile.save(update_fields=["preferences"])
+        if "pin" in data:
+            pin = data["pin"]
+            if (
+                not isinstance(pin, dict)
+                or not isinstance(pin.get("person"), str)
+                or pin["person"] not in allowed["people"]
+                or not isinstance(pin.get("pinned"), bool)
+            ):
+                raise ValidationError({"detail": "Choose a teammate to pin."})
+            pin_contact(profile, pin["person"], pin["pinned"])
+        refresh(ws, [user])
+        return Response(sidebar(profile, directory, rooms, user))
 
 
 class DeviceView(TeamView):

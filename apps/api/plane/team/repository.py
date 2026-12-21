@@ -112,6 +112,7 @@ def create_draft(project_id, module_id, action, authorize):
     _callable(authorize)
     config, repo_key, repo = _scope(project_id, action, write=True)
     module = _uuid(module_id, "module")
+    branch_module = _branch_module_id(config, module)
     base, title, summary, files = _draft_action(action, config, repo_key)
     with httpx.Client(**_client()) as client:
         read = _read_token()
@@ -130,10 +131,9 @@ def create_draft(project_id, module_id, action, authorize):
                 for item in files
             ):
                 raise RepositoryError("Remove internal references and links before publishing a public draft.")
-            module = str(uuid5(NAMESPACE_URL, f"{config['owner']}/{repo}/{module}"))
             title = f"Review changes to {files[0]['path'].rsplit('/', 1)[-1]}"
             summary = "Check the changed files and CI results before marking this draft ready for review."
-        branch = f"team/module-{module}"
+        branch = f"team/module-{branch_module}"
         if not _safe_ref(default) or default == branch or BRANCH.fullmatch(default):
             raise RepositoryError("The repository default branch is unavailable.")
         _call(client, "GET", f"/api/v1/repos/{config['owner']}/{repo}/git/commits/{base}", read, authorize)
@@ -172,7 +172,7 @@ def create_draft(project_id, module_id, action, authorize):
                 authorize,
                 body={
                     "branch": branch,
-                    "message": f"{AUTOMATED}{module}",
+                    "message": f"{AUTOMATED}{branch_module}",
                     "files": changed,
                 },
                 ok=(200, 201),
@@ -269,6 +269,19 @@ def _project(project_id):
     except (ValueError, AttributeError, TypeError):
         pass
     raise RepositoryError("Project repository policy is unavailable.")
+
+
+def _branch_module_id(config, module_uuid):
+    """Stable topic id for all project repos when public drafts are configured."""
+    public = config.get("public_drafts", [])
+    if not isinstance(public, list) or not public:
+        return module_uuid
+    repos = config["repositories"]
+    keys = sorted(key for key in public if key in repos)
+    if not keys:
+        return module_uuid
+    repo_slug = repos[keys[0]]
+    return str(uuid5(NAMESPACE_URL, f"{config['owner']}/{repo_slug}/{module_uuid}"))
 
 
 def _scope(project_id, action, write=False):

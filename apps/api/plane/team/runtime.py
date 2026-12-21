@@ -8,7 +8,7 @@ from urllib.parse import urlsplit
 
 from django.db import transaction
 
-from plane.teamqa.connectors import project_settings
+from plane.teamqa.connectors import links_for, project_settings
 from plane.teamqa.validation import Checklist
 
 from . import agents, inference, repository
@@ -85,7 +85,10 @@ def reply(job, output):
         Request.objects.select_for_update().filter(message=job.message, recipient_id=actor, resolved_at=None).first()
     )
     msg, created = Message.objects.get_or_create(
-        room=room, author_id=actor, client_id=job.id, defaults={"text": text, "parent": job.message}
+        room=room,
+        author_id=actor,
+        client_id=job.id,
+        defaults={"text": text, "parent_id": job.message.parent_id or job.message.id},
     )
     if created:
         # A bot's response cannot authorize a decision or substitute for a requested file.
@@ -98,7 +101,7 @@ def reply(job, output):
 def policy(job):
     config = project_settings(job.project_id)
     return {
-        key: config.get("allowed_paths", {}).get(key, [])
+        key: {"name": name, "allowed_paths": config.get("allowed_paths", {}).get(key, [])}
         for key, name in config.get("repositories", {}).items()
         if name in job.context.get("repositories", [])
     }
@@ -227,6 +230,47 @@ def observe(state, item):
     state["observations"] = entries[-12:]
 
 
+def restore_drafts(job):
+    """After a human handoff, carry over only server-verified open drafts for this same task."""
+    if job.agent.role != "engineer" or not job.issue_id or not job.context.get("module_id"):
+        return True
+    prior = (
+        Job.objects.filter(
+            agent_id=job.agent_id,
+            project_id=job.project_id,
+            issue_id=job.issue_id,
+            kind="work",
+            created_at__lt=job.created_at,
+        )
+        .order_by("-created_at")
+        .values("status", "result")
+        .first()
+    )
+    if not prior or prior["status"] != "completed":
+        return True
+    outcome = prior["result"]
+    if outcome.get("outcome") != "waiting" or outcome.get("module_id") != job.context["module_id"]:
+        return True
+
+    config = project_settings(job.project_id)
+    allowed = policy(job)
+    verified = {}
+    for key, draft in outcome.get("drafts", {}).items():
+        if key not in allowed:
+            return False
+        matches = links_for(config, [draft["pr_url"]])
+        if len(matches) != 1 or matches[0][0] != key:
+            return False
+        data = repository.read_repository(job.project_id, {"repo": key, "pr": matches[0][1]}, lambda: permitted(job))
+        if data["state"] != "open" or not data["draft"] or data["ref"] != draft["revision"]:
+            return False
+        verified[key] = draft
+    if verified:
+        job.result["drafts"] = verified
+        job.result["refs"] = {key: [entry["revision"]] for key, entry in verified.items()}
+    return True
+
+
 def work(job, decision):
     """One turn at a time. Return (terminal, durable checkpoint)."""
     action = decision.get("action")
@@ -241,6 +285,8 @@ def work(job, decision):
         data = {k: decision[k] for k in ("questions", "blocked_by", "checkpoint") if k in decision}
         data.update(summary=field(decision, "summary"), event_id=event(job))
         report(job, action, data)
+        if action == "waiting" and state.get("drafts"):
+            return True, {"outcome": action, "module_id": job.context["module_id"], "drafts": state["drafts"]}
         if action != "progress":
             return True, {"outcome": action}
         observe(state, {"status": "progress recorded", "summary": data["summary"]})
@@ -315,6 +361,13 @@ def perform(job):
     if job.kind == "work":
         if turn == 0:
             report(job, "started", {})
+            if not restore_drafts(job):
+                report(
+                    job,
+                    "failed",
+                    {"summary": "Review the previous draft. Its revision or scope changed."},
+                )
+                return True, {"outcome": "failed"}
         data = work_context(job)
     elif job.kind == "reply":
         data = reply_context(job)

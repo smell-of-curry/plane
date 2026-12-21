@@ -34,12 +34,12 @@ export const AppSidebar = observer(function AppSidebar() {
 
   return (
     <SidebarWrapper title="Projects" quickActions={<SidebarQuickActions />}>
-      <SidebarMenuItems />
-      {/* Favorites Menu */}
-      {canPerformWorkspaceMemberActions && !isFavoriteEmpty && <SidebarFavoritesMenu />}
-      {/* Projects List */}
-      <SidebarProjectsList />
-      {canPerformWorkspaceMemberActions && <TeamSidebarSections />}
+      <TeamSidebarSections
+        enabled={canPerformWorkspaceMemberActions}
+        navigation={<SidebarMenuItems />}
+        favorites={canPerformWorkspaceMemberActions && !isFavoriteEmpty && <SidebarFavoritesMenu />}
+        projects={<SidebarProjectsList />}
+      />
     </SidebarWrapper>
   );
 });

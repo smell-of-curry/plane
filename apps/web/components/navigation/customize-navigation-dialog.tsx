@@ -10,7 +10,12 @@ import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
 import { CloseOutline, DragDropOutline } from "@makeplane/propel/icons";
 // plane imports
-import { WORKSPACE_SIDEBAR_DYNAMIC_NAVIGATION_ITEMS_LINKS, EUserPermissionsLevel } from "@plane/constants";
+import { SidebarOrderSettings } from "@/components/team-nav/order-settings";
+import {
+  WORKSPACE_SIDEBAR_DYNAMIC_NAVIGATION_ITEMS_LINKS,
+  EUserPermissions,
+  EUserPermissionsLevel,
+} from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import { Checkbox } from "@makeplane/propel/components/checkbox";
 import { CheckboxField } from "@makeplane/propel/components/checkbox-field";
@@ -275,6 +280,13 @@ export const CustomizeNavigationDialog = observer(function CustomizeNavigationDi
           {/* Content */}
           <DialogBody tabIndex={0}>
             <div className="flex flex-col gap-5">
+              {isOpen &&
+                workspaceSlug &&
+                allowPermissions(
+                  [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
+                  EUserPermissionsLevel.WORKSPACE,
+                  workspaceSlug.toString()
+                ) && <SidebarOrderSettings slug={workspaceSlug.toString()} />}
               {/* Personal Section */}
               <NavigationSection title={t("personal")}>
                 <div className="flex flex-col gap-1 rounded-lg border border-subtle bg-layer-1 px-3 py-2">

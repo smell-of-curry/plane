@@ -8,11 +8,11 @@ import base64
 import json
 import os
 from urllib.parse import parse_qs, urlsplit
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 import pytest
 
-from plane.team.repository import AUTOMATED, RepositoryError, create_draft, read_repository
+from plane.team.repository import AUTOMATED, BRANCH, RepositoryError, create_draft, read_repository
 
 pytestmark = pytest.mark.unit
 
@@ -58,7 +58,7 @@ class FakeForge:
     def __init__(self):
         self.calls = []
         self.default = "main"
-        self.private = True
+        self.private = True  # bool or {repo_slug: bool}
         self.tip = BASE
         self.branch = None
         self.branch_sha = None
@@ -101,7 +101,8 @@ class FakeForge:
 
     def _route(self, method, repo, tail, query, body):
         if method == "GET" and tail == "":
-            return Reply(200, {"default_branch": self.default, "full_name": f"{OWNER}/{repo}", "private": self.private})
+            private = self.private[repo] if isinstance(self.private, dict) else self.private
+            return Reply(200, {"default_branch": self.default, "full_name": f"{OWNER}/{repo}", "private": private})
         if method == "GET" and tail == f"branches/{self.default}":
             return Reply(200, {"name": self.default, "commit": {"id": self.tip}})
         if method == "GET" and tail.startswith("branches/"):
@@ -393,10 +394,15 @@ def test_public_requires_opt_in_and_omits_internal_references(env, forge, module
     projects = json.loads(os.environ["TEAM_QA_PROJECTS"])
     projects[str(env)]["public_drafts"] = ["beh"]
     monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps(projects))
+    pseudonym = str(uuid5(NAMESPACE_URL, f"{OWNER}/{BEH}/{module_id}"))
     result = create_draft(env, module_id, action, allow)
+    assert result["branch"] == f"team/module-{pseudonym}"
     payload = json.dumps([c["body"] for c in forge.calls if c["method"] == "POST"])
     assert str(env) not in payload and str(module_id) not in payload
     assert "Private plan" not in payload and "Internal discussion" not in payload
+    pull = forge.pulls[0]
+    assert pull["title"].startswith("WIP: Review changes to app.py")
+    assert "Internal discussion" not in pull["body"]
     assert create_draft(env, module_id, action, allow) == result
     assert len(forge.pulls) == 1
 
@@ -530,6 +536,45 @@ def test_paired_repos_reuse_same_branch_name(env, forge, module_id):
     )
     assert first["branch"] == second["branch"] == f"team/module-{module_id}"
     assert first["pr_url"] != second["pr_url"]
+
+
+def test_paired_public_draft_repos_share_stable_branch_and_public_metadata(env, forge, module_id, monkeypatch):
+    """Private BEH and public RES must use one pseudonym branch when public drafts are enabled."""
+    forge.files[("main", "packs/a.json")] = ("{}\n", BLOB)
+    forge.private = {BEH: True, RES: False}
+    projects = json.loads(os.environ["TEAM_QA_PROJECTS"])
+    projects[str(env)]["public_drafts"] = ["res"]
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps(projects))
+    pseudonym = str(uuid5(NAMESPACE_URL, f"{OWNER}/{RES}/{module_id}"))
+    first = create_draft(env, module_id, _draft(module_id), allow)
+    assert first["branch"] == f"team/module-{pseudonym}"
+    assert module_id not in first["branch"]
+    forge.branch = None
+    forge.branch_sha = None
+    forge.pulls = []
+    forge.commits = []
+    res_action = _draft(
+        module_id,
+        repo="res",
+        title="Secret title",
+        summary="Secret summary",
+        files=[{"path": "packs/a.json", "content": '{"ok":true}\n', "sha": BLOB}],
+    )
+    second = create_draft(env, module_id, res_action, allow)
+    assert second["branch"] == first["branch"]
+    assert second["pr_url"] != first["pr_url"]
+    res_posts = [call["body"] for call in forge.calls if call["method"] == "POST" and f"/{RES}/" in call["path"]]
+    payload = json.dumps(res_posts)
+    assert str(module_id) not in payload and str(env) not in payload
+    assert "Secret title" not in payload and "Secret summary" not in payload
+    assert forge.pulls[0]["title"].startswith("WIP: Review changes to a.json")
+    beh_contents = next(
+        call["body"]
+        for call in forge.calls
+        if call["method"] == "POST" and call["path"].endswith("/contents") and BEH in call["path"]
+    )
+    assert beh_contents["message"] == f"{AUTOMATED}{pseudonym}"
+    assert BRANCH.fullmatch(first["branch"])
 
 
 def test_create_draft_never_targets_main(env, forge, module_id):

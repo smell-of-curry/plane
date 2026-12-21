@@ -28,7 +28,7 @@ function StoreWrapper(props: TStoreWrapper) {
   const params = useParams();
   // store hooks
   const { setQuery } = useRouterParams();
-  const { sidebarCollapsed, toggleSidebar } = useAppTheme();
+  const { toggleSidebar } = useAppTheme();
   const { data: userProfile } = useUserProfile();
   // Track if we've initialized theme from server (one-time only)
   const hasInitializedThemeRef = useRef(false);
@@ -37,14 +37,13 @@ function StoreWrapper(props: TStoreWrapper) {
   // Track previous theme to detect transitions from custom theme
   const previousThemeRef = useRef<string | undefined>(undefined);
 
-  /**
-   * Sidebar collapsed fetching from local storage
-   */
   useEffect(() => {
-    const localValue = localStorage && localStorage.getItem("app_sidebar_collapsed");
-    const localBoolValue = localValue === "true";
-    if (localValue && sidebarCollapsed === undefined) toggleSidebar(localBoolValue);
-  }, [sidebarCollapsed, setTheme, toggleSidebar]);
+    const phone = window.matchMedia("(max-width: 767px)");
+    const resize = () => toggleSidebar(phone.matches || localStorage.getItem("app_sidebar_collapsed") === "true");
+    resize();
+    phone.addEventListener("change", resize);
+    return () => phone.removeEventListener("change", resize);
+  }, [toggleSidebar]);
 
   /**
    * Effect 1: Initial theme sync from server (one-time only)
