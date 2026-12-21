@@ -9,6 +9,7 @@ import Link from "next/link";
 import useSWR from "swr";
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { Button } from "@makeplane/propel/components/button";
+import { ChevronDownOutline } from "@makeplane/propel/icons";
 import { calculateTimeAgo, getFileURL } from "@plane/utils";
 import { teamNavService, teamErrorDetail } from "./api";
 import { TEAM_REFRESH_EVENT, peopleHref, personName, projectName, teamFeedKey } from "./helpers";
@@ -95,19 +96,25 @@ export function TeamHomeActivity({ workspaceSlug }: Props) {
             onChange={(event) => setText(event.target.value)}
           />
           <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <select
-              className="h-8 max-w-full rounded-md border border-subtle bg-surface-1 px-2 text-body-sm-regular text-primary"
-              value={projectId}
-              onChange={(event) => setProjectId(event.target.value)}
-              aria-label="Project"
-            >
-              {projects.length > 1 && <option value="">Choose who can see this update</option>}
-              {projects.map((project) => (
-                <option key={project.id} value={project.id}>
-                  {project.identifier} · {project.name}
-                </option>
-              ))}
-            </select>
+            <div className="relative w-full sm:w-auto sm:max-w-[min(100%,20rem)]">
+              <select
+                className="[field-sizing:content] h-8 w-full appearance-none truncate rounded-md border border-subtle bg-surface-1 py-0 pr-8 pl-2.5 text-body-sm-regular text-primary outline-none focus-visible:ring-2 focus-visible:ring-accent-strong sm:w-auto sm:max-w-full"
+                value={projectId}
+                onChange={(event) => setProjectId(event.target.value)}
+                aria-label="Choose audience"
+              >
+                {projects.length > 1 && <option value="">Choose audience</option>}
+                {projects.map((project) => (
+                  <option key={project.id} value={project.id}>
+                    {project.identifier} · {project.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownOutline
+                className="pointer-events-none absolute top-1/2 right-2 size-3.5 -translate-y-1/2 text-tertiary"
+                aria-hidden
+              />
+            </div>
             <Button
               variant="primary"
               size="sm"

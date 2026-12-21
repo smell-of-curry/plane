@@ -16,6 +16,7 @@ import requests
 from django.conf import settings
 from django.core.mail import EmailMultiAlternatives, get_connection
 from django.db import IntegrityError, transaction
+from django.template.loader import render_to_string
 from django.utils import timezone
 
 from plane.utils.workspace_links import workspace_web_url
@@ -56,6 +57,26 @@ COPY = {
     "question": "Question waiting",
     "asset": "Asset requested",
     "decision": "Decision needed",
+}
+EMAIL_INTRO = {
+    "direct": "You have a new direct message",
+    "mention": "A teammate mentioned you",
+    "assignment": "A work item was assigned to you",
+    "qa": "QA needs your attention",
+    "review": "A review was requested",
+    "question": "A question is waiting for you",
+    "asset": "An asset was requested",
+    "decision": "A decision needs your input",
+}
+EMAIL_BUTTON = {
+    "direct": "Open message",
+    "mention": "Open Team",
+    "assignment": "Open work item",
+    "qa": "Open work item",
+    "review": "Open work item",
+    "question": "View question",
+    "asset": "View request",
+    "decision": "Review decision",
 }
 TRANSIENT = (SMTPException, OSError, TimeoutError, ConnectionError, requests.RequestException)
 PENDING = ("queued", "sending")
@@ -152,8 +173,15 @@ def _deliver_alert(alert_id):
         if not _gated(alert.recipient_id):
             return False
         _recover_receipt(alert)
+        # A live network send can outlast the batch lock. Only the stale-claim
+        # recovery above may requeue an in-flight delivery.
+        if alert.push_status == "sending" or alert.email_status == "sending":
+            return False
         profile = Profile.objects.filter(workspace_id=alert.workspace_id, user_id=alert.recipient_id).first()
         prefs = _prefs(profile)
+        if alert.recipient and alert.recipient.is_bot:
+            _skip_pending(alert, "bot")
+            return True
         reason = _suppress_reason(alert)
         if reason:
             _skip_pending(alert, reason)
@@ -273,21 +301,25 @@ def _send_email(snapshot):
             use_tls=str(use_tls) == "1",
             use_ssl=str(use_ssl) == "1",
         )
-        link = snapshot["url"]
-        body = f"{snapshot['copy']}\n\n{link}" if link else snapshot["copy"]
-        message = EmailMultiAlternatives(
+        plain = _plain_alert_body(snapshot)
+        context = _single_email_context(snapshot)
+        message = _team_email(
             subject=snapshot["copy"],
-            body=body,
+            plain=plain,
+            context=context,
             from_email=from_email,
             to=[snapshot["email_to"]],
             connection=connection,
         )
-        message.send()
+        sent = message.send()
     except TRANSIENT as exc:
         _fail(snapshot["id"], "email", exc)
         return
     except Exception as exc:
         _fail(snapshot["id"], "email", exc)
+        return
+    if sent != 1:
+        _fail(snapshot["id"], "email", RuntimeError("send"))
         return
     _finish(snapshot["id"], email_status="sent", receipt_update={"email": {"sent": True}})
 
@@ -296,7 +328,8 @@ def _deliver_digests():
     now = timezone.now()
     sent = 0
     rows = (
-        Alert.objects.filter(email_status="queued", read_at__isnull=True)
+        Alert.objects.filter(email_status="queued", read_at__isnull=True, due__lte=now)
+        .order_by()
         .values_list("workspace_id", "recipient_id")
         .distinct()[:BATCH]
     )
@@ -315,15 +348,23 @@ def _deliver_digests():
         day = local.date().isoformat()
         key = f"team:digest:{workspace_id}:{recipient_id}:{day}"
         client = _redis()
-        if client is not None:
-            try:
-                if not client.set(key, "1", nx=True, ex=129600):
-                    continue
-            except Exception:
-                logger.warning("team digest lock unavailable")
+        if client is None:
+            continue
+        try:
+            if not client.set(key, "1", nx=True, ex=129600):
+                continue
+        except Exception:
+            logger.warning("team digest lock unavailable")
+            continue
         alerts = list(
             Alert.objects.select_related("workspace", "message", "message__room")
-            .filter(workspace_id=workspace_id, recipient_id=recipient_id, email_status="queued", read_at__isnull=True)
+            .filter(
+                workspace_id=workspace_id,
+                recipient_id=recipient_id,
+                email_status="queued",
+                read_at__isnull=True,
+                due__lte=now,
+            )
             .order_by("created_at")[:50]
         )
         ready = [alert for alert in alerts if _email_ready(alert, now) and not _suppress_reason(alert)]
@@ -335,13 +376,25 @@ def _deliver_digests():
                     pass
             continue
         user = User.objects.filter(pk=recipient_id).first()
-        if user is None or not user.email:
+        if user is None or not user.email or user.is_bot:
             continue
         origin = _origin()
-        lines = []
+        workspace_name = ready[0].workspace.name
+        items = []
         for alert in ready:
-            link = _url(alert, origin)
-            lines.append(f"{_copy(alert.kind)}{(' ' + link) if link else ''}")
+            kind = alert.kind
+            items.append(
+                {
+                    "copy": _copy(kind),
+                    "url": _url(alert, origin),
+                    "button_text": _email_button(kind),
+                }
+            )
+        plain_lines = [f"Updates from {workspace_name} on Plane"]
+        for item in items:
+            plain_lines.append(f"{item['copy']}{(' ' + item['url']) if item.get('url') else ''}")
+        plain_body = "\n".join(plain_lines)
+        digest_context = _digest_email_context(workspace_name, items)
         try:
             host, mail_user, password, port, use_tls, use_ssl, from_email = get_email_configuration()
             connection = get_connection(
@@ -352,24 +405,23 @@ def _deliver_digests():
                 use_tls=str(use_tls) == "1",
                 use_ssl=str(use_ssl) == "1",
             )
-            EmailMultiAlternatives(
+            message = _team_email(
                 subject="Plane daily digest",
-                body="\n".join(lines),
+                plain=plain_body,
+                context=digest_context,
                 from_email=from_email,
                 to=[user.email],
                 connection=connection,
-            ).send()
-        except Exception as exc:
-            logger.warning(
-                "team delivery failed alert=%s channel=digest attempts=1 error=%s",
-                ready[0].id,
-                type(exc).__name__,
             )
-            if client is not None:
-                try:
-                    client.delete(key)
-                except Exception:
-                    pass
+            if message.send() != 1:
+                raise RuntimeError("Digest was not accepted")
+        except Exception as exc:
+            for alert in ready:
+                _fail(alert.id, "email", exc)
+            try:
+                client.delete(key)
+            except Exception:
+                logger.warning("team digest lock release failed")
             continue
         Alert.objects.filter(pk__in=[alert.id for alert in ready], email_status="queued").update(
             email_status="sent", updated_at=now
@@ -398,16 +450,21 @@ def _snapshot(alert, profile):
         data["project_id"] = str(alert.project_id)
     if alert.issue_id:
         data["issue_id"] = str(alert.issue_id)
+    kind = alert.kind
+    workspace_name = alert.workspace.name if alert.workspace_id else ""
     return {
         "id": alert.id,
         "push": alert.push_status == "sending",
         "email": alert.email_status == "sending",
         "tokens": tokens[:100],
-        "copy": _copy(alert.kind),
+        "copy": _copy(kind),
+        "intro": _email_intro(kind),
+        "button_text": _email_button(kind),
+        "workspace_name": workspace_name,
         "data": data,
         "url": _url(alert, origin),
         "email_to": alert.recipient.email if alert.recipient_id else None,
-        "kind": alert.kind,
+        "kind": kind,
     }
 
 
@@ -692,6 +749,63 @@ def _origin():
 
 def _copy(kind):
     return COPY.get(kind, "New team alert")
+
+
+def _email_intro(kind):
+    return EMAIL_INTRO.get(kind, "You have a new team alert")
+
+
+def _email_button(kind):
+    return EMAIL_BUTTON.get(kind, "Open in Plane")
+
+
+def _plain_alert_body(snapshot):
+    lines = [snapshot["copy"]]
+    name = snapshot.get("workspace_name") or ""
+    if name:
+        lines.append(f"Sign in to {name} on Plane to view this alert")
+    link = snapshot.get("url")
+    if link:
+        lines.append(link)
+    return "\n\n".join(lines)
+
+
+def _single_email_context(snapshot):
+    name = snapshot.get("workspace_name") or ""
+    return {
+        "is_digest": False,
+        "headline": snapshot["copy"],
+        "workspace_name": name,
+        "intro": snapshot.get("intro") or _email_intro(snapshot.get("kind")),
+        "button_text": snapshot.get("button_text") or _email_button(snapshot.get("kind")),
+        "action_url": snapshot.get("url") or "",
+        "preheader": f"{snapshot['copy']} in {name} on Plane".strip(),
+    }
+
+
+def _digest_email_context(workspace_name, items):
+    count = len(items)
+    noun = "alert" if count == 1 else "alerts"
+    return {
+        "is_digest": True,
+        "headline": "Plane daily digest",
+        "workspace_name": workspace_name,
+        "items": items,
+        "preheader": f"{count} unread {noun} from {workspace_name} on Plane",
+    }
+
+
+def _team_email(*, subject, plain, context, from_email, to, connection):
+    html = render_to_string("emails/notifications/team-alert.html", context)
+    message = EmailMultiAlternatives(
+        subject=subject,
+        body=plain,
+        from_email=from_email,
+        to=to,
+        connection=connection,
+    )
+    message.attach_alternative(html, "text/html")
+    return message
 
 
 def _message(message):

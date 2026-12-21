@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import type { TTeamPerson, TTeamRequest, TTeamRoom } from "./types";
+import type { SectionKey, TTeamIndex, TTeamPerson, TTeamRequest, TTeamRoom } from "./types";
 
 export const TEAM_REFRESH_EVENT = "team:refresh";
 export const TEAM_SIDEBAR_LIMIT = 5;
@@ -64,9 +64,72 @@ export function sortRooms(rooms: TTeamRoom[]): TTeamRoom[] {
   });
 }
 
-export function sidebarRooms(rooms: TTeamRoom[], kind: "people" | "groups"): TTeamRoom[] {
-  const filtered = rooms.filter(kind === "people" ? isPeopleRoom : isGroupRoom);
-  return sortRooms(filtered).slice(0, TEAM_SIDEBAR_LIMIT);
+export const defaultSections: SectionKey[] = ["navigation", "favorites", "projects", "groups", "people"];
+
+export type SidebarRow = {
+  id: string;
+  label: string;
+  avatar?: string | null;
+  room?: TTeamRoom;
+  pinned: boolean;
+};
+
+export function orderedRows(rows: SidebarRow[], order: string[], limit = TEAM_SIDEBAR_LIMIT): SidebarRow[] {
+  const rank = new Map(order.map((id, index) => [id, index]));
+  // Preserve activity order until a member explicitly arranges their list.
+  const sorted = [...rows].sort(
+    (a, b) => Number(b.pinned) - Number(a.pinned) || (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
+  );
+  return sorted.filter(
+    (entry, i) => i < limit || entry.pinned || (entry.room && entry.room.unread > 0 && !entry.room.muted)
+  );
+}
+
+export function sidebarRows(index: TTeamIndex, kind: "people" | "groups"): SidebarRow[] {
+  const { rooms, people, me, sidebar } = index;
+  const rows: SidebarRow[] = [];
+  const seen = new Set<string>([me]);
+  for (const room of sortRooms(rooms)) {
+    if (kind === "people" ? !isPeopleRoom(room) : !isGroupRoom(room)) continue;
+    // Merely visiting a project or opening an empty discussion must not crowd out real groups.
+    if (room.kind !== "group" && room.has_messages === false && !room.pinned && !room.unread && room.kind !== "direct")
+      continue;
+    const id = room.kind === "direct" ? room.members.find((user) => user !== me) : room.id;
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    rows.push({
+      id,
+      label: roomLabel(room, people, me),
+      avatar: roomAvatar(room, people, me),
+      room,
+      pinned: room.pinned,
+    });
+  }
+  if (kind === "people") {
+    const contacts = people
+      .filter((person) => !seen.has(person.id))
+      .sort(
+        (a, b) =>
+          Number(b.automated && b.permissions.split(",").includes("work")) -
+          Number(a.automated && a.permissions.split(",").includes("work"))
+      );
+    for (const person of contacts) {
+      rows.push({
+        id: person.id,
+        label: person.name,
+        avatar: person.avatar,
+        pinned: sidebar?.pins.includes(person.id) ?? false,
+      });
+    }
+  }
+  return orderedRows(rows, sidebar?.[kind] ?? []);
+}
+
+export function moveRow<T>(items: T[], from: number, to: number): T[] {
+  if (to < 0 || to >= items.length || from < 0 || from >= items.length || from === to) return items;
+  const result = [...items];
+  result.splice(to, 0, ...result.splice(from, 1));
+  return result;
 }
 
 export function roomLabel(room: TTeamRoom, people: TTeamPerson[], me: string): string {

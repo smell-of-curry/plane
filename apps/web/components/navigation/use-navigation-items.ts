@@ -8,7 +8,6 @@ import { useMemo, useCallback } from "react";
 // plane imports
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import {
-  ChatOutline,
   CyclesOutline,
   GridOutline,
   IntakeOutline,
@@ -113,16 +112,6 @@ export const useNavigationItems = ({
         access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
         shouldRender: !!project?.inbox_view,
         sortOrder: 7,
-      },
-      {
-        i18n_key: "Team chat",
-        key: "team_chat",
-        name: "Team chat",
-        href: `/${workspaceSlug}/people/?project=${projectId}`,
-        icon: ChatOutline,
-        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
-        shouldRender: true,
-        sortOrder: 8,
       },
     ],
     [project]

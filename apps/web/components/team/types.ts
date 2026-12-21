@@ -40,6 +40,7 @@ export type TeamRoom = {
   unread: number;
   updated_at: string;
   preview: string;
+  has_messages?: boolean;
   working: string[];
   typing: string[];
   purpose?: string;
@@ -125,6 +126,7 @@ export type TeamAlert = {
 };
 
 export type TeamIndex = {
+  sidebar?: import("../team-nav/types").SidebarOrder;
   me: string;
   admin: boolean;
   people: TeamPerson[];

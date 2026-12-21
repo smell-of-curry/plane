@@ -11,7 +11,6 @@ import { useParams, usePathname } from "next/navigation";
 import { EUserPermissionsLevel, EUserPermissions } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import {
-  ChatOutline,
   CyclesOutline,
   GridOutline,
   IntakeOutline,
@@ -152,16 +151,6 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
         access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST],
         shouldRender: project?.inbox_view ?? false,
         sortOrder: 7,
-      },
-      {
-        i18n_key: "Team chat",
-        key: "team_chat",
-        name: "Team chat",
-        href: `/${workspaceSlug}/people/?project=${projectId}`,
-        icon: ChatOutline,
-        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
-        shouldRender: true,
-        sortOrder: 8,
       },
     ],
     [project]

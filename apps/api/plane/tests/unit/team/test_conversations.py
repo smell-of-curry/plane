@@ -218,6 +218,59 @@ def test_configured_qa_group_requires_current_admin_owner_and_project_members(ch
     _denied(_post(chat["admin_c"], url, {"members": [str(chat["peer"].id)]}))
 
 
+def test_personal_sidebar_is_private_and_survives_notification_changes(chat):
+    base = chat["base"]
+    sidebar = f"{base}sidebar/"
+    viewer = chat["admin_c"]
+    member = str(chat["member"].pk)
+    peer = str(chat["peer"].pk)
+    group = _group(chat)["id"]
+    sections = ["people", "favorites", "navigation", "groups", "projects"]
+    _ok(_post(viewer, f"{base}preferences/", {"digest": True, "quiet_start": "21:00"}))
+    _ok(_post(viewer, sidebar, {"people": [peer, member], "groups": [group]}))
+    saved = _ok(_post(viewer, sidebar, {"sections": sections, "pin": {"person": member, "pinned": True}}))
+    assert saved == {"sections": sections, "people": [peer, member], "groups": [group], "pins": [member]}
+    assert not Room.objects.filter(kind="direct").exists()
+    _ok(_post(viewer, f"{base}preferences/", {"push": False}))
+    index = _ok(viewer.get(f"{base}index/"))
+    assert index["preferences"]["quiet_start"] == "21:00" and index["preferences"]["digest"]
+    assert index["sidebar"] == saved
+    other = _ok(chat["member_c"].get(f"{base}index/"))["sidebar"]
+    assert other["people"] == other["groups"] == other["pins"] == [] and other["sections"] != sections
+    dm = _direct(chat, "member_c", "admin")
+    assert dm["pinned"] is False
+    assert _room_by_kind(_ok(viewer.get(f"{base}index/")), "direct")["pinned"] is True
+    assert not _ok(_post(viewer, f"{base}rooms/{dm['id']}/", {"pinned": False}))["pinned"]
+    assert not _ok(viewer.get(f"{base}index/"))["sidebar"]["pins"]
+    WorkspaceMember.objects.filter(member=chat["member"], workspace=chat["workspace"]).update(is_active=False)
+    assert _ok(viewer.get(f"{base}index/"))["sidebar"]["people"] == [peer]
+
+
+def test_sidebar_rejects_hidden_people_rooms_and_invalid_order(chat):
+    path = f"{chat['base']}sidebar/"
+    other = str(chat["stranger"].id)
+    peer = str(chat["peer"].id)
+    private = _direct(chat)["id"]
+    secret_group = _group(chat)["id"]
+    for invalid in (
+        {"people": [peer, peer]},
+        {"people": [other]},
+        {"people": [peer] * 501},
+        {"people": [{}]},
+        {"sections": ["navigation", "people", "groups", "projects", "projects"]},
+        {"pin": {"person": other, "pinned": True}},
+        {"pin": {"person": peer, "pinned": "true"}},
+        {"groups": [private]},
+        {"groups": [secret_group]},
+        {"push": True},
+        {"pins": [peer]},
+        [],
+    ):
+        assert _post(chat["hidden_c"], path, invalid).status_code == 400
+    _denied(_post(chat["guest_c"], path, {"people": []}))
+    _denied(_post(chat["stranger_c"], path, {"groups": []}))
+
+
 def test_unauthenticated_index_rejected(chat):
     response = Client().get(f"{chat['base']}index/")
     _denied(response)
