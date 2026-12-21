@@ -119,7 +119,12 @@ def _can_manage(room, user, admin):
     return room.kind == "group" and room.creator_id == user and (not room.purpose or admin)
 
 
-def serialize_rooms(ws, user, rooms):
+def serialize_rooms(ws, user, rooms, profile=None):
+    from .feed import _sidebar_block
+
+    if profile is None:
+        profile = Profile.objects.filter(workspace_id=ws, user_id=user).only("preferences").first()
+    contact_pins = set(_sidebar_block(profile).get("pins", []))
     participants = defaultdict(dict)
     working = defaultdict(list)
     members = defaultdict(set)
@@ -191,10 +196,12 @@ def serialize_rooms(ws, user, rooms):
                 "purpose": room.purpose,
                 "can_manage": _can_manage(room, user, admin),
                 "issue_id": room.issue_id,
-                "pinned": bool(mine and mine.pinned),
+                "pinned": bool(mine and mine.pinned)
+                or (room.kind == "direct" and any(str(u) in contact_pins for u in others if u != user)),
                 "muted": bool(mine and mine.muted),
                 "unread": counts.get(room.id, 0),
                 "preview": (room.last_text or "")[:160],
+                "has_messages": room.last_text is not None,
                 "updated_at": room.updated_at,
                 "working": working[room.id],
                 "typing": [
@@ -230,7 +237,7 @@ def request_data(row, visible_projects):
 
 class IndexView(TeamView):
     def get(self, request, slug):
-        from .feed import people, preferences
+        from .feed import people, preferences, sidebar
 
         ws, user = self.workspace.id, request.user.id
         profile = Profile.objects.filter(workspace_id=ws, user_id=user).first() or Profile()
@@ -239,14 +246,17 @@ class IndexView(TeamView):
         queries = Request.objects.filter(
             message__room__in=rooms, message__deleted=False, resolved_at=None, recipient_id=user
         ).select_related("message", "issue")
+        directory = people(ws, user)
+        visible = serialize_rooms(ws, user, rooms, profile)
         return Response(
             {
                 "me": user,
                 "admin": self.membership.role == ROLE.ADMIN.value and not request.user.is_bot,
                 "projects": list(Project.objects.filter(pk__in=allowed).values("id", "name", "identifier")),
-                "people": people(ws, user),
-                "rooms": serialize_rooms(ws, user, rooms),
+                "people": directory,
+                "rooms": visible,
                 "preferences": preferences(profile),
+                "sidebar": sidebar(profile, directory, visible, user),
                 "requests": [request_data(row, allowed) for row in queries],
                 "alerts": list(
                     Alert.objects.filter(
@@ -305,6 +315,13 @@ class RoomView(TeamView):
             if field in data:
                 if type(data[field]) is not bool:
                     invalid("Choose on or off.")
+                if field == "pinned" and room.kind == "direct" and not data[field]:
+                    from .feed import pin_contact
+
+                    profile = Profile.objects.select_for_update().filter(workspace_id=ws, user_id=user).first()
+                    if profile:
+                        for peer in previous - {user}:
+                            pin_contact(profile, str(peer), False)
                 setattr(p, field, data[field])
                 changed = True
         if "read" in data:

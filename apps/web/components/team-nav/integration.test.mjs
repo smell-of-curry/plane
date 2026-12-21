@@ -40,15 +40,39 @@ test("workspace header keeps customize nav and footer", () => {
   assert.match(wrapper, /WorkspaceSidebarFooter/);
 });
 
-test("project nav keeps design boards and adds Team chat without extra Kanban", () => {
+test("project nav and tabs keep design boards without duplicate team chat shortcut", () => {
   const accordion = read("components/workspace/sidebar/project-navigation.tsx");
   const tabs = read("components/navigation/use-navigation-items.ts");
   assert.match(accordion, /\/boards/);
   assert.match(tabs, /\/boards/);
-  assert.match(accordion, /people\/\?project=/);
-  assert.match(tabs, /people\/\?project=/);
+  assert.doesNotMatch(accordion, /team_chat|Team chat|people\/\?project=/);
+  assert.doesNotMatch(tabs, /team_chat|Team chat|people\/\?project=/);
   assert.equal((accordion.match(/kanban/gi) || []).length, 1);
   assert.equal((tabs.match(/kanban/gi) || []).length, 1);
+});
+
+test("home activity composer uses compact audience select", () => {
+  const activity = read("components/team-nav/home-activity.tsx");
+  assert.match(activity, /appearance-none/);
+  assert.match(activity, /ChevronDownOutline/);
+  assert.match(activity, /pointer-events-none/);
+  assert.match(activity, /Choose audience/);
+  assert.match(activity, /aria-label="Choose audience"/);
+  assert.doesNotMatch(activity, /Choose who can see this update/);
+});
+
+test("opening a room replaces the directory and the composer keeps its tools together", () => {
+  const page = read("components/team/page.tsx");
+  assert.doesNotMatch(page, /Pick a conversation|md:w-80/);
+  assert.match(page, /!roomId \? \(\s*<TeamSidebar/);
+  const sidebar = read("components/team-nav/sidebar-sections.tsx");
+  assert.match(sidebar, /View all/);
+  assert.match(sidebar, /<PinButton/);
+  assert.match(sidebar, /<Sortable/);
+  const composer = read("components/team/conversation.tsx").split("data-composer").at(-1);
+  assert.ok(composer.indexOf("Attach files") < composer.indexOf("Write a message"));
+  assert.ok(composer.indexOf("Write a message") < composer.indexOf("Request type"));
+  assert.ok(composer.indexOf("Request type") < composer.indexOf("Send message"));
 });
 
 test("home activity sits above widgets and Your Work lists outstanding requests", () => {

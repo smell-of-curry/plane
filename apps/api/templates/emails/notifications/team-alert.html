@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>{{ headline }}</title>
+    <style>
+      body,
+      table,
+      td,
+      p {
+        margin: 0;
+        padding: 0;
+      }
+      table {
+        border-collapse: collapse;
+      }
+      @media only screen and (max-width: 600px) {
+        .email-container {
+          width: 100% !important;
+        }
+        .email-content {
+          padding: 24px 20px !important;
+        }
+      }
+    </style>
+  </head>
+  <body
+    bgcolor="#f9f9f9"
+    style="
+      margin: 0;
+      padding: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-weight: 400;
+      color: #474747;
+      -webkit-font-smoothing: antialiased;
+      -webkit-text-size-adjust: none;
+      background-color: #f9f9f9;
+    "
+  >
+    <span
+      class="preheader"
+      style="
+        display: none;
+        font-size: 1px;
+        color: transparent;
+        line-height: 1px;
+        max-height: 0;
+        max-width: 0;
+        opacity: 0;
+        overflow: hidden;
+        mso-hide: all;
+        visibility: hidden;
+      "
+      >{{ preheader }}</span
+    >
+    <center style="width: 100%; background-color: #f9f9f9; padding: 40px 0">
+      <table role="presentation" width="100%">
+        <tr>
+          <td></td>
+          <td
+            class="email-container"
+            width="620"
+            style="width: 620px; max-width: 620px; margin: 0 auto"
+          >
+            <table role="presentation" width="100%" style="background-color: #000000">
+              <tr>
+                <td style="padding: 24px 40px; text-align: center">
+                  <p
+                    style="
+                      margin: 0;
+                      font-size: 20px;
+                      font-weight: 600;
+                      letter-spacing: 0.02em;
+                      color: #ffffff;
+                    "
+                  >
+                    Plane
+                  </p>
+                </td>
+              </tr>
+            </table>
+          </td>
+          <td></td>
+        </tr>
+      </table>
+      <table role="presentation" width="100%">
+        <tr>
+          <td></td>
+          <td
+            class="email-container"
+            width="620"
+            style="width: 620px; max-width: 620px; margin: 0 auto"
+          >
+            <table
+              role="presentation"
+              width="100%"
+              class="email-content"
+              style="background-color: #ffffff; padding: 32px 40px"
+            >
+              <tr>
+                <td style="padding: 24px; font-size: 16px; line-height: 1.5; color: #474747">
+                  <h1
+                    style="
+                      margin: 0 0 12px;
+                      font-size: 22px;
+                      line-height: 1.35;
+                      font-weight: 600;
+                      color: #111111;
+                    "
+                  >
+                    {{ headline }}
+                  </h1>
+                  {% if is_digest %}
+                  <p style="margin: 0 0 20px">
+                    Here are your unread alerts from <strong>{{ workspace_name }}</strong> on Plane.
+                  </p>
+                  {% for item in items %}
+                  <table
+                    role="presentation"
+                    width="100%"
+                    style="
+                      margin-bottom: 16px;
+                      border: 1px solid #e8e8e8;
+                      border-radius: 8px;
+                    "
+                  >
+                    <tr>
+                      <td style="padding: 16px 20px">
+                        <p style="margin: 0 0 12px; font-weight: 500; color: #111111">
+                          {{ item.copy }}
+                        </p>
+                        {% if item.url %}
+                        <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                          <tr>
+                            <td
+                              style="
+                                border-radius: 6px;
+                                background-color: #3f76ff;
+                              "
+                            >
+                              <a
+                                href="{{ item.url }}"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                style="
+                                  display: inline-block;
+                                  padding: 10px 18px;
+                                  font-size: 14px;
+                                  font-weight: 600;
+                                  color: #ffffff;
+                                  text-decoration: none;
+                                  border-radius: 6px;
+                                "
+                                >{{ item.button_text }}</a
+                              >
+                            </td>
+                          </tr>
+                        </table>
+                        {% endif %}
+                      </td>
+                    </tr>
+                  </table>
+                  {% endfor %}
+                  {% else %}
+                  <p style="margin: 0 0 12px">
+                    {{ intro }} in <strong>{{ workspace_name }}</strong> on Plane.
+                  </p>
+                  {% if action_url %}
+                  <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin: 16px 0 8px">
+                    <tr>
+                      <td style="border-radius: 6px; background-color: #3f76ff">
+                        <a
+                          href="{{ action_url }}"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style="
+                            display: inline-block;
+                            padding: 12px 22px;
+                            font-size: 14px;
+                            font-weight: 600;
+                            color: #ffffff;
+                            text-decoration: none;
+                            border-radius: 6px;
+                          "
+                          >{{ button_text }}</a
+                        >
+                      </td>
+                    </tr>
+                  </table>
+                  <p style="margin: 12px 0 0; font-size: 13px; line-height: 1.5; color: #6b6b6b">
+                    Or copy this link into your browser
+                  </p>
+                  <p style="margin: 4px 0 0; font-size: 13px; line-height: 1.5; word-break: break-all">
+                    <a href="{{ action_url }}" style="color: #3f76ff">{{ action_url }}</a>
+                  </p>
+                  {% endif %}
+                  {% endif %}
+                  <p style="margin: 24px 0 0; font-size: 13px; line-height: 1.5; color: #6b6b6b">
+                    You received this because notifications are enabled for your workspace on Plane.
+                  </p>
+                </td>
+              </tr>
+            </table>
+          </td>
+          <td></td>
+        </tr>
+      </table>
+    </center>
+  </body>
+</html>

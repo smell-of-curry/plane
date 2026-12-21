@@ -271,7 +271,18 @@ export const mergeMessages = (current: TeamMessage[], incoming: TeamMessage[]) =
   return [...byId.values()].sort((a, b) => a.id - b.id);
 };
 
-export const topLevelMessages = (messages: TeamMessage[]) => messages.filter((message) => message.parent_id == null);
+export function topLevelMessages(
+  messages: TeamMessage[],
+  options: { direct?: boolean; search?: boolean; focus?: number | null } = {}
+) {
+  // Private replies belong in the visible conversation. A search or an older page can
+  // also contain a reply without its parent. Never turn a real match into an empty page.
+  if (options.direct || options.search) return messages;
+  const present = new Set(messages.map((message) => message.id));
+  return messages.filter(
+    (message) => message.parent_id == null || message.id === options.focus || !present.has(message.parent_id)
+  );
+}
 
 export const threadReplies = (messages: TeamMessage[], parentId: number) =>
   messages.filter((message) => message.parent_id === parentId);

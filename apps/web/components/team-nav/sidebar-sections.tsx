@@ -4,171 +4,167 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
+import type { ReactNode } from "react";
+import { Fragment } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { Collapsible } from "@makeplane/propel/components/collapsible";
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { Badge } from "@makeplane/propel/components/badge";
-import { ListItem, ListItemLabel } from "@makeplane/propel/components/list";
-import { ListItemLink } from "@makeplane/propel/elements/list";
-import { ChatOutline, MembersOutline, PinOutline } from "@makeplane/propel/icons";
-import { getFileURL } from "@plane/utils";
+import { ChatOutline, DragDropOutline, MembersOutline } from "@makeplane/propel/icons";
+import { Sortable } from "@plane/blocks/common";
+import { cn, getFileURL } from "@plane/utils";
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import useLocalStorage from "@/hooks/use-local-storage";
 import { TeamLive } from "./live";
 import { useTeamIndex } from "./use-team-index";
-import { peopleHref, peopleUserHref, roomAvatar, roomLabel, sidebarRooms, unreadTotal } from "./helpers";
-import type { TTeamPerson, TTeamRoom } from "./types";
+import { defaultSections, moveRow, peopleHref, peopleUserHref, sidebarRows, unreadTotal } from "./helpers";
+import type { SidebarRow } from "./helpers";
+import type { SectionKey, TTeamIndex } from "./types";
+import { PinButton, saveOrder } from "./sidebar-controls";
 
 function UnreadBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return <Badge variant="brand" size="xs" label={count > 99 ? "99+" : String(count)} />;
 }
 
-function RoomRow(props: {
-  workspaceSlug: string;
-  room: TTeamRoom;
-  people: TTeamPerson[];
-  me: string;
-  onNavigate: () => void;
-}) {
-  const { workspaceSlug, room, people, me, onNavigate } = props;
-  const pathname = usePathname();
-  const href = peopleHref(workspaceSlug, room.id);
-  const label = roomLabel(room, people, me);
-  const avatar = roomAvatar(room, people, me);
-  const active = pathname.includes(`/${workspaceSlug}/people/${room.id}`);
+type SectionProps = { slug: string; kind: "people" | "groups"; index: TTeamIndex; onNavigate: () => void };
 
+function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
+  const path = usePathname();
+  const { storedValue: open, setValue: setOpen } = useLocalStorage<boolean>(`is_team_${kind}_open`, true);
+  const people = kind === "people";
+  const rows = sidebarRows(index, kind);
+  const count = unreadTotal(index.rooms.filter((room) => (room.kind === "direct") === people));
+  const reorder = (items: SidebarRow[]) => {
+    if (items === rows) return;
+    void saveOrder(slug, { [kind]: items.slice(0, 500).map((item) => item.id) });
+  };
   return (
-    <ListItem density="comfortable">
-      <ListItemLink
-        href={href}
-        render={<Link href={href} />}
-        onClick={onNavigate}
-        aria-current={active ? "page" : undefined}
-      >
-        {room.kind === "direct" ? (
-          <Avatar size="sm" src={getFileURL(avatar ?? "")} alt={label} />
-        ) : (
-          <ChatOutline className="size-4 flex-shrink-0" />
+    <Collapsible
+      placement="sidebar"
+      open={open !== false}
+      onOpenChange={setOpen}
+      trigger={
+        <span className="flex items-center gap-2 text-body-xs-semibold whitespace-nowrap text-tertiary">
+          {people ? "People" : "Groups"}
+          <UnreadBadge count={count} />
+        </span>
+      }
+    >
+      <div className="flex w-full flex-col gap-px" data-team-section={kind}>
+        <Sortable<SidebarRow>
+          data={rows}
+          onChange={reorder}
+          keyExtractor={(item) => item.id}
+          render={(item, i) => {
+            const { room, id, label, avatar, pinned } = item;
+            const href = room ? peopleHref(slug, room.id) : peopleUserHref(slug, id);
+            const active = room && path.split("/").includes(room.id);
+            return (
+              <div
+                className={cn(
+                  "group/contact relative flex min-w-0 items-center rounded-md pr-0.5 pl-2 hover:bg-layer-1-hover",
+                  active && "bg-layer-1-selected"
+                )}
+              >
+                <span
+                  className="absolute inset-y-0 left-0 flex cursor-grab items-center text-tertiary opacity-0 group-hover/contact:opacity-100"
+                  title="Drag to reorder"
+                >
+                  <DragDropOutline className="size-3" aria-hidden />
+                </span>
+                <Link
+                  className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md pr-1 pl-1 text-body-sm-medium text-secondary focus-visible:ring-2 focus-visible:ring-accent-strong"
+                  draggable={false}
+                  href={href}
+                  onClick={onNavigate}
+                  aria-current={active ? "page" : undefined}
+                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                  onKeyDown={(event) => {
+                    if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+                    event.preventDefault();
+                    const to = i + (event.key === "ArrowDown" ? 1 : -1);
+                    if (rows[to]?.pinned === pinned) reorder(moveRow(rows, i, to));
+                  }}
+                >
+                  {people ? (
+                    <Avatar size="sm" src={getFileURL(avatar ?? "")} alt="" fallback={label[0]?.toUpperCase()} />
+                  ) : (
+                    <ChatOutline className="size-4 shrink-0" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">{label}</span>
+                  <UnreadBadge count={room && !room.muted ? room.unread : 0} />
+                </Link>
+                <PinButton
+                  slug={slug}
+                  name={label}
+                  roomId={room?.id}
+                  personId={people ? id : undefined}
+                  pinned={pinned}
+                />
+              </div>
+            );
+          }}
+        />
+        {!rows.length && (
+          <Link
+            href={peopleHref(slug)}
+            onClick={onNavigate}
+            className="px-3 py-1.5 text-body-xs-regular text-tertiary hover:text-primary"
+          >
+            {people ? "Find a teammate" : "Find a group"}
+          </Link>
         )}
-        <ListItemLabel>{label}</ListItemLabel>
-        {room.pinned && <PinOutline className="size-3 flex-shrink-0 text-placeholder" aria-label="Pinned" />}
-        <UnreadBadge count={room.muted ? 0 : room.unread} />
-      </ListItemLink>
-    </ListItem>
+      </div>
+    </Collapsible>
   );
 }
 
-function PersonRow(props: { workspaceSlug: string; person: TTeamPerson; onNavigate: () => void }) {
-  const { workspaceSlug, person, onNavigate } = props;
-  const href = peopleUserHref(workspaceSlug, person.id);
-  return (
-    <ListItem density="comfortable">
-      <ListItemLink href={href} render={<Link href={href} />} onClick={onNavigate}>
-        <Avatar size="sm" src={getFileURL(person.avatar ?? "")} alt={person.name} />
-        <ListItemLabel>{person.name}</ListItemLabel>
-      </ListItemLink>
-    </ListItem>
-  );
-}
+type Slots = { navigation: ReactNode; favorites: ReactNode; projects: ReactNode; enabled: boolean };
 
-export const TeamSidebarSections = observer(function TeamSidebarSections() {
+export const TeamSidebarSections = observer(function TeamSidebarSections({
+  navigation,
+  favorites,
+  projects,
+  enabled,
+}: Slots) {
   const { workspaceSlug } = useParams();
   const slug = workspaceSlug?.toString() ?? "";
-  const pathname = usePathname();
+  const path = usePathname();
   const { toggleSidebar, toggleExtendedSidebar } = useAppTheme();
-  const { data } = useTeamIndex(slug || undefined);
-  const { storedValue: groupsOpen, setValue: setGroupsOpen } = useLocalStorage<boolean>("is_team_groups_open", true);
-  const { storedValue: peopleOpen, setValue: setPeopleOpen } = useLocalStorage<boolean>("is_team_people_open", true);
-  const [groupsState, setGroupsState] = useState(groupsOpen !== false);
-  const [peopleState, setPeopleState] = useState(peopleOpen !== false);
-
-  if (!slug) return null;
-
+  const { data } = useTeamIndex(enabled && slug ? slug : undefined);
   const onNavigate = () => {
     if (window.innerWidth < 768) toggleSidebar(true);
     toggleExtendedSidebar(false);
   };
-
-  const rooms = data?.rooms ?? [];
-  const people = data?.people ?? [];
-  const me = data?.me ?? "";
-  const groupRooms = sidebarRooms(rooms, "groups");
-  const peopleRooms = sidebarRooms(rooms, "people");
-  const peopleInRooms = new Set(peopleRooms.flatMap((room) => room.members.filter((id) => id !== me)));
-  const extraPeople = people
-    .filter((person) => person.id !== me && !peopleInRooms.has(person.id))
-    .sort(
-      (a, b) =>
-        Number(b.automated && b.permissions.split(",").includes("work")) -
-        Number(a.automated && a.permissions.split(",").includes("work"))
-    )
-    .slice(0, Math.max(0, 4 - peopleRooms.length));
-  const groupUnread = unreadTotal(rooms.filter((room) => room.kind !== "direct"));
-  const peopleUnread = unreadTotal(rooms.filter((room) => room.kind === "direct"));
-  const everyoneHref = peopleHref(slug);
-  const everyoneActive = pathname.replace(/\/?$/, "/") === everyoneHref;
-
+  const slots: Record<SectionKey, ReactNode> = {
+    navigation,
+    favorites,
+    projects,
+    groups: data && <ChatSection kind="groups" index={data} slug={slug} onNavigate={onNavigate} />,
+    people: data && <ChatSection kind="people" index={data} slug={slug} onNavigate={onNavigate} />,
+  };
+  const directory = peopleHref(slug);
   return (
     <>
-      <TeamLive workspaceSlug={slug} />
-      <Collapsible
-        placement="sidebar"
-        open={groupsState}
-        onOpenChange={(open) => {
-          setGroupsState(open);
-          setGroupsOpen(open);
-        }}
-        trigger={
-          <span className="flex items-center gap-2 text-body-xs-semibold whitespace-nowrap text-tertiary">
-            Groups
-            <UnreadBadge count={groupUnread} />
-          </span>
-        }
-      >
-        <div className="flex w-full flex-col gap-px">
-          {groupRooms.map((room) => (
-            <RoomRow key={room.id} workspaceSlug={slug} room={room} people={people} me={me} onNavigate={onNavigate} />
-          ))}
-        </div>
-      </Collapsible>
-      <Collapsible
-        placement="sidebar"
-        open={peopleState}
-        onOpenChange={(open) => {
-          setPeopleState(open);
-          setPeopleOpen(open);
-        }}
-        trigger={
-          <span className="flex items-center gap-2 text-body-xs-semibold whitespace-nowrap text-tertiary">
-            People
-            <UnreadBadge count={peopleUnread} />
-          </span>
-        }
-      >
-        <div className="flex w-full flex-col gap-px">
-          {peopleRooms.map((room) => (
-            <RoomRow key={room.id} workspaceSlug={slug} room={room} people={people} me={me} onNavigate={onNavigate} />
-          ))}
-          {extraPeople.map((person) => (
-            <PersonRow key={person.id} workspaceSlug={slug} person={person} onNavigate={onNavigate} />
-          ))}
-          <ListItem density="comfortable">
-            <ListItemLink
-              href={everyoneHref}
-              render={<Link href={everyoneHref} />}
-              onClick={onNavigate}
-              aria-current={everyoneActive ? "page" : undefined}
-            >
-              <MembersOutline className="size-4 flex-shrink-0" />
-              <ListItemLabel>View everyone</ListItemLabel>
-            </ListItemLink>
-          </ListItem>
-        </div>
-      </Collapsible>
+      {enabled && slug && <TeamLive workspaceSlug={slug} />}
+      {(data?.sidebar?.sections ?? defaultSections).map((key) => (
+        <Fragment key={key}>{slots[key]}</Fragment>
+      ))}
+      {data && (
+        <Link
+          href={directory}
+          onClick={onNavigate}
+          aria-current={/\/people\/?$/.test(path) ? "page" : undefined}
+          title="Browse people and groups"
+          className="flex h-8 items-center gap-2 rounded-md px-3 text-body-sm-medium text-secondary hover:bg-layer-1-hover"
+        >
+          <MembersOutline className="size-4 shrink-0" aria-hidden />
+          View all
+        </Link>
+      )}
     </>
   );
 });

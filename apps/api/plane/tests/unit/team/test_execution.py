@@ -259,6 +259,14 @@ def test_direct_reply_uses_real_job_agent_room_and_owner(env, decide):
     assert payload["conversation"][-1]["text"] == "Can you check spawn?"
 
 
+def test_agent_answer_stays_on_the_open_thread(env, decide):
+    root = Message.objects.create(room=env["room"], author=env["human"], text="Which version?")
+    followup = Message.objects.create(room=env["room"], author=env["human"], parent=root, text="For mobile?")
+    _run(_reply_job(env, followup))
+    answer = _replies(env["room"], env["chat"].profile.user)[0]
+    assert answer.parent_id == root.pk
+
+
 def test_duplicate_submit_returns_same_queued_job(env, decide):
     incoming = Message.objects.create(room=env["room"], author=env["human"], text="once")
     key = f"message:{incoming.pk}:{env['chat'].pk}"
@@ -483,6 +491,55 @@ def work_gate(monkeypatch):
     monkeypatch.setattr("plane.teamflow.engine.authorized", lambda *args, **kwargs: True)
     monkeypatch.setattr("plane.teamflow.engine.report_work", report_work)
     return reported
+
+
+def test_repository_keys_select_the_configured_name_and_paths_after_an_answer(env):
+    context = _work_context(env, [env["human"]])
+    context["answers"] = [{"kind": "question", "answer": "The marker should say NORTH TRAIL."}]
+    job, _ = _work_job(env, env["engineer"], context)
+    data = runtime.work_context(job)
+    assert data["repository_keys"] == {"beh": {"name": "behavior", "allowed_paths": ["src"]}}
+    assert "resources" not in data["repository_keys"]
+    assert data["work"]["answers"] == context["answers"]
+    assert "repository_keys" in inference.instructions(job)
+
+
+def test_wait_saves_draft_receipts_only_and_rechecks_head_for_same_task(env, monkeypatch, work_gate):
+    monkeypatch.setenv("TEAM_QA_FORGEJO_URL", "https://git.example.com")
+    context = _work_context(env, [env["human"]])
+    draft = {"pr_url": VERIFIED_PR, "revision": BASE, "branch": "team/module-" + context["module_id"]}
+    progress = {"drafts": {"beh": draft}, "observations": [{"source": "prior source"}], "turn": 3}
+    first, _ = _work_job(env, env["engineer"], context, result=progress)
+    first = tasks.claim(first.pk)
+    complete, receipt = runtime.work(first, {"action": "waiting", "summary": "Awaiting the updated route icon."})
+    assert complete
+    assert receipt == {"outcome": "waiting", "module_id": context["module_id"], "drafts": {"beh": draft}}
+    tasks.finish(first, "completed", receipt)
+    second, _ = _work_job(env, env["engineer"], context)
+    second = tasks.claim(second.pk)
+    current = {"state": "open", "draft": True, "ref": BASE}
+
+    def read(project_id, action, authorize):
+        assert authorize() and action == {"repo": "beh", "pr": 7} and project_id == env["project"].id
+        return current
+
+    monkeypatch.setattr(runtime.repository, "read_repository", read)
+    assert runtime.restore_drafts(second)
+    assert second.result["drafts"] == {"beh": draft}
+    assert second.result["refs"] == {"beh": [BASE]}
+    assert "observations" not in second.result
+    second.result = {}
+    current["ref"] = BLOB
+    assert not runtime.restore_drafts(second)
+    assert "drafts" not in second.result
+    current["ref"] = BASE
+    current["draft"] = False
+    assert not runtime.restore_drafts(second)
+    second.context["repositories"] = ["resources"]
+    assert not runtime.restore_drafts(second)
+    second.context["module_id"] = str(uuid4())
+    assert runtime.restore_drafts(second)
+    assert "drafts" not in second.result
 
 
 def test_engineer_draft_records_verified_pr_not_model_url(env, decide, work_gate, monkeypatch):

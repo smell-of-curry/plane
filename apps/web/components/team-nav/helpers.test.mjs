@@ -6,12 +6,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  moveRow,
+  sidebarRows,
   outstandingRequests,
   peopleHref,
   peopleProjectHref,
   requestAnswerHref,
   roomLabel,
-  sidebarRooms,
   sortRooms,
   teamEventsUrl,
   teamIndexKey,
@@ -85,13 +86,38 @@ test("pinned rooms sort ahead of newer unpinned rooms", () => {
 
 test("sidebar splits people and groups and keeps unread rooms", () => {
   assert.deepEqual(
-    sidebarRooms(rooms, "people").map((room) => room.id),
+    sidebarRows({ rooms, me: "me", people: [] }, "people").map((row) => row.room.id),
     ["d1"]
   );
   assert.deepEqual(
-    sidebarRooms(rooms, "groups").map((room) => room.id),
+    sidebarRows({ rooms, me: "me", people: [] }, "groups").map((room) => room.id),
     ["p1", "g1"]
   );
+});
+
+test("personal order keeps pins and unread outside the recent limit and ignores empty project shortcuts", () => {
+  const people = Array.from({ length: 10 }, (_, i) => ({ id: "u" + i, name: "User " + i, permissions: "" }));
+  const sample = {
+    me: "me",
+    people,
+    sidebar: { pins: ["u9", "u8", "u6", "u5", "u4", "u7"], people: ["u4", "u5", "u9"], groups: [] },
+    rooms: [
+      { ...rooms[1], kind: "direct", members: ["me", "u0"], pinned: false, unread: 1 },
+      { ...rooms[2], has_messages: false, pinned: false, unread: 0 },
+      rooms[0],
+    ],
+  };
+  assert.deepEqual(
+    sidebarRows(sample, "people").map((row) => row.id),
+    ["u4", "u5", "u9", "u6", "u7", "u8", "u0"]
+  );
+  assert.deepEqual(
+    sidebarRows(sample, "groups").map((row) => row.id),
+    [rooms[0].id]
+  );
+  const start = ["a", "b", "c"];
+  assert.deepEqual(moveRow(start, 2, 0), ["c", "a", "b"]);
+  assert.equal(moveRow(start, 0, -1), start);
 });
 
 test("direct room labels use the other person's name", () => {

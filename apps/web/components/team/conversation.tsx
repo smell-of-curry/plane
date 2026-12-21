@@ -16,6 +16,8 @@ import { Input, InputGroup } from "@makeplane/propel/components/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/components/menu";
 import {
   AttachOutline,
+  ChatOutline,
+  ChevronDownOutline,
   ChevronLeftOutline,
   CloseOutline,
   DeleteOutline,
@@ -32,7 +34,7 @@ import { EmojiReactionButton, EmojiReactionGroup, EmojiReactionPicker } from "@p
 import type { EmojiReactionType } from "@plane/blocks/emoji-reaction";
 import { stringToEmoji } from "@plane/blocks/emoji-icon-picker";
 import { setToast } from "@plane/blocks/toast";
-import { calculateTimeAgo, cn, convertBytesToSize, getFileURL } from "@plane/utils";
+import { cn, convertBytesToSize, getFileURL } from "@plane/utils";
 import { teamClient } from "./client";
 import { TeamShareDialog } from "./dialogs";
 import {
@@ -80,6 +82,15 @@ type ConversationProps = {
   onJumpToLatest?: () => void;
 };
 
+const clockLabel = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+const fullLabel = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
+function messageTime(timestamp: string) {
+  const instant = new Date(timestamp);
+  if (Number.isNaN(instant.getTime())) return "";
+  return (instant.toDateString() === new Date().toDateString() ? clockLabel : fullLabel).format(instant);
+}
+
 const QUICK_REACTIONS = ["👍", "❤️", "🎉"];
 
 const displayReaction = (reaction: string) => {
@@ -110,6 +121,9 @@ export function TeamConversation(props: ConversationProps) {
   const [focusMessageId, setFocusMessageId] = useState<number | null>(highlightMessageId ?? null);
   const [searchOpen, setSearchOpen] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const threadRef = useRef<HTMLElement>(null);
+  const threadListRef = useRef<HTMLDivElement>(null);
+  const threadAtBottom = useRef(true);
   const viewedMaxRef = useRef(0);
   const stickToBottomRef = useRef(!highlightMessageId);
   const around = !appliedSearch && focusMessageId ? focusMessageId : undefined;
@@ -120,8 +134,18 @@ export function TeamConversation(props: ConversationProps) {
   useTeamRefresh(workspaceSlug, roomId);
 
   const room = data?.room?.id === roomId ? data.room : undefined;
+  const currentRoom = index.rooms.find((candidate) => candidate.id === roomId) ?? room;
   const messages = useMemo(() => mergeMessages(older, data?.messages ?? []), [older, data?.messages]);
-  const roots = useMemo(() => topLevelMessages(messages), [messages]);
+  const roots = useMemo(
+    () =>
+      topLevelMessages(messages, {
+        direct: room?.kind === "direct",
+        search: Boolean(appliedSearch),
+        focus: focusMessageId,
+      }),
+    [messages, room?.kind, appliedSearch, focusMessageId]
+  );
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const threadParent = threadId != null ? messages.find((message) => message.id === threadId) : undefined;
   const replies = threadId != null ? threadReplies(messages, threadId) : [];
   const links = room?.kind === "issue" ? (data?.links ?? []) : [];
@@ -160,12 +184,14 @@ export function TeamConversation(props: ConversationProps) {
 
   useEffect(() => {
     const root = listRef.current;
-    if (!root || !room) return;
+    if (!root || !room || appliedSearch) return;
+    const thread = threadRef.current;
     const observer = new IntersectionObserver(
       (entries) => {
         const viewed: number[] = [];
         entries.forEach((entry) => {
-          if (!entry.isIntersecting) return;
+          if (!entry.isIntersecting || (entry.intersectionRatio < 0.35 && entry.intersectionRect.height < 100)) return;
+          if (thread && root.contains(entry.target) && getComputedStyle(thread).position === "absolute") return;
           const id = Number((entry.target as HTMLElement).dataset.messageId);
           if (Number.isInteger(id) && id > 0) viewed.push(id);
         });
@@ -175,11 +201,13 @@ export function TeamConversation(props: ConversationProps) {
           void markRead(next);
         }
       },
-      { root, threshold: 0.35 }
+      { threshold: [0, 0.05, 0.1, 0.2, 0.35] }
     );
+    // The thread pane scrolls separately and is a sibling of the conversation list.
     root.querySelectorAll("[data-message-id]").forEach((node) => observer.observe(node));
+    thread?.querySelectorAll("[data-message-id]").forEach((node) => observer.observe(node));
     return () => observer.disconnect();
-  }, [markRead, messages, room, threadId]);
+  }, [appliedSearch, markRead, messages, room, threadId]);
 
   useEffect(() => {
     const onVisible = () => {
@@ -195,12 +223,38 @@ export function TeamConversation(props: ConversationProps) {
     node?.scrollIntoView({ block: "center" });
   }, [focusMessageId, messages.length]);
 
+  // The live window is capped at 50, so its length alone misses new arrivals.
+  // Images, clips and the composer can resize after the first paint.
+  const latestId = messages.at(-1)?.id;
   useEffect(() => {
-    if (focusMessageId || appliedSearch || !stickToBottomRef.current) return;
     const root = listRef.current;
-    if (!root) return;
-    root.scrollTop = root.scrollHeight;
-  }, [appliedSearch, focusMessageId, messages.length, roomId]);
+    if (!root || focusMessageId || appliedSearch) return;
+    const pin = () => {
+      if (stickToBottomRef.current) root.scrollTop = root.scrollHeight;
+    };
+    pin();
+    const resized = new ResizeObserver(pin);
+    resized.observe(root);
+    root.querySelectorAll("article").forEach((node) => resized.observe(node));
+    return () => resized.disconnect();
+  }, [appliedSearch, focusMessageId, latestId, roomId, messages.length]);
+
+  useEffect(() => {
+    threadAtBottom.current = true;
+  }, [threadId]);
+
+  useEffect(() => {
+    const node = threadListRef.current;
+    if (!node) return;
+    const pin = () => {
+      if (threadAtBottom.current) node.scrollTop = node.scrollHeight;
+    };
+    pin();
+    const resized = new ResizeObserver(pin);
+    resized.observe(node);
+    node.querySelectorAll("article").forEach((row) => resized.observe(row));
+    return () => resized.disconnect();
+  }, [threadId, latestId, replies.length]);
 
   const jumpToMessage = (messageId: number) => {
     setAppliedSearch("");
@@ -271,6 +325,8 @@ export function TeamConversation(props: ConversationProps) {
     return <div className="flex h-full items-center justify-center text-secondary">Loading conversation…</div>;
   }
 
+  const pinned = currentRoom?.pinned ?? room.pinned;
+  const muted = currentRoom?.muted ?? room.muted;
   const title = roomDisplayName(room, index.people, index.me);
   const peer = room.kind === "direct" ? room.members.find((id) => id !== index.me) : null;
   const preference = async (value: { pinned: boolean } | { muted: boolean }) => {
@@ -296,7 +352,15 @@ export function TeamConversation(props: ConversationProps) {
       >
         <div className="flex min-w-0 flex-1 items-center gap-1">
           {back}
-          <div className="min-w-0">
+          {peer && (
+            <Avatar
+              size="md"
+              src={getFileURL(personById(index.people, peer)?.avatar ?? "")}
+              alt=""
+              fallback={title[0]?.toUpperCase()}
+            />
+          )}
+          <div className={cn("min-w-0", peer && "pl-1.5")}>
             <h2 className="truncate text-h5-medium text-primary" title={title}>
               {peer && onOpenProfile ? (
                 <button
@@ -312,7 +376,11 @@ export function TeamConversation(props: ConversationProps) {
               )}
             </h2>
             <p className="truncate text-body-xs-regular text-tertiary">
-              {working || typing || `${context} · ${room.members.length} members`}
+              {working ||
+                typing ||
+                (peer
+                  ? personById(index.people, peer)?.role || context
+                  : `${context} · ${room.members.length} members`)}
             </p>
           </div>
         </div>
@@ -325,18 +393,20 @@ export function TeamConversation(props: ConversationProps) {
             onClick={() => setSearchOpen((open) => !open)}
           />
           <IconButton
-            aria-label={room.pinned ? "Unpin conversation" : "Pin conversation"}
+            aria-label={pinned ? "Unpin conversation" : "Pin conversation"}
+            title={pinned ? "Unpin conversation" : "Pin conversation"}
+            aria-pressed={pinned}
             variant="ghost"
-            size="sm"
-            icon={<Icon icon={room.pinned ? UnpinOutline : PinOutline} />}
-            onClick={() => void preference({ pinned: !room.pinned })}
+            size="md"
+            icon={<Icon icon={pinned ? UnpinOutline : PinOutline} />}
+            onClick={() => void preference({ pinned: !pinned })}
           />
           <Button
             variant="secondary"
             size="sm"
             stretch="auto"
-            label={room.muted ? "Unmute" : "Mute"}
-            onClick={() => void preference({ muted: !room.muted })}
+            label={muted ? "Unmute" : "Mute"}
+            onClick={() => void preference({ muted: !muted })}
           />
           {room.kind === "group" && room.can_manage && onManageGroup && (
             <Button variant="secondary" size="sm" stretch="auto" label="Manage" onClick={onManageGroup} />
@@ -433,7 +503,11 @@ export function TeamConversation(props: ConversationProps) {
               replyCount={threadReplies(messages, message.id).length}
               searchHit={Boolean(appliedSearch)}
               onOpenProfile={onOpenProfile}
-              onReply={() => setThreadId(message.id)}
+              parent={message.parent_id ? byId.get(message.parent_id) : undefined}
+              onOpenParent={message.parent_id ? () => jumpToMessage(message.parent_id!) : undefined}
+              onReply={() =>
+                setThreadId(message.parent_id && byId.has(message.parent_id) ? message.parent_id : message.id)
+              }
               onOpenHit={() => jumpToMessage(message.id)}
               onShare={(excerpt) => setShare({ messageId: message.id, excerpt })}
               onChanged={afterWrite}
@@ -442,7 +516,10 @@ export function TeamConversation(props: ConversationProps) {
         </div>
 
         {threadParent && (
-          <aside className="absolute inset-0 z-10 flex min-h-0 w-full flex-col border-l border-subtle bg-surface-1 md:static md:w-80 md:max-w-sm">
+          <aside
+            ref={threadRef}
+            className="absolute inset-0 z-10 flex min-h-0 w-full flex-col border-l border-subtle bg-surface-1 md:static md:w-80 md:max-w-sm"
+          >
             <div className="flex items-center justify-between border-b border-subtle px-3 py-2">
               <h3 className="text-body-sm-medium text-primary">Thread</h3>
               <IconButton
@@ -453,11 +530,19 @@ export function TeamConversation(props: ConversationProps) {
                 onClick={() => setThreadId(null)}
               />
             </div>
-            <div className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-2">
+            <div
+              ref={threadListRef}
+              className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 py-2"
+              onScroll={(event) => {
+                const node = event.currentTarget;
+                threadAtBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
+              }}
+            >
               <MessageCard
                 workspaceSlug={workspaceSlug}
                 index={index}
                 room={room}
+                inThread
                 message={threadParent}
                 highlighted={focusMessageId === threadParent.id}
                 replyCount={replies.length}
@@ -471,6 +556,7 @@ export function TeamConversation(props: ConversationProps) {
                   workspaceSlug={workspaceSlug}
                   index={index}
                   room={room}
+                  inThread
                   message={reply}
                   highlighted={focusMessageId === reply.id}
                   replyCount={0}
@@ -487,14 +573,26 @@ export function TeamConversation(props: ConversationProps) {
               room={room}
               parentId={threadParent.id}
               assetReply={threadParent.request?.kind === "asset" && threadParent.request.recipient_id === index.me}
-              onSent={afterWrite}
+              onSent={() => {
+                threadAtBottom.current = true;
+                return afterWrite();
+              }}
             />
           </aside>
         )}
       </div>
 
       {!threadParent && (
-        <Composer key={`room-${room.id}`} workspaceSlug={workspaceSlug} index={index} room={room} onSent={afterWrite} />
+        <Composer
+          key={`room-${room.id}`}
+          workspaceSlug={workspaceSlug}
+          index={index}
+          room={room}
+          onSent={() => {
+            stickToBottomRef.current = true;
+            return afterWrite();
+          }}
+        />
       )}
 
       {share && (
@@ -542,6 +640,9 @@ type MessageCardProps = {
   room: TeamRoom;
   message: TeamMessage;
   highlighted: boolean;
+  inThread?: boolean;
+  parent?: TeamMessage;
+  onOpenParent?: () => void;
   replyCount: number;
   searchHit?: boolean;
   onOpenProfile?: (userId: string) => void;
@@ -558,6 +659,9 @@ function MessageCard(props: MessageCardProps) {
     room,
     message,
     highlighted,
+    inThread,
+    parent,
+    onOpenParent,
     replyCount,
     searchHit,
     onOpenProfile,
@@ -573,6 +677,7 @@ function MessageCard(props: MessageCardProps) {
   const [draft, setDraft] = useState(message.text);
   const [answer, setAnswer] = useState("");
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [linking, setLinking] = useState(false);
 
   const reactions: EmojiReactionType[] = Object.entries(message.reactions ?? {})
@@ -640,10 +745,10 @@ function MessageCard(props: MessageCardProps) {
 
   return (
     <article
-      id={`team-message-${message.id}`}
+      id={inThread ? `team-thread-message-${message.id}` : `team-message-${message.id}`}
       data-message-id={message.id}
       className={cn(
-        "group mb-1.5 rounded-md px-2 py-1.5",
+        "group/message relative mb-1 shrink-0 rounded-md px-2 py-1.5 hover:bg-layer-1",
         highlighted && "bg-layer-1",
         mentioned && "border border-subtle bg-layer-1"
       )}
@@ -666,12 +771,47 @@ function MessageCard(props: MessageCardProps) {
             >
               {author?.name ?? "Member"}
             </button>
-            <time className="text-caption-md-regular text-tertiary" dateTime={message.created_at}>
-              {calculateTimeAgo(message.created_at)}
+            <time
+              className="text-caption-md-regular text-tertiary"
+              dateTime={message.created_at}
+              title={new Date(message.created_at).toLocaleString()}
+            >
+              {messageTime(message.created_at)}
               {message.edited_at ? " · edited" : ""}
             </time>
+            {room.kind === "direct" && onReply && replyCount > 0 && (
+              <button
+                type="button"
+                className="text-body-xs-regular text-tertiary hover:text-accent-primary hover:underline"
+                onClick={onReply}
+              >
+                {replyCountLabel(replyCount)}
+              </button>
+            )}
             {mentioned && room.kind !== "direct" && <Badge variant="brand" size="xs" label="Mentioned you" />}
+            {!message.deleted && (
+              <button
+                type="button"
+                aria-label="Message actions"
+                aria-expanded={toolsOpen}
+                onClick={() => setToolsOpen((current) => !current)}
+                className="ml-auto grid h-6 w-8 place-items-center self-center rounded text-secondary hover:bg-layer-1-hover md:pointer-fine:hidden"
+              >
+                {toolsOpen ? <CloseOutline className="size-4" /> : <MoreHorizontalOutline className="size-4" />}
+              </button>
+            )}
           </div>
+          {onOpenParent && (
+            <button
+              type="button"
+              onClick={onOpenParent}
+              className="my-1 block max-w-full truncate border-l-2 border-subtle pl-2 text-left text-body-xs-regular text-secondary hover:text-primary"
+            >
+              {parent && !parent.deleted
+                ? `Reply to ${personById(index.people, parent.author_id)?.name ?? "Member"} · ${parent.text.slice(0, 96) || "Attachment"}`
+                : "View original message"}
+            </button>
+          )}
           {message.deleted ? (
             <p className="text-body-sm-regular text-tertiary italic">Message deleted</p>
           ) : editing ? (
@@ -811,11 +951,16 @@ function MessageCard(props: MessageCardProps) {
             </div>
           )}
 
-          <div className="mt-1 flex flex-wrap items-center gap-1">
-            {onReply && replyCount > 0 && (
+          <div className="flex flex-wrap items-center gap-1">
+            {room.kind !== "direct" && onReply && replyCount > 0 && (
               <Button variant="ghost" size="sm" stretch="auto" label={replyCountLabel(replyCount)} onClick={onReply} />
             )}
-            <div className="flex flex-wrap items-center gap-1 opacity-100 md:opacity-0 md:group-focus-within:opacity-100 md:group-hover:opacity-100">
+            <div
+              className={cn(
+                "md:pointer-fine:shadow-sm mt-1 flex-wrap items-center gap-1 md:pointer-fine:absolute md:pointer-fine:top-0 md:pointer-fine:right-1 md:pointer-fine:z-10 md:pointer-fine:mt-0 md:pointer-fine:flex md:pointer-fine:rounded-lg md:pointer-fine:border md:pointer-fine:border-subtle md:pointer-fine:bg-surface-1 md:pointer-fine:px-1 md:pointer-fine:opacity-0 md:pointer-fine:group-focus-within/message:opacity-100 md:pointer-fine:group-hover/message:opacity-100",
+                toolsOpen ? "flex" : "hidden"
+              )}
+            >
               {QUICK_REACTIONS.map((emoji) => (
                 <button
                   key={emoji}
@@ -998,13 +1143,20 @@ function Composer(props: ComposerProps) {
   const [cursor, setCursor] = useState(0);
   const [composing, setComposing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const recipients = index.people.filter((person) => person.id !== index.me && room.members.includes(person.id));
+  useEffect(() => {
+    const input = composerRef.current;
+    if (input) {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 128) + "px";
+    }
+  }, [text]);
   const typingTimer = useRef<number | null>(null);
   const mention = mentionQueryAtCursor(text, cursor);
   const mentionPeople = mention
     ? filterPeople(
-        index.people.filter(
-          (person) => room.members.includes(person.id) || room.kind === "project" || room.kind === "issue"
-        ),
+        index.people.filter((person) => room.members.includes(person.id)),
         mention.query,
         index.me
       ).slice(0, 6)
@@ -1056,7 +1208,7 @@ function Composer(props: ComposerProps) {
   };
 
   return (
-    <div className="shrink-0 border-t border-subtle p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div className="shrink-0 px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       {assetReply && (
         <p className="mb-2 text-body-xs-regular text-secondary">Attach the requested file with this thread reply.</p>
       )}
@@ -1099,90 +1251,128 @@ function Composer(props: ComposerProps) {
           ))}
         </ul>
       )}
-      <div className="mb-2 flex flex-wrap gap-2">
-        <select
-          className="max-w-full rounded-md border border-subtle bg-layer-1 px-2 py-1 text-body-xs-regular text-primary"
-          value={request}
-          aria-label="Request type"
-          onChange={(event) => setRequest(event.target.value as typeof request)}
-        >
-          <option value="">Message</option>
-          <option value="question">Question</option>
-          <option value="asset">Asset</option>
-          <option value="review">Review</option>
-          <option value="decision">Decision</option>
-        </select>
+      <div
+        data-composer
+        className="shadow-xs rounded-xl border border-subtle bg-layer-1 px-2 py-1.5 focus-within:border-strong"
+      >
         {request && (
-          <select
-            className="max-w-full rounded-md border border-subtle bg-layer-1 px-2 py-1 text-body-xs-regular text-primary"
-            value={recipientId}
-            aria-label="Request recipient"
-            onChange={(event) => setRecipientId(event.target.value)}
-          >
-            <option value="">Recipient</option>
-            {index.people
-              .filter(
-                (person) => person.id !== index.me && (room.members.includes(person.id) || room.kind !== "direct")
-              )
-              .map((person) => (
-                <option key={person.id} value={person.id}>
-                  {person.name}
-                </option>
-              ))}
-          </select>
+          <div className="mb-1 flex min-w-0 items-center gap-2 border-b border-subtle px-1 pt-1 pb-2 text-body-xs-medium text-secondary">
+            <span className="shrink-0 capitalize">{request} for</span>
+            <div className="relative max-w-56 min-w-0 flex-1">
+              <select
+                className="h-7 w-full appearance-none truncate rounded-md border border-subtle bg-surface-1 pr-7 pl-2 text-body-xs-medium text-primary"
+                value={recipientId}
+                aria-label="Request recipient"
+                onChange={(event) => setRecipientId(event.target.value)}
+              >
+                <option value="">Choose a person</option>
+                {recipients.map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name}
+                  </option>
+                ))}
+              </select>
+              <ChevronDownOutline
+                className="pointer-events-none absolute top-1/2 right-2 size-3 -translate-y-1/2"
+                aria-hidden
+              />
+            </div>
+            <button
+              type="button"
+              aria-label="Cancel request"
+              className="ml-auto grid size-6 shrink-0 place-items-center rounded hover:bg-layer-1-hover"
+              onClick={() => {
+                setRequest("");
+                setRecipientId("");
+                composerRef.current?.focus();
+              }}
+            >
+              <CloseOutline className="size-3.5" />
+            </button>
+          </div>
         )}
-      </div>
-      <div className="flex min-w-0 items-end gap-2">
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(event) => {
-            setFiles((current) => [...current, ...Array.from(event.target.files ?? [])]);
-            event.target.value = "";
-          }}
-        />
-        <IconButton
-          aria-label="Attach files"
-          variant="ghost"
-          size="sm"
-          icon={<Icon icon={AttachOutline} />}
-          onClick={() => fileRef.current?.click()}
-        />
-        <textarea
-          className="max-h-32 min-h-10 min-w-0 flex-1 resize-none rounded-md border border-subtle bg-layer-1 px-3 py-2 text-primary"
-          value={text}
-          placeholder={
-            assetReply ? "Reply in thread and attach the file" : parentId ? "Reply in thread" : "Write a message"
-          }
-          aria-label={
-            assetReply ? "Reply in thread and attach the file" : parentId ? "Reply in thread" : "Write a message"
-          }
-          onChange={(event) => {
-            setText(event.target.value);
-            setCursor(event.target.selectionStart);
-            if (event.target.value.trim()) pingTyping();
-          }}
-          onClick={(event) => setCursor(event.currentTarget.selectionStart)}
-          onKeyUp={(event) => setCursor(event.currentTarget.selectionStart)}
-          onCompositionStart={() => setComposing(true)}
-          onCompositionEnd={() => setComposing(false)}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing) {
-              event.preventDefault();
-              void send();
+        <div className="flex min-w-0 items-center gap-1.5">
+          <input
+            ref={fileRef}
+            type="file"
+            multiple
+            className="hidden"
+            onChange={(event) => {
+              setFiles((current) => [...current, ...Array.from(event.target.files ?? [])]);
+              event.target.value = "";
+            }}
+          />
+          <IconButton
+            aria-label="Attach files"
+            title="Attach files"
+            variant="ghost"
+            size="md"
+            icon={<Icon icon={AttachOutline} />}
+            onClick={() => fileRef.current?.click()}
+          />
+          <textarea
+            ref={composerRef}
+            rows={1}
+            className="max-h-32 min-h-8 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 text-body-sm-regular leading-5 text-primary outline-none placeholder:text-tertiary"
+            value={text}
+            placeholder={
+              assetReply ? "Reply in thread and attach the file" : parentId ? "Reply in thread" : "Write a message"
             }
-          }}
-        />
-        <IconButton
-          aria-label="Send message"
-          variant="primary"
-          size="sm"
-          icon={<Icon icon={TopArrowOutline} />}
-          disabled={sending || (!text.trim() && files.length === 0)}
-          onClick={() => void send()}
-        />
+            aria-label={
+              assetReply ? "Reply in thread and attach the file" : parentId ? "Reply in thread" : "Write a message"
+            }
+            onChange={(event) => {
+              setText(event.target.value);
+              setCursor(event.target.selectionStart);
+              if (event.target.value.trim()) pingTyping();
+            }}
+            onClick={(event) => setCursor(event.currentTarget.selectionStart)}
+            onKeyUp={(event) => setCursor(event.currentTarget.selectionStart)}
+            onCompositionStart={() => setComposing(true)}
+            onCompositionEnd={() => setComposing(false)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey && !composing && !event.nativeEvent.isComposing) {
+                event.preventDefault();
+                void send();
+              }
+            }}
+          />
+          <label
+            className={cn(
+              "relative flex h-8 shrink-0 items-center justify-center gap-0.5 rounded-md px-1.5 text-secondary focus-within:ring-2 focus-within:ring-accent-strong hover:bg-layer-1-hover",
+              request && "text-accent-primary"
+            )}
+            title="Message or request"
+          >
+            <ChatOutline className="size-4" aria-hidden />
+            <ChevronDownOutline className="size-3" aria-hidden />
+            <select
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              value={request}
+              aria-label="Request type"
+              onChange={(event) => {
+                setRequest(event.target.value as typeof request);
+                setRecipientId(event.target.value && recipients.length === 1 ? recipients[0].id : "");
+                composerRef.current?.focus();
+              }}
+            >
+              <option value="">Message</option>
+              <option value="question">Question</option>
+              <option value="asset">Asset</option>
+              <option value="review">Review</option>
+              <option value="decision">Decision</option>
+            </select>
+          </label>
+          <IconButton
+            aria-label="Send message"
+            title="Send message"
+            variant="primary"
+            size="md"
+            icon={<Icon icon={TopArrowOutline} />}
+            disabled={sending || (!text.trim() && files.length === 0)}
+            onClick={() => void send()}
+          />
+        </div>
       </div>
     </div>
   );

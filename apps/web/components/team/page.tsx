@@ -6,9 +6,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { EmptyStateDetailed } from "@plane/blocks/empty-state";
 import { setToast } from "@plane/blocks/toast";
-import { cn } from "@plane/utils";
 import { teamClient } from "./client";
 import { TeamConversation } from "./conversation";
 import { TeamGroupDialog } from "./dialogs";
@@ -72,7 +70,7 @@ export function TeamPage(props: TeamPageProps) {
     if (!shouldResolveDeepLink(roomId, userParam, projectParam, failedResolveRef.current)) return;
     resolvingRef.current = true;
     const openRoom = (room: TeamRoom) => {
-      router.push(
+      router.replace(
         peoplePath(workspaceSlug, room.id, highlightMessageId ? { message: String(highlightMessageId) } : undefined)
       );
     };
@@ -96,6 +94,7 @@ export function TeamPage(props: TeamPageProps) {
       } catch (resolveError) {
         failedResolveRef.current = resolveKey;
         resolvingRef.current = false;
+        router.replace(peoplePath(workspaceSlug));
         setToast({ type: "error", title: "Could not open conversation", message: errorDetail(resolveError) });
       }
     };
@@ -141,40 +140,39 @@ export function TeamPage(props: TeamPageProps) {
     return <div className="flex h-full items-center justify-center text-secondary">Loading people…</div>;
   }
 
-  const showConversation = Boolean(roomId);
   const showSidePanel = Boolean(profileId || settingsOpen);
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-surface-1">
-      <div className={cn("h-full min-h-0 w-full md:w-80 md:shrink-0", showConversation && "hidden md:flex")}>
-        <TeamSidebar
-          index={index}
-          activeRoomId={roomId}
-          onSelectRoom={(room) => {
-            setProfileId(null);
-            setSettingsOpen(false);
-            router.push(peoplePath(workspaceSlug, room.id));
-          }}
-          onSelectPerson={(userId) => void openPerson(userId)}
-          onSelectProject={(projectId) => void openProject(projectId)}
-          onOpenRequest={(requestRoomId, messageId) =>
-            router.push(peoplePath(workspaceSlug, requestRoomId, { message: String(messageId) }))
-          }
-          onNewGroup={() => {
-            setManageRoom(null);
-            setGroupOpen(true);
-          }}
-          onOpenSettings={() => {
-            setProfileId(null);
-            setSettingsOpen(true);
-          }}
-        />
-      </div>
-
-      <main
-        className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden", !showConversation && "hidden md:flex")}
-      >
-        {roomId ? (
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+        {!roomId && (userParam || projectParam) ? (
+          <div className="grid h-full place-items-center text-secondary" role="status">
+            Opening conversation…
+          </div>
+        ) : !roomId ? (
+          <TeamSidebar
+            workspaceSlug={workspaceSlug}
+            index={index}
+            onSelectRoom={(room) => {
+              setProfileId(null);
+              setSettingsOpen(false);
+              router.push(peoplePath(workspaceSlug, room.id));
+            }}
+            onSelectPerson={(userId) => void openPerson(userId)}
+            onSelectProject={(projectId) => void openProject(projectId)}
+            onOpenRequest={(requestRoomId, messageId) =>
+              router.push(peoplePath(workspaceSlug, requestRoomId, { message: String(messageId) }))
+            }
+            onNewGroup={() => {
+              setManageRoom(null);
+              setGroupOpen(true);
+            }}
+            onOpenSettings={() => {
+              setProfileId(null);
+              setSettingsOpen(true);
+            }}
+          />
+        ) : (
           <TeamConversation
             key={roomId}
             workspaceSlug={workspaceSlug}
@@ -192,15 +190,6 @@ export function TeamPage(props: TeamPageProps) {
             }
             onJumpToLatest={() => router.push(peoplePath(workspaceSlug, roomId))}
           />
-        ) : (
-          <div className="flex h-full items-center justify-center p-6">
-            <EmptyStateDetailed
-              align="center"
-              assetKey="inbox"
-              title="Pick a conversation"
-              description="Message a teammate, open a project room, or start a group."
-            />
-          </div>
         )}
       </main>
 

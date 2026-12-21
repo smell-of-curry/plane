@@ -170,6 +170,14 @@ describe("messages", () => {
     expect(threadReplies(messages, 1).map((item) => item.id)).toEqual([2]);
   });
 
+  it("keeps direct answers, thread search hits and replies outside a loaded page visible", () => {
+    const messages = [message(1), message(2, 1), message(3), message(4, 3)];
+    expect(topLevelMessages(messages, { direct: true })).toEqual(messages);
+    expect(topLevelMessages(messages, { search: true })).toEqual(messages);
+    expect(topLevelMessages(messages, { focus: 2 }).map((m) => m.id)).toEqual([1, 2, 3]);
+    expect(topLevelMessages([message(71, 1)]).map((m) => m.id)).toEqual([71]);
+  });
+
   it("returns the latest visible id for read receipts", () => {
     expect(lastVisibleMessageId([message(4), message(9), message(7)])).toBe(9);
   });
