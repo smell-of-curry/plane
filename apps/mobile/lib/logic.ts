@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import type { Check, Issue, Message, Module, Person, Room, Team } from "./contracts";
+import type { Check, Issue, Message, Module, Person, Project, Room, Team } from "./contracts";
 
 export type Deployment = { origin: string; slug: string };
 export const isId = (value: unknown): value is string =>
@@ -98,6 +98,71 @@ export const compareRooms = (a: Room, b: Room) =>
   Number(b.pinned) - Number(a.pinned) ||
   Number(b.unread > 0 && !b.muted) - Number(a.unread > 0 && !a.muted) ||
   b.updated_at.localeCompare(a.updated_at);
+
+export type PeopleEntry =
+  | { kind: "heading"; title: string }
+  | { kind: "person"; person: Person; room?: Room; pinned: boolean }
+  | { kind: "room"; room: Room }
+  | { kind: "project"; project: Project };
+
+export function peopleEntries(team: Team, query: string, mode: "all" | "chats" | "directory"): PeopleEntry[] {
+  const needle = query.trim().toLowerCase();
+  const matches = (value: string) => value.toLowerCase().includes(needle);
+  const members = team.people.filter((p) =>
+    matches([p.name, p.skills, p.role, p.focus, p.team, p.automated ? "agent" : "", p.availability].join(" "))
+  );
+  const contacts = new Set(members.map((p) => p.id));
+  const pins = new Set(team.sidebar?.pins);
+  const order = new Map<string, number>();
+  const first = team.sidebar?.sections?.filter((s) => s === "people" || s === "groups")[0];
+  const sections = first === "people" ? (["people", "groups"] as const) : (["groups", "people"] as const);
+  for (const key of sections) for (const id of team.sidebar?.[key] ?? []) order.set(id, order.size);
+  const rank = (id: string) => order.get(id) ?? Infinity;
+  type Row = { id: string; entry: PeopleEntry };
+  const direct = new Map<string, Room>();
+  const seen = new Set<string>();
+  const listedProjects = new Set<string>();
+  const pinned: Row[] = [],
+    chats: Row[] = [],
+    directory: Row[] = [],
+    projects: Row[] = [];
+  for (const room of [...team.rooms].sort(compareRooms)) {
+    const peer = room.kind === "direct" ? room.members.find((id) => id !== team.me) : undefined;
+    if (peer) direct.set(peer, room);
+    if (mode === "directory") continue;
+    if (room.kind !== "group" && room.has_messages === false && !room.pinned && !room.unread) continue;
+    if (needle && !(peer && contacts.has(peer)) && !matches(visibleName(room, team) + " " + room.preview)) continue;
+    if (peer) seen.add(peer);
+    if (room.kind === "project" && room.project_id) listedProjects.add(room.project_id);
+    (room.pinned ? pinned : chats).push({ id: peer ?? room.id, entry: { kind: "room", room } });
+  }
+  if (mode !== "chats") {
+    for (const person of members) {
+      if (seen.has(person.id)) continue;
+      const room = direct.get(person.id);
+      const saved = room?.pinned ?? pins.has(person.id);
+      (saved ? pinned : directory).push({ id: person.id, entry: { kind: "person", person, room, pinned: saved } });
+    }
+  }
+  if (needle && mode !== "directory") {
+    for (const project of team.projects) {
+      if (!listedProjects.has(project.id) && matches(project.name + " " + project.identifier))
+        projects.push({ id: project.id, entry: { kind: "project", project } });
+    }
+  }
+  const rows: PeopleEntry[] = [];
+  function section(title: string, items: Row[]) {
+    if (!items.length) return;
+    rows.push({ kind: "heading", title });
+    for (const item of items.sort((a, b) => rank(a.id) - rank(b.id))) rows.push(item.entry);
+  }
+  section("Pinned", pinned);
+  section("Conversations", chats);
+  section("Start a project discussion", projects);
+  section("Directory", directory);
+  return rows;
+}
+
 export function mentions(text: string, people: Person[]) {
   const lower = text.toLowerCase();
   return people

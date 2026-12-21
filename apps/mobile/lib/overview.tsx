@@ -8,7 +8,7 @@ import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import type { Item, Person, Post, Room } from "./contracts";
-import { ensureRoom } from "./api";
+import { ensureRoom, teamPost } from "./api";
 import { issueRoute, relativeDate, roomRoute, visibleName } from "./logic";
 import { useAction, useSession } from "./session";
 import { Avatar, Badge, Body, Button, Caption, Card, Icon, IconButton, Row, ui, useColors } from "./ui";
@@ -32,6 +32,35 @@ export function loadPersonInfo(person: Person) {
     .filter(Boolean)
     .join(" · ");
 }
+export function PinControl({
+  name,
+  pinned,
+  roomId,
+  personId,
+}: {
+  name: string;
+  pinned: boolean;
+  roomId?: string;
+  personId?: string;
+}) {
+  const { offline } = useSession();
+  const toggle = useAction(async () => {
+    if (roomId) await teamPost("rooms/" + roomId + "/", { pinned: !pinned });
+    else if (personId) await teamPost("sidebar/", { pin: { person: personId, pinned: !pinned } });
+  });
+  if (!roomId && !personId) return null;
+  const label = (pinned ? "Unpin " : "Pin ") + name;
+  return (
+    <IconButton
+      icon={pinned ? "pin" : "pin-outline"}
+      active={pinned}
+      label={label}
+      disabled={offline}
+      busy={toggle.busy}
+      onPress={() => toggle.run()}
+    />
+  );
+}
 export function Conversation({ room }: { room: Room }) {
   const { team } = useSession(),
     router = useRouter(),
@@ -39,9 +68,10 @@ export function Conversation({ room }: { room: Room }) {
   const peer =
     room.kind === "direct" ? team.people.find((p) => p.id !== team.me && room.members.includes(p.id)) : undefined;
   const activity = room.typing.length ? "Typing…" : room.working.length ? "Working…" : room.preview;
+  const title = visibleName(room, team);
   return (
     <Row
-      title={visibleName(room, team)}
+      title={title}
       subtitle={activity || "Start a conversation"}
       onPress={() => router.push(roomRoute(room.id))}
       left={
@@ -56,12 +86,14 @@ export function Conversation({ room }: { room: Room }) {
         )
       }
       right={
-        <View style={{ alignItems: "flex-end", gap: 4 }}>
-          <Caption>{relativeDate(room.updated_at)}</Caption>
-          <View style={[ui.row, { gap: 4 }]}>
-            {room.pinned ? <Icon name="pin-outline" size={15} color={c.secondary} /> : null}
-            {room.muted ? <Icon name="notifications-off-outline" size={15} color={c.secondary} /> : null}
-            <Badge count={room.unread} muted={room.muted} />
+        <View style={[ui.row, { gap: 2 }]}>
+          <PinControl name={title} pinned={room.pinned} roomId={room.id} />
+          <View style={{ alignItems: "flex-end", gap: 4 }}>
+            <Caption>{relativeDate(room.updated_at)}</Caption>
+            <View style={[ui.row, { gap: 4 }]}>
+              {room.muted ? <Icon name="notifications-off-outline" size={15} color={c.secondary} /> : null}
+              <Badge count={room.unread} muted={room.muted} />
+            </View>
           </View>
         </View>
       }

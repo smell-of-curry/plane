@@ -13,7 +13,6 @@ import { denied, request } from "../lib/api";
 import type { Issue, IssuePage, Module, Project, State } from "../lib/contracts";
 import { itemRoot, projectRoot } from "../lib/deployment";
 import { issueRoute, itemTitle } from "../lib/logic";
-import { useConversation } from "../lib/overview";
 import { Picker } from "../lib/picker";
 import { useAction, useRead, useSession } from "../lib/session";
 import {
@@ -43,8 +42,7 @@ export default function Board() {
 function Kanban({ project }: { project: Project }) {
   const c = useColors(),
     { refresh, offline } = useSession(),
-    router = useRouter(),
-    chat = useConversation();
+    router = useRouter();
   const width = Math.min(useWindowDimensions().width - 36, 385);
   const [selected, setSelected] = useState<Issue>(),
     [search, setSearch] = useState(""),
@@ -72,17 +70,7 @@ function Kanban({ project }: { project: Project }) {
       <Stack.Screen
         options={{
           title: project.name,
-          headerRight: () => (
-            <View style={ui.row}>
-              <IconButton
-                label="Team chat"
-                icon="chatbubbles-outline"
-                busy={chat.busy}
-                onPress={() => chat.run({ kind: "project", project_id: project.id })}
-              />
-              <IconButton label="Add work item" icon="add" onPress={() => add()} />
-            </View>
-          ),
+          headerRight: () => <IconButton label="Add work item" icon="add" onPress={() => add()} />,
         }}
       />
       <View style={{ padding: 12, gap: 8 }}>

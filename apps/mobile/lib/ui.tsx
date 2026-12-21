@@ -72,7 +72,15 @@ export const ui = StyleSheet.create({
 export type Glyph = ComponentProps<typeof Ionicons>["name"];
 export function Icon({ name, color, size = 21 }: { name: Glyph; color?: string; size?: number }) {
   const c = useColors();
-  return <Ionicons name={name} size={size} color={color || c.primary} />;
+  const pin = name === "pin" || name === "pin-outline";
+  return (
+    <Ionicons
+      name={name}
+      size={pin ? Math.min(20, size) : size}
+      color={color || (name === "pin-outline" ? c.secondary : c.primary)}
+      style={pin ? { transform: [{ rotate: "35deg" }] } : undefined}
+    />
+  );
 }
 
 export function Caption({ children, lines, color }: { children: ReactNode; lines?: number; color?: string }) {
@@ -301,12 +309,12 @@ export function IconButton({
       accessibilityRole="button"
       accessibilityLabel={label}
       disabled={disabled || busy}
-      accessibilityState={{ disabled: disabled || busy, busy }}
+      accessibilityState={{ disabled: disabled || busy, busy, selected: active }}
       onPress={onPress}
       style={({ pressed }) => ({
-        width: 42,
-        height: 42,
-        borderRadius: 21,
+        width: 44,
+        height: 44,
+        borderRadius: 22,
         alignItems: "center",
         justifyContent: "center",
         backgroundColor: active ? c.tint : pressed ? c.faint : "transparent",
