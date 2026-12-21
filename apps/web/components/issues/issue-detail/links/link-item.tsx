@@ -17,7 +17,7 @@ import { EIssueServiceType } from "@plane/types";
 import { Icon } from "@makeplane/propel/components/icon";
 import { IconButton } from "@makeplane/propel/components/icon-button";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@makeplane/propel/components/menu";
-import { calculateTimeAgo, copyTextToClipboard } from "@plane/utils";
+import { calculateTimeAgo, copyTextToClipboard, publicWorkspaceUrl } from "@plane/utils";
 // helpers
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
@@ -56,7 +56,7 @@ export const IssueLinkItem = observer(function IssueLinkItem(props: TIssueLinkIt
   const linkDetail = getLinkById(linkId);
   if (!linkDetail) return <></>;
 
-  // const Icon = getIconForLink(linkDetail.url);
+  const publicUrl = publicWorkspaceUrl(linkDetail.url);
   const faviconUrl: string | undefined = linkDetail.metadata?.favicon;
   const linkTitle: string | undefined = linkDetail.metadata?.title;
 
@@ -72,15 +72,15 @@ export const IssueLinkItem = observer(function IssueLinkItem(props: TIssueLinkIt
       >
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <LinkFavicon faviconUrl={faviconUrl} />
-          <Tooltip label={linkDetail.url} layout="stacked" disabled={isMobile}>
+          <Tooltip label={publicUrl} layout="stacked" disabled={isMobile}>
             <a
-              href={linkDetail.url}
+              href={publicUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="flex w-0 flex-1 cursor-pointer items-center text-body-xs-regular"
             >
               <span className="w-0 flex-1 truncate">
-                {linkDetail.title && linkDetail.title !== "" ? linkDetail.title : linkDetail.url}
+                {linkDetail.title && linkDetail.title !== linkDetail.url ? linkDetail.title : publicUrl}
                 {linkTitle && linkTitle !== "" && (
                   <span className="text-caption-sm-regular text-placeholder"> {linkTitle}</span>
                 )}
@@ -98,7 +98,7 @@ export const IssueLinkItem = observer(function IssueLinkItem(props: TIssueLinkIt
             aria-label={t("common.actions.copy_link")}
             icon={<Icon icon={CopyOutline} />}
             onClick={() => {
-              void copyTextToClipboard(linkDetail.url);
+              void copyTextToClipboard(publicUrl);
               setToast({
                 type: "success",
                 title: t("common.link_copied"),

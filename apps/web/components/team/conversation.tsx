@@ -774,7 +774,7 @@ function MessageCard(props: MessageCardProps) {
             <time
               className="text-caption-md-regular text-tertiary"
               dateTime={message.created_at}
-              title={new Date(message.created_at).toLocaleString()}
+              title={fullLabel.format(new Date(message.created_at))}
             >
               {messageTime(message.created_at)}
               {message.edited_at ? " · edited" : ""}
