@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 import { usePathname } from "next/navigation";
 import { Outlet } from "react-router";
@@ -23,7 +25,7 @@ import type { Route } from "./+types/layout";
 
 const WorkspaceSettingLayout = observer(function WorkspaceSettingLayout({ params }: Route.ComponentProps) {
   // router
-  const { workspaceSlug } = params;
+  const { workspaceSlug } = workspaceParams(params);
   // store hooks
   const { workspaceUserInfo, getWorkspaceRoleByWorkspaceSlug } = useUserPermissions();
   // next hooks

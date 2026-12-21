@@ -5,7 +5,7 @@
  */
 
 import React from "react";
-import { Link } from "react-router";
+import { Link } from "@/app/compat/workspace-router";
 import { DefaultTabOutline, MoreHorizontalOutline, PinOutline } from "@makeplane/propel/icons";
 // plane imports
 import { useTranslation } from "@plane/i18n";

@@ -1,0 +1,398 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { useNetInfo } from "@react-native-community/netinfo";
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import Constants from "expo-constants";
+import * as Notifications from "expo-notifications";
+import { useGlobalSearchParams, useRouter } from "expo-router";
+import * as SecureStore from "expo-secure-store";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { Alert, AppState, Platform, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import {
+  PlaneError,
+  denied,
+  endClientSession,
+  failure,
+  listen,
+  pendingLogoutKey,
+  request,
+  sessionGeneration,
+  signOut,
+  teamIndex,
+  teamPost,
+} from "./api";
+import type { Team } from "./contracts";
+import { slug } from "./deployment";
+import { forgetDrafts } from "./drafts";
+import { foregroundChange, pushRoute } from "./logic";
+import { clearPreviews } from "./media-cache";
+import { SignIn } from "./sign-in";
+import { Body, Icon, IconButton, Load, ui, useColors } from "./ui";
+
+type SessionContext = {
+  team: Team;
+  active: boolean;
+  offline: boolean;
+  pushStatus: string;
+  enablePush: () => Promise<void>;
+  refresh: () => void;
+  logout: () => Promise<void>;
+};
+const Session = createContext<SessionContext | null>(null);
+const INDEX = ["team"];
+const PUSH_KEY = "plane.push";
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowBanner: false,
+    shouldShowList: true,
+    shouldPlaySound: false,
+    shouldSetBadge: false,
+  }),
+});
+const queryClient = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 20_000,
+      gcTime: 120_000,
+      networkMode: "always",
+      retry: (attempt, error) => attempt < 1 && !denied(error),
+    },
+    mutations: { networkMode: "always", retry: false },
+  },
+});
+export function useSession() {
+  const value = useContext(Session);
+  if (!value) throw Error("Session unavailable");
+  return value;
+}
+export function useRead<T>(path: string, enabled = true) {
+  const { team } = useSession();
+  const result = useQuery<T>({
+    queryKey: ["read", team.me, path],
+    queryFn: ({ signal }) => request<T>(path, { signal }),
+    enabled,
+  });
+  return { ...result, data: denied(result.error) ? undefined : result.data };
+}
+
+export function useAction<T = void>(
+  action: (arg: T) => Promise<unknown>,
+  options: { onError?: (error: unknown) => void; refresh?: boolean } = {}
+) {
+  const { refresh } = useSession();
+  const locked = useRef(false);
+  const mutation = useMutation({
+    mutationFn: async (arg: T) => {
+      const version = sessionGeneration();
+      try {
+        await action(arg);
+        if (version === sessionGeneration() && options.refresh !== false) refresh();
+      } catch (error) {
+        if (version === sessionGeneration()) {
+          if (options.onError) options.onError(error);
+          else Alert.alert("Couldn’t save", failure(error));
+          if (denied(error) || (error instanceof PlaneError && error.status === 409)) refresh();
+        }
+      } finally {
+        locked.current = false;
+      }
+    },
+  });
+  return {
+    busy: mutation.isPending,
+    run: (arg: T) => {
+      if (locked.current) return;
+      locked.current = true;
+      mutation.mutate(arg);
+    },
+  };
+}
+
+async function unregisterPush() {
+  const token = await SecureStore.getItemAsync(PUSH_KEY);
+  if (!token) return;
+  await teamPost("device/", { token, remove: true });
+  await SecureStore.deleteItemAsync(PUSH_KEY);
+}
+
+function LiveSession({ team, children, onLogout }: { team: Team; children: ReactNode; onLogout: () => Promise<void> }) {
+  const client = useQueryClient(),
+    router = useRouter();
+  const [active, setActive] = useState(AppState.currentState === "active");
+  const { isConnected, isInternetReachable } = useNetInfo();
+  const offline = isConnected === false || isInternetReachable === false;
+  const [pushStatus, setPushStatus] = useState("Not connected");
+  const refresh = useCallback(() => {
+    void client.invalidateQueries({ refetchType: "active" }, { cancelRefetch: false });
+  }, [client]);
+  const lastResponse = Notifications.useLastNotificationResponse();
+  const processed = useRef("");
+  useEffect(() => {
+    const request = lastResponse?.notification.request;
+    if (!request || processed.current === request.identifier) return;
+    processed.current = request.identifier;
+    const route = pushRoute(request.content.data || {}, slug);
+    if (route) router.push(route);
+    Notifications.clearLastNotificationResponse();
+  }, [lastResponse, router]);
+  useEffect(() => {
+    const update = AppState.addEventListener("change", (state) => setActive(state === "active"));
+    const receipt = Notifications.addNotificationReceivedListener(refresh);
+    return () => {
+      update.remove();
+      receipt.remove();
+    };
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!active || offline) return;
+    refresh();
+    // A non-streaming proxy or an expired SSE connection should never leave the foreground stale.
+    let lastSignal = Date.now();
+    const resync = setInterval(() => {
+      if (Date.now() - lastSignal > 35_000) refresh();
+    }, 40_000);
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    let batch: ReturnType<typeof setTimeout> | undefined;
+    const ctrl = new AbortController();
+    let delay = 1_000;
+    function changed() {
+      lastSignal = Date.now();
+      delay = 1_000;
+      if (!batch)
+        batch = setTimeout(() => {
+          batch = undefined;
+          refresh();
+        }, 230);
+    }
+    async function start() {
+      try {
+        await listen(ctrl.signal, changed);
+      } catch (error) {
+        if (denied(error)) refresh();
+      }
+      if (!ctrl.signal.aborted) {
+        retry = setTimeout(start, delay);
+        delay = Math.min(45_000, delay * 2);
+      }
+    }
+    void start();
+    return () => {
+      ctrl.abort();
+      clearTimeout(retry);
+      clearTimeout(batch);
+      clearInterval(resync);
+    };
+  }, [active, offline, refresh]);
+
+  const register = useCallback(async (prompt: boolean) => {
+    const version = sessionGeneration();
+    try {
+      if (Platform.OS === "android" && !Constants.expoConfig?.extra?.plane?.androidPush) {
+        setPushStatus("In-app alerts while Plane is open. Background push needs a configured build.");
+        return;
+      }
+      if (Platform.OS === "android")
+        await Notifications.setNotificationChannelAsync("team", {
+          name: "Team",
+          importance: Notifications.AndroidImportance.HIGH,
+          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+        });
+      const permissions = prompt
+        ? await Notifications.requestPermissionsAsync()
+        : await Notifications.getPermissionsAsync();
+      if (!permissions.granted) {
+        setPushStatus(
+          permissions.canAskAgain ? "Allow alerts on this phone" : "Allow notifications in device settings"
+        );
+        return;
+      }
+      const projectId = Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
+      if (!projectId) throw Error("Unprovisioned");
+      const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
+      if (version !== sessionGeneration()) return;
+      const previous = await SecureStore.getItemAsync(PUSH_KEY);
+      if (previous && previous !== token) await unregisterPush();
+      if (version !== sessionGeneration()) return;
+      await teamPost("device/", { token });
+      if (version !== sessionGeneration()) return;
+      await SecureStore.setItemAsync(PUSH_KEY, token);
+      setPushStatus("Connected to this phone");
+    } catch {
+      setPushStatus("Push unavailable on this phone. Tap to retry.");
+    }
+  }, []);
+  useEffect(() => {
+    if (!active || offline) return;
+    if (!team.preferences.push) {
+      void unregisterPush().catch(() => setPushStatus("Couldn’t disconnect this phone."));
+      setPushStatus("Turned off");
+      return;
+    }
+    void register(false);
+    const watch = Notifications.addPushTokenListener(() => void register(false));
+    return () => watch.remove();
+  }, [active, offline, register, team.preferences.push]);
+  const unread = team.rooms.reduce((sum, r) => sum + (r.muted ? 0 : r.unread), 0);
+  useEffect(() => {
+    void Notifications.setBadgeCountAsync(unread).catch(() => undefined);
+  }, [unread]);
+  const allowed = team.rooms
+    .map((room) => room.id)
+    .sort()
+    .join(",");
+  useEffect(() => {
+    void forgetDrafts(team.me, allowed.split(",")).catch(() =>
+      Alert.alert("Couldn’t clean old drafts", "Check storage access on this phone.")
+    );
+  }, [team.me, allowed]);
+  const context = useMemo(
+    () => ({ team, active, offline, pushStatus, enablePush: () => register(true), refresh, logout: onLogout }),
+    [active, offline, pushStatus, team, refresh, onLogout, register]
+  );
+  return (
+    <Session.Provider value={context}>
+      {children}
+      <SyncAlerts />
+    </Session.Provider>
+  );
+}
+function SyncAlerts() {
+  const { team, active, offline } = useSession(),
+    router = useRouter();
+  const c = useColors(),
+    insets = useSafeAreaInsets(),
+    { room } = useGlobalSearchParams<{ room?: string }>();
+  const previous = useRef(team);
+  const [route, setRoute] = useState<string | null>(null);
+  useEffect(() => {
+    const destination = foregroundChange(previous.current, team, room);
+    previous.current = team;
+    if (!active || offline || !team.preferences.push) setRoute(null);
+    else if (destination) setRoute(destination);
+  }, [team, active, offline, room]);
+  useEffect(() => {
+    if (!route) return;
+    const expire = setTimeout(() => setRoute(null), 5000);
+    return () => clearTimeout(expire);
+  }, [route]);
+  if (!route) return null;
+  return (
+    <View
+      style={[
+        ui.row,
+        ui.card,
+        {
+          position: "absolute",
+          top: insets.top + 6,
+          left: 16,
+          right: 16,
+          zIndex: 50,
+          elevation: 12,
+          backgroundColor: c.surface,
+          borderColor: c.line,
+          paddingHorizontal: 10,
+        },
+      ]}
+    >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLiveRegion="polite"
+        style={[ui.row, ui.flex, { minHeight: 48 }]}
+        onPress={() => {
+          setRoute(null);
+          router.push(route);
+        }}
+      >
+        <Icon name="notifications-outline" />
+        <Body strong lines={1}>
+          {route === "/work" ? "New work update" : "New messages"}
+        </Body>
+      </Pressable>
+      <IconButton icon="close" label="Dismiss notification" onPress={() => setRoute(null)} />
+    </View>
+  );
+}
+function SessionGate({ children }: { children: ReactNode }) {
+  const c = useColors(),
+    client = useQueryClient(),
+    router = useRouter();
+  const {
+    data: team,
+    error,
+    refetch,
+  } = useQuery({ queryKey: INDEX, queryFn: ({ signal }) => teamIndex(signal), gcTime: Infinity });
+  const [closing, setClosing] = useState(false);
+  const previous = useRef<string | null>(null);
+  useEffect(() => {
+    try {
+      clearPreviews();
+    } catch {
+      Alert.alert("Couldn’t clear cached file previews");
+    }
+  }, [team?.me]);
+  useEffect(() => {
+    const next = team?.me || null;
+    if (previous.current && previous.current !== next) {
+      client.removeQueries({ predicate: (query) => query.queryKey[0] !== "team" });
+      void forgetDrafts().catch(() => Alert.alert("Couldn’t clean local drafts"));
+      if (!next) endClientSession();
+    }
+    previous.current = next;
+  }, [team?.me, client]);
+  async function logout() {
+    router.replace("/");
+    setClosing(true);
+    try {
+      await SecureStore.setItemAsync(pendingLogoutKey, "1");
+      await client.cancelQueries();
+      endClientSession();
+      await Promise.allSettled([
+        unregisterPush(),
+        forgetDrafts(),
+        Notifications.dismissAllNotificationsAsync(),
+        Notifications.setBadgeCountAsync(0),
+      ]);
+      await signOut();
+    } catch {
+      Alert.alert("Signed out on this phone", "Plane will finish closing the session when you reconnect.");
+    } finally {
+      client.clear();
+      client.setQueryData(INDEX, null);
+      setClosing(false);
+    }
+  }
+  if (closing || team === undefined)
+    return (
+      <View style={{ flex: 1, justifyContent: "center", backgroundColor: c.background }}>
+        <Load error={error} retry={() => void refetch()} />
+      </View>
+    );
+  if (!team)
+    return (
+      <SignIn
+        onSuccess={(value) => {
+          client.setQueryData(INDEX, value);
+        }}
+      />
+    );
+  return (
+    <LiveSession key={team.me} team={team} onLogout={logout}>
+      {children}
+    </LiveSession>
+  );
+}
+
+export function AppSession({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={queryClient}>
+      <SessionGate>{children}</SessionGate>
+    </QueryClientProvider>
+  );
+}

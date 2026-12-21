@@ -1,0 +1,33 @@
+{
+  "expo": {
+    "name": "Plane Workspace",
+    "slug": "plane-workspace",
+    "scheme": "plane-workspace",
+    "version": "1.0.0",
+    "platforms": ["ios", "android"],
+    "icon": "./assets/plane.png",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "config": { "usesNonExemptEncryption": false }
+    },
+    "android": {
+      "softwareKeyboardLayoutMode": "resize",
+      "adaptiveIcon": { "backgroundColor": "#02131e", "foregroundImage": "./assets/plane.png" }
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      ["expo-notifications", { "defaultChannel": "team" }],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Choose screenshots and clips to attach to a conversation or test.",
+          "cameraPermission": "Take a photo or clip to share in Plane.",
+          "microphonePermission": "Include sound in clips you record for Plane."
+        }
+      ],
+      ["expo-splash-screen", { "backgroundColor": "#02131e", "image": "./assets/plane.png", "imageWidth": 120 }]
+    ]
+  }
+}

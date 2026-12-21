@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 // plane imports
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
@@ -22,7 +24,7 @@ import { GeneralProjectSettingsControlSection } from "@/components/project/setti
 
 function ProjectSettingsPage({ params }: Route.ComponentProps) {
   // router
-  const { workspaceSlug, projectId } = params;
+  const { workspaceSlug, projectId } = workspaceParams(params);
   // store hooks
   const { currentProjectDetails } = useProject();
   const { allowPermissions } = useUserPermissions();

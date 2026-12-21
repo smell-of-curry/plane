@@ -24,7 +24,7 @@ import { useProject } from "@/hooks/store/use-project";
 import useIssuePeekOverviewRedirection from "@/hooks/use-issue-peek-overview-redirection";
 import { usePlatformOS } from "@/hooks/use-platform-os";
 // components
-import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
+import { IssueIdentifier, useStageTitle } from "@/components/issues/issue-detail/issue-identifier";
 // local imports
 import { useRelationOperations } from "../issue-detail-widgets/relations/helper";
 import { RelationIssueProperty } from "./properties";
@@ -69,6 +69,7 @@ export const RelationIssueListItem = observer(function RelationIssueListItem(pro
   const { isMobile } = usePlatformOS();
   // derived values
   const issue = getIssueById(relationIssueId);
+  const stageTitle = useStageTitle(issue);
   const { handleRedirection } = useIssuePeekOverviewRedirection(!!issue?.is_epic);
   const issueOperations = useRelationOperations(issue?.is_epic ? EIssueServiceType.EPICS : EIssueServiceType.ISSUES);
   const projectDetail = (issue && issue.project_id && project.getProjectById(issue.project_id)) || undefined;
@@ -137,6 +138,7 @@ export const RelationIssueListItem = observer(function RelationIssueListItem(pro
               <div className="flex-shrink-0">
                 {projectDetail && (
                   <IssueIdentifier
+                    showModuleLabel={stageTitle === issue.name}
                     projectId={projectDetail.id}
                     issueTypeId={issue.type_id}
                     projectIdentifier={projectDetail.identifier}
@@ -147,8 +149,8 @@ export const RelationIssueListItem = observer(function RelationIssueListItem(pro
                 )}
               </div>
 
-              <Tooltip label={issue.name} layout="stacked" disabled={isMobile}>
-                <span className="w-0 flex-1 truncate text-body-xs-regular text-primary">{issue.name}</span>
+              <Tooltip label={stageTitle} layout="stacked" disabled={isMobile}>
+                <span className="w-0 flex-1 truncate text-body-xs-regular text-primary">{stageTitle}</span>
               </Tooltip>
             </div>
             {/* The row's ControlLink activates on click and on Enter/Space, so a property picker's

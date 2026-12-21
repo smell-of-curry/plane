@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 import { useRouter } from "next/navigation";
 import useSWR from "swr";
@@ -25,7 +27,7 @@ import type { Route } from "./+types/page";
 
 function ArchivedIssueDetailsPage({ params }: Route.ComponentProps) {
   // router
-  const { workspaceSlug, projectId, archivedIssueId } = params;
+  const { workspaceSlug, projectId, archivedIssueId } = workspaceParams(params);
   const router = useRouter();
   // states
   // hooks

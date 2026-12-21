@@ -13,7 +13,7 @@ import { ControlLink } from "@plane/blocks/layout";
 import { findTotalDaysInRange, generateWorkItemLink } from "@plane/utils";
 // components
 import { SIDEBAR_WIDTH } from "@/components/gantt-chart/constants";
-import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
+import { IssueIdentifier, useStageTitle } from "@/components/issues/issue-detail/issue-identifier";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useIssues } from "@/hooks/store/use-issues";
@@ -48,6 +48,7 @@ export const IssueGanttBlock = observer(function IssueGanttBlock(props: Props) {
 
   // derived values
   const issueDetails = getIssueById(issueId);
+  const stageTitle = useStageTitle(issueDetails);
   const stateDetails =
     issueDetails && getProjectStates(issueDetails?.project_id)?.find((state) => state?.id == issueDetails?.state_id);
 
@@ -73,7 +74,7 @@ export const IssueGanttBlock = observer(function IssueGanttBlock(props: Props) {
               className="sticky w-auto flex-1 truncate overflow-hidden px-2.5 py-1 text-body-xs-regular text-primary"
               style={{ left: `${SIDEBAR_WIDTH}px` }}
             >
-              {issueDetails?.name}
+              {stageTitle}
             </div>
           </div>
         }
@@ -113,6 +114,7 @@ export const IssueGanttSidebarBlock = observer(function IssueGanttSidebarBlock(p
 
   // derived values
   const issueDetails = getIssueById(issueId);
+  const stageTitle = useStageTitle(issueDetails);
   const projectIdentifier = getProjectIdentifierById(issueDetails?.project_id);
 
   const handleIssuePeekOverview = (e: any) => {
@@ -141,6 +143,7 @@ export const IssueGanttSidebarBlock = observer(function IssueGanttSidebarBlock(p
       <div className="relative flex h-full w-full cursor-pointer items-center gap-2">
         {issueDetails?.project_id && (
           <IssueIdentifier
+            showModuleLabel={stageTitle === issueDetails.name}
             issueId={issueDetails.id}
             projectId={issueDetails.project_id}
             size="xs"
@@ -148,8 +151,8 @@ export const IssueGanttSidebarBlock = observer(function IssueGanttSidebarBlock(p
             displayProperties={issuesFilter?.issueFilters?.displayProperties}
           />
         )}
-        <Tooltip label={issueDetails?.name ?? ""} layout="stacked" disabled={isMobile}>
-          <span className="flex-grow truncate text-body-xs-medium">{issueDetails?.name}</span>
+        <Tooltip label={stageTitle} layout="stacked" disabled={isMobile}>
+          <span className="flex-grow truncate text-body-xs-medium">{stageTitle}</span>
         </Tooltip>
       </div>
     </ControlLink>

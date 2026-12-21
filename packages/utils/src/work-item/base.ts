@@ -28,6 +28,7 @@ import { EIssueLayoutTypes } from "@plane/types";
 import { orderArrayBy } from "../array";
 import { getDate } from "../datetime";
 import { isEditorEmpty } from "../editor";
+import { publicWorkspacePath } from "../workspace-path";
 
 type THandleIssuesMutation = (
   formData: Partial<TIssue>,
@@ -343,8 +344,8 @@ export const generateWorkItemLink = ({
   isArchived?: boolean;
   isEpic?: boolean;
 }): string => {
-  const archiveIssueLink = `/${workspaceSlug}/projects/${projectId}/archives/issues/${issueId}`;
-  const workItemLink = `/${workspaceSlug}/browse/${projectIdentifier}-${sequenceId}/`;
+  const archiveIssueLink = publicWorkspacePath(`/${workspaceSlug}/projects/${projectId}/archives/issues/${issueId}`);
+  const workItemLink = publicWorkspacePath(`/${workspaceSlug}/browse/${projectIdentifier}-${sequenceId}/`);
   const epicLink = workItemLink;
 
   return isArchived ? archiveIssueLink : isEpic ? epicLink : workItemLink;

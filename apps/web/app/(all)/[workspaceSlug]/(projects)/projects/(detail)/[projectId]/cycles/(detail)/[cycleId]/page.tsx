@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 // plane imports
 import { EmptyStateDetailed } from "@plane/blocks/empty-state";
@@ -23,7 +25,7 @@ import type { Route } from "./+types/page";
 function CycleDetailPage({ params }: Route.ComponentProps) {
   // router
   const router = useAppRouter();
-  const { workspaceSlug, projectId, cycleId } = params;
+  const { workspaceSlug, projectId, cycleId } = workspaceParams(params);
   // store hooks
   const { getCycleById, loader } = useCycle();
   const { getProjectById } = useProject();

@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { useState } from "react";
 import { observer } from "mobx-react";
 // types
@@ -36,7 +38,7 @@ const WorkspaceMembersSettingsPage = observer(function WorkspaceMembersSettingsP
   const [inviteModal, setInviteModal] = useState(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   // router
-  const { workspaceSlug } = params;
+  const { workspaceSlug } = workspaceParams(params);
   // store hooks
   const { workspaceUserInfo, allowPermissions } = useUserPermissions();
   const {

@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { useState } from "react";
 import { observer } from "mobx-react";
 // plane imports
@@ -42,7 +44,7 @@ function ProjectCyclesPage({ params }: Route.ComponentProps) {
   const { getProjectById, currentProjectDetails } = useProject();
   // router
   const router = useAppRouter();
-  const { workspaceSlug, projectId } = params;
+  const { workspaceSlug, projectId } = workspaceParams(params);
   // theme hook
   const { resolvedTheme } = useTheme();
   // plane hooks

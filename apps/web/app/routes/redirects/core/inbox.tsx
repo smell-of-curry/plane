@@ -4,12 +4,14 @@
  * See the LICENSE file for details.
  */
 
+import { publicWorkspacePath, workspaceParams } from "@plane/utils";
+
 import { redirect } from "react-router";
 import type { Route } from "./+types/inbox";
 
 export const clientLoader = ({ params }: Route.ClientLoaderArgs) => {
-  const { workspaceSlug, projectId } = params;
-  throw redirect(`/${workspaceSlug}/projects/${projectId}/intake/`);
+  const { workspaceSlug, projectId } = workspaceParams(params);
+  throw redirect(publicWorkspacePath(`/${workspaceSlug}/projects/${projectId}/intake/`));
 };
 
 export default function Inbox() {

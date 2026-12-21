@@ -5,7 +5,8 @@
  */
 
 import { useMemo } from "react";
-import { useLocation, useNavigate, useParams as useParamsRR, useSearchParams as useSearchParamsRR } from "react-router";
+import { useSearchParams as useSearchParamsRR } from "react-router";
+import { useLocation, useNavigate, useParams as useParamsRR } from "../workspace-router";
 import { ensureTrailingSlash } from "./helper";
 
 export function useRouter() {

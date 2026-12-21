@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 // plane package imports
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
@@ -44,7 +46,7 @@ function AnalyticsPage({ params }: Route.ComponentProps) {
     EUserPermissionsLevel.WORKSPACE
   );
 
-  const workspaceSlug = params.workspaceSlug;
+  const workspaceSlug = workspaceParams(params).workspaceSlug;
   const ANALYTICS_TABS = useAnalyticsTabs(workspaceSlug.toString());
 
   // the route owns the selected tab; each tab is a link to its route

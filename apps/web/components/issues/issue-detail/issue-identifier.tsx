@@ -5,10 +5,12 @@
  */
 
 import { observer } from "mobx-react";
+import { useParams } from "next/navigation";
 // plane imports
-import type { TIssueIdentifierProps } from "@plane/types";
+import type { TIssue, TIssueIdentifierProps } from "@plane/types";
 // components
 import { IdentifierText } from "@/components/issues/issue-detail/identifier-text";
+import { contextualTitle } from "@/components/team-flow/templates";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useModule } from "@/hooks/store/use-module";
@@ -26,7 +28,17 @@ function getModuleLabel(moduleIds: string[] | null | undefined, getModuleNameByI
   return names.join(", ");
 }
 
-export const IssueIdentifier = observer(function IssueIdentifier(props: TIssueIdentifierProps) {
+export function useStageTitle(issue?: Pick<TIssue, "name" | "module_ids"> | null) {
+  const { moduleId } = useParams();
+  const { getModuleNameById } = useModule();
+  const module = getModuleLabel(issue?.module_ids, getModuleNameById);
+  const inside = !!moduleId && !!issue?.module_ids?.includes(moduleId.toString());
+  return contextualTitle(issue?.name ?? "", module, inside);
+}
+
+type Props = TIssueIdentifierProps & { showModuleLabel?: boolean };
+
+export const IssueIdentifier = observer(function IssueIdentifier(props: Props) {
   const { projectId, variant, size, displayProperties, enableClickToCopyIdentifier = false } = props;
   // store hooks
   const { getProjectIdentifierById } = useProject();
@@ -42,7 +54,8 @@ export const IssueIdentifier = observer(function IssueIdentifier(props: TIssueId
   const issueSequenceId = isUsingStoreData ? issue?.sequence_id : props.issueSequenceId;
   const shouldRenderIssueID = displayProperties ? displayProperties.key : true;
   const issueIdKey = `${projectIdentifier}-${issueSequenceId}`;
-  const moduleLabel = isUsingStoreData ? getModuleLabel(issue?.module_ids, getModuleNameById) : null;
+  const moduleLabel =
+    isUsingStoreData && props.showModuleLabel !== false ? getModuleLabel(issue?.module_ids, getModuleNameById) : null;
   const displayLabel = moduleLabel || issueIdKey;
 
   if (!shouldRenderIssueID) return null;

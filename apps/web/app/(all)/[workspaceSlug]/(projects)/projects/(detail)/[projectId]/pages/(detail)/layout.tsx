@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 // component
 import { Outlet } from "react-router";
 import useSWR from "swr";
@@ -16,7 +18,7 @@ import type { Route } from "./+types/layout";
 import { PageDetailsHeader } from "./header";
 
 export default function ProjectPageDetailsLayout({ params }: Route.ComponentProps) {
-  const { workspaceSlug, projectId } = params;
+  const { workspaceSlug, projectId } = workspaceParams(params);
   const { fetchPagesList } = usePageStore(EPageStoreType.PROJECT);
   // fetching pages list
   useSWR(`PROJECT_PAGES_${projectId}`, () => fetchPagesList(workspaceSlug, projectId));

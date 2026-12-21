@@ -130,6 +130,7 @@ export interface IWorkspaceSearchResult {
 export interface IWorkspaceIssueSearchResult {
   id: string;
   name: string;
+  module_name?: string | null;
   project__identifier: string;
   project_id: string;
   sequence_id: number;

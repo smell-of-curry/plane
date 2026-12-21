@@ -7,6 +7,7 @@
 import { useState, useRef, forwardRef } from "react";
 import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
+import { useStageTitle } from "@/components/issues/issue-detail/issue-identifier";
 import { MoreHorizontalOutline } from "@makeplane/propel/icons";
 import { IconButton } from "@makeplane/propel/components/icon-button";
 // plane imports
@@ -46,6 +47,7 @@ export const CalendarIssueBlock = observer(
     const menuActionRef = useRef<HTMLButtonElement | null>(null);
     // hooks
     const { workspaceSlug } = useParams();
+    const stageTitle = useStageTitle(issue);
     const { t } = useTranslation();
     const { getProjectStates } = useProjectState();
     const { getIsIssuePeeked } = useIssueDetail();
@@ -150,7 +152,7 @@ export const CalendarIssueBlock = observer(
                       </span>
                     )}
                     <div className="min-w-0 flex-1 truncate text-caption-md-medium lg:text-body-xs-regular">
-                      {issue.name}
+                      {stageTitle}
                     </div>
                   </div>
                   {/* Wrapper exists only to stop clicks reaching the ControlLink; the

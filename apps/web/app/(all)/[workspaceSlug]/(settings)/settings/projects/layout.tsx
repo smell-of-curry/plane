@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { useEffect } from "react";
 import { observer } from "mobx-react";
 import { Outlet } from "react-router";
@@ -14,7 +16,7 @@ import { useAppRouter } from "@/hooks/use-app-router";
 import type { Route } from "./+types/layout";
 
 function ProjectSettingsLayout({ params }: Route.ComponentProps) {
-  const { workspaceSlug, projectId } = params;
+  const { workspaceSlug, projectId } = workspaceParams(params);
   // router
   const router = useAppRouter();
   // store hooks

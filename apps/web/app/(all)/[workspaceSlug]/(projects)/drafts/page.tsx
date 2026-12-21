@@ -4,13 +4,15 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 // components
 import { PageHead } from "@/components/core/page-title";
 import { WorkspaceDraftIssuesRoot } from "@/components/issues/workspace-draft";
 import type { Route } from "./+types/page";
 
 function WorkspaceDraftPage({ params }: Route.ComponentProps) {
-  const { workspaceSlug } = params;
+  const { workspaceSlug } = workspaceParams(params);
   const pageTitle = "Workspace Draft";
 
   return (

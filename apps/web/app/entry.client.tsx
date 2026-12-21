@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { publicWorkspaceUrl } from "@plane/utils";
 import { initPromise } from "@plane/i18n";
 import { startTransition, StrictMode } from "react";
 import { hydrateRoot } from "react-dom/client";
@@ -13,6 +14,10 @@ import polyfills from "@/lib/polyfills";
 import { isStaleAssetErrorMessage, recoverFromStaleAsset } from "@/lib/stale-asset-error";
 
 void polyfills;
+
+// Preserve query and fragment before React Router reads a legacy bookmark.
+const canonical = publicWorkspaceUrl(window.location.href);
+if (canonical !== window.location.href) window.history.replaceState(window.history.state, "", canonical);
 
 // Production-only: in dev these errors come from the dev server itself (restarts,
 // stale optimized deps) and auto-reloading would mask them.

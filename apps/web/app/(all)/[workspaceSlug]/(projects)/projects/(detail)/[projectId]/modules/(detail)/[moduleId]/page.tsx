@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 import useSWR from "swr";
 // plane imports
@@ -23,7 +25,7 @@ import type { Route } from "./+types/page";
 function ModuleIssuesPage({ params }: Route.ComponentProps) {
   // router
   const router = useAppRouter();
-  const { workspaceSlug, projectId, moduleId } = params;
+  const { workspaceSlug, projectId, moduleId } = workspaceParams(params);
   // store hooks
   const { fetchModuleDetails, getModuleById } = useModule();
   const { getProjectById } = useProject();

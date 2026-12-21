@@ -92,6 +92,8 @@ from plane.bgtasks.storage_metadata_task import get_asset_object_metadata
 from .base import BaseAPIView
 from plane.utils.host import base_host
 from plane.utils.serializers import writable_data
+from plane.teamflow.access import visible_targets
+from plane.teamflow.graph import add_relations
 from plane.utils.issue_relation_mapper import get_actual_relation
 from plane.bgtasks.webhook_task import model_activity
 from plane.app.permissions import ROLE
@@ -2720,16 +2722,16 @@ class IssueRelationListCreateAPIEndpoint(BaseAPIView):
         actual_relation = get_actual_relation(relation_type)
         is_reverse = relation_type in ["blocking", "start_after", "finish_after"]
 
-        # Scope to workspace to prevent cross-tenant IDOR
-        # Relations can cross projects so only workspace scope is enforced
+        # Cross-project handoffs require access to both work items.
         issues = list(
             Issue.issue_objects.filter(
+                visible_targets(request.user, slug),
                 workspace__slug=slug,
                 pk__in=issues,
             ).values_list("id", flat=True)
         )
 
-        IssueRelation.objects.bulk_create(
+        add_relations(
             [
                 IssueRelation(
                     issue_id=(issue if is_reverse else issue_id),

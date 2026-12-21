@@ -126,6 +126,12 @@ export class RedisManager {
     return this.redisClient;
   }
 
+  /** Dedicated subscriber connection. The shared client cannot enter subscribe mode. */
+  public duplicateSubscriber(): Redis | null {
+    const client = this.getClient();
+    return client ? client.duplicate() : null;
+  }
+
   public isClientConnected(): boolean {
     return this.isConnected && this.redisClient !== null;
   }

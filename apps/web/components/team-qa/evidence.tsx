@@ -1,0 +1,181 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import { API_BASE_URL } from "@plane/constants";
+import { getFileURL } from "@plane/utils";
+import { qaPath } from "./client";
+import { lineClass, linkClass } from "./fields";
+import { compact, displayDate } from "./helpers";
+import type { Build, Entry, Pull } from "./types";
+
+export function Pulls({ prs }: { prs: Pull[] }) {
+  if (!prs.length) return null;
+  const dependencies = prs.filter((pr) => ["showdown", "sdk", "data"].includes(pr.role));
+  return (
+    <ul className="divide-y divide-subtle rounded-md border border-subtle px-3">
+      {!!dependencies.length && (
+        <li className="py-2 text-body-xs-regular text-secondary">
+          Merge {dependencies.map((pr) => pr.repo).join(", ")} before the BEH change. Verify the BEH pins against the
+          merged revisions.
+        </li>
+      )}
+      {prs.map((pr) => (
+        <li key={pr.url} className="py-2">
+          <div className={lineClass}>
+            <a href={pr.url} className={linkClass} target="_blank" rel="noreferrer">
+              {pr.repo} #{pr.number}
+            </a>
+            <span>
+              {pr.state} · {pr.author}
+            </span>
+            <span>
+              CI {pr.ci} · {pr.review}
+            </span>
+          </div>
+          <details>
+            <summary className="cursor-pointer text-body-xs-regular break-all text-secondary">
+              {pr.branch} · {compact(pr.head)}
+            </summary>
+            <code className="block break-all">{pr.head}</code>
+            {pr.checks.map((check) => (
+              <p key={check.name}>
+                {check.name} · {check.status}
+              </p>
+            ))}
+            {pr.incomplete && <p>Some Forgejo checks or reviews could not be read.</p>}
+          </details>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Automated({ build, path, run = build.run }: { build: Build; path: string; run?: Build["run"] }) {
+  if (!run?.id || !run?.counts) {
+    return <p className="text-secondary">No automated results linked to this deployment.</p>;
+  }
+  return (
+    <details>
+      <summary className="cursor-pointer text-body-sm-medium text-primary">
+        Bot tests · {run.counts.passed} passed · {run.counts.failed} failed · {run.counts.skipped} skipped
+      </summary>
+      <div className="space-y-2 pt-2 text-secondary">
+        <p>
+          {run.id} · {run.status} · {displayDate(run.started ?? null)}
+        </p>
+        {build.pins?.sdk && run.sha !== build.pins.sdk && (
+          <p>This bot differs from the SDK pinned by BEH. Repeat the run with the pinned bot.</p>
+        )}
+        <p>
+          {run.coverage === "time only"
+            ? "This run started after deployment. The manager did not report per-run pack revisions."
+            : "The manager reported matching pack revisions for this run."}{" "}
+          Retail checks are recorded separately.
+        </p>
+        {run.sha && (
+          <p className="break-all">
+            Bot {run.sha} · {run.pin}
+          </p>
+        )}
+        {run.gaps?.map((item) => (
+          <p key={item.name}>
+            {item.name} · {item.status}
+          </p>
+        ))}
+        <div className={lineClass}>
+          {run.artifacts?.map((file) => (
+            <a
+              key={file.index}
+              className={linkClass}
+              href={`${API_BASE_URL}${path}builds/${build.id}/runs/${run.id}/artifacts/${file.index}/`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {file.kind} {file.index + 1}
+            </a>
+          ))}
+        </div>
+      </div>
+    </details>
+  );
+}
+
+export function Preview({ build, slug, issueId }: { build: Build; slug: string; issueId: string }) {
+  return (
+    <div className="space-y-2 rounded-lg border border-subtle bg-surface-1 p-3">
+      {build.available && <p className="text-body-sm-medium text-primary">{build.join}</p>}
+      <details>
+        <summary className="cursor-pointer text-body-sm-regular text-secondary">
+          {build.server} · BEH {compact(build.beh)} · RES {compact(build.res)}
+          {build.resource_source === "release" && " (released pack)"}
+        </summary>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 py-2 text-body-xs-regular">
+          <dt>Deployed</dt>
+          <dd>{displayDate(build.deployed)}</dd>
+          <dt>Verified</dt>
+          <dd>{displayDate(build.verified_at)}</dd>
+          {build.game_version && (
+            <>
+              <dt>Server</dt>
+              <dd>{build.game_version}</dd>
+            </>
+          )}
+          <dt>BEH</dt>
+          <dd className="font-mono break-all">{build.beh}</dd>
+          <dt>RES</dt>
+          <dd className="font-mono break-all">{build.res}</dd>
+          {["data", "showdown", "sdk"].map((name) => (
+            <div key={name} className="contents">
+              <dt>{name}</dt>
+              <dd className="font-mono break-all">{build.pins?.[name] || "Unknown"}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
+      <Automated build={build} path={qaPath(slug, issueId)} />
+      {!!build.previous_runs?.length && (
+        <details className="space-y-2">
+          <summary className="cursor-pointer text-secondary">Previous automated runs</summary>
+          {build.previous_runs.map((run) => (
+            <Automated key={run.id} build={build} path={qaPath(slug, issueId)} run={run} />
+          ))}
+        </details>
+      )}
+    </div>
+  );
+}
+
+export function History({ entries }: { entries: Entry[] }) {
+  if (!entries.length) return null;
+  return (
+    <details>
+      <summary className="cursor-pointer text-body-xs-medium text-secondary">History ({entries.length})</summary>
+      <ol className="divide-y divide-subtle text-body-xs-regular text-secondary">
+        {entries.map((row) => (
+          <li className="space-y-1 py-2" key={row.id}>
+            <p className="text-primary">
+              {row.actor || "System"} · {row.action} · {displayDate(row.at)}
+            </p>
+            <p>{[row.details.device, row.details.client_version, row.details.timezone].filter(Boolean).join(" · ")}</p>
+            {["actual", "context", "questions", "answer", "detail", "version", "change", "risks"].map((key) => {
+              const value = row.details[key];
+              return typeof value === "string" && value ? (
+                <p key={key} className="whitespace-pre-wrap">
+                  {value}
+                </p>
+              ) : null;
+            })}
+            {row.file && (
+              <a href={getFileURL(row.file.url)} className={linkClass} target="_blank" rel="noreferrer">
+                {row.file.name}
+              </a>
+            )}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}

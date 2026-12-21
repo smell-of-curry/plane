@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { publicWorkspacePath, workspaceParams } from "@plane/utils";
+
 import { redirect } from "react-router";
 import { useTranslation } from "@plane/i18n";
 import { EmptyStateDetailed } from "@plane/blocks/empty-state";
@@ -19,13 +21,13 @@ import type { Route } from "./+types/page";
 const issueService = new IssueService();
 
 export async function clientLoader({ params }: Route.ClientLoaderArgs) {
-  const { workspaceSlug, projectId, issueId } = params;
+  const { workspaceSlug, projectId, issueId } = workspaceParams(params);
 
   try {
     const data = await issueService.getIssueMetaFromURL(workspaceSlug, projectId, issueId);
 
     if (data) {
-      throw redirect(`/${workspaceSlug}/browse/${data.project_identifier}-${data.sequence_id}`);
+      throw redirect(publicWorkspacePath(`/${workspaceSlug}/browse/${data.project_identifier}-${data.sequence_id}/`));
     }
 
     return { error: true, workspaceSlug };

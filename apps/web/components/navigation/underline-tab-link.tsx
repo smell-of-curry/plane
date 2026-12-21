@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { Link } from "react-router";
+import { Link } from "@/app/compat/workspace-router";
 import type { LinkProps } from "react-router";
 import { Tab } from "@makeplane/propel/components/tabs";
 import type { TabProps } from "@makeplane/propel/components/tabs";

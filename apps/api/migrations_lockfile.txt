@@ -7,3 +7,9 @@
 db: 0127_project_design_boards
 
 license: 0006_instance_is_current_version_deprecated
+
+team: 0001_initial
+
+teamflow: 0001_initial
+
+teamqa: 0001_initial

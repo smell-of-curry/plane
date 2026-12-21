@@ -1,0 +1,543 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+import json
+from concurrent.futures import ThreadPoolExecutor
+from copy import deepcopy
+from datetime import datetime, timedelta, timezone as tz
+from io import BytesIO
+from threading import Barrier
+from types import SimpleNamespace
+from unittest.mock import patch
+from uuid import uuid4
+
+import pytest
+from django.db import connections
+from django.utils import timezone
+from rest_framework.test import APIClient
+
+from plane.db.models import (
+    FileAsset,
+    Issue,
+    IssueLink,
+    IssueRelation,
+    Module,
+    ModuleIssue,
+    Project,
+    ProjectMember,
+    State,
+    User,
+    WorkspaceMember,
+)
+from plane.team.models import Message, Participant, Profile, Room
+from plane.teamflow.models import Brief, FlowStep, StepStatus
+from plane.teamqa.models import Build, Check, Notice, Record, Review
+from plane.teamqa.notices import coordinate
+from plane.teamqa.prepare import prepare
+from plane.teamqa.service import enroll, refresh
+from plane.teamqa.tasks import reconcile_state, synchronize_reviews
+
+
+pytestmark = [pytest.mark.contract, pytest.mark.django_db]
+SPEC = {
+    "action": "Join from the hub.",
+    "expected": "Start with the correct inventory.",
+    "setup": "Use two disposable accounts.",
+    "players": 2,
+    "platform": "PC",
+    "target": "coding",
+}
+DETAILS = {"device": "Windows", "client_version": "example-1", "context": "fresh pack"}
+CANDIDATE = {
+    "prs": [
+        {
+            "repo": "engine",
+            "role": "beh",
+            "number": 87,
+            "head": "a" * 40,
+            "branch": "example",
+            "ci": "pending",
+            "state": "open",
+            "url": "https://git.example/team/engine/pulls/87",
+            "author": "example",
+            "review": "awaiting review",
+            "files": [],
+        }
+    ],
+    "server": "PR-87",
+    "join": "Hub → PR-87",
+    "deployed": "2026-12-10T16:00:00Z",
+    "beh": "a" * 40,
+    "res": "b" * 40,
+    "run": {"status": "passed"},
+}
+
+
+@pytest.fixture
+def qa(workspace, create_user, session_client, monkeypatch, mock_celery):
+    project = Project.objects.create(workspace=workspace, name="Project", identifier="PRJ")
+    ProjectMember.objects.create(project=project, member=create_user, role=20)
+    monkeypatch.setenv(
+        "TEAM_QA_PROJECTS",
+        json.dumps(
+            {
+                str(project.pk): {"owner": "team", "repositories": {"beh": "engine", "res": "assets"}},
+            }
+        ),
+    )
+    monkeypatch.setenv("TEAM_QA_FORGEJO_URL", "https://git.example")
+    states = {
+        group: State.objects.create(project=project, name=name, group=group, color="#012345")
+        for group, name in [("unstarted", "Todo"), ("started", "Active"), ("completed", "Done")]
+    }
+    module = Module.objects.create(project=project, name="Demo", status="in-progress")
+    issue = Issue.objects.create(project=project, name="Review", state=states["unstarted"])
+    code = Issue.objects.create(project=project, name="Coding", state=states["completed"])
+    for row in (issue, code):
+        ModuleIssue.objects.create(project=project, issue=row, module=module)
+    FlowStep.objects.create(issue=code, module=module, key="coding")
+    IssueLink.objects.create(issue=code, project=project, url="https://git.example/team/engine/pulls/87")
+    base = f"/api/workspaces/{workspace.slug}/team/qa/"
+    path = f"{base}{issue.pk}/"
+    with patch("plane.teamqa.service.observe", side_effect=lambda *args: (deepcopy(CANDIDATE), "")) as probe:
+        yield SimpleNamespace(
+            workspace=workspace,
+            project=project,
+            module=module,
+            issue=issue,
+            code=code,
+            base=base,
+            path=path,
+            client=session_client,
+            actor=create_user,
+            probe=probe,
+        )
+
+
+def add_check(qa):
+    enroll(qa.issue, explicit=True)
+    build = refresh(qa.issue.pk)
+    response = qa.client.post(qa.path, {"action": "add", "build_id": str(build.pk), "spec": SPEC}, format="json")
+    assert response.status_code == 200, response.data
+    return {"build_id": str(build.pk), "check_id": str(response.data["build"]["checks"][0]["id"])}
+
+
+def post(qa, action, payload, expected=200, client=None):
+    response = (client or qa.client).post(qa.path, {**payload, "action": action}, format="json")
+    assert response.status_code == expected, response.data
+    return response.data
+
+
+def member(qa, role=15):
+    user = User.objects.create(username="tester", email="tester@example.invalid")
+    WorkspaceMember.objects.create(workspace=qa.workspace, member=user, role=role)
+    ProjectMember.objects.create(project=qa.project, member=user, role=role)
+    client = APIClient()
+    client.force_authenticate(user=user)
+    return user, client
+
+
+def test_no_retroactive_enrolment_and_paused_module(qa):
+    synchronize_reviews()
+    assert not Review.objects.exists()
+    FlowStep.objects.create(module=qa.module, issue=qa.issue, key="review")
+    synchronize_reviews()
+    assert Review.objects.get().pk == qa.issue.id
+    fields = add_check(qa)
+    qa.module.status = "paused"
+    qa.module.save()
+    qa.probe.reset_mock()
+    post(qa, "claim", fields, 409)
+    qa.probe.assert_not_called()
+    assert qa.client.get(qa.path).data["build"]["available"] is False
+
+
+def test_single_claim_and_membership_revocation(qa):
+    fields = add_check(qa)
+    tester, client = member(qa, 20)
+    post(qa, "claim", fields, client=client)
+    post(qa, "claim", fields, client=client)
+    post(qa, "claim", fields, 409)
+    assert Record.objects.filter(action="claim").count() == 1
+    post(qa, "passed", {**fields, **DETAILS}, 409)
+    ProjectMember.objects.filter(project=qa.project, member=tester).update(is_active=False)
+    assert client.get(qa.path).status_code in (403, 404)
+    assert client.get(qa.base).data == []
+    assert client.post(qa.path, {**fields, **DETAILS, "action": "passed"}, format="json").status_code in (403, 404)
+    post(qa, "release", fields)
+    post(qa, "claim", fields)
+    assert Check.objects.get().tester == qa.actor
+
+
+def test_restricted_guest_and_issue_move(qa):
+    add_check(qa)
+    _, guest = member(qa, 5)
+    assert guest.get(qa.path).status_code == 403
+    new_project = Project.objects.create(workspace=qa.workspace, name="Other", identifier="OTH")
+    Issue.objects.filter(pk=qa.issue.pk).update(project=new_project)
+    assert qa.client.get(qa.path).status_code == 404
+    assert qa.client.get(qa.base).data == []
+
+
+def test_failure_reopens_only_affected_work_and_preserves_history(qa):
+    fields = add_check(qa)
+    post(qa, "add", {"build_id": fields["build_id"], "spec": {**SPEC, "platform": "Xbox"}})
+    other = Check.objects.get(spec__platform="Xbox")
+    xbox = {**fields, "check_id": str(other.pk)}
+    post(qa, "claim", xbox)
+    post(qa, "passed", {**xbox, **DETAILS})
+    post(qa, "claim", fields)
+    post(qa, "failed", {**fields, **DETAILS}, 400)
+    post(qa, "failed", {**fields, **DETAILS, "actual": "The inventory is empty.", "evidence_id": str(uuid4())}, 400)
+    assert not IssueRelation.objects.filter(issue=qa.issue).exists()
+    evidence = FileAsset.objects.create(
+        project=qa.project,
+        workspace=qa.workspace,
+        issue=qa.issue,
+        asset="example.png",
+        attributes={"type": "image/png", "name": "example.png"},
+        is_uploaded=True,
+        entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT,
+    )
+    failure = {**fields, **DETAILS, "actual": "The inventory is empty.", "evidence_id": str(evidence.pk)}
+    post(qa, "failed", failure)
+    post(qa, "failed", failure, 409)
+    assert IssueRelation.objects.filter(issue=qa.issue, relation_type="blocked_by").count() == 1
+    assert Record.objects.get(action="failed").asset == evidence
+    qa.code.refresh_from_db()
+    qa.issue.refresh_from_db()
+    assert qa.code.state.group == "unstarted"
+    assert qa.issue.state.group == "unstarted"
+    assert Check.objects.get(id=other.pk).status == "passed"
+    qa.probe.side_effect = lambda *args: ({**deepcopy(CANDIDATE), "res": "c" * 40}, "")
+    current = refresh(qa.issue.pk)
+    assert current.checks.get(spec__platform="PC").status == "retest"
+    assert current.checks.get(spec__platform="PC").requested_tester == qa.actor
+    assert current.checks.get(spec__platform="Xbox").status == "untested"
+    post(qa, "passed", {**fields, **DETAILS}, 409)
+    old = qa.client.get(qa.path, {"build": fields["build_id"]}).data["build"]
+    assert old["available"] is False
+    assert {row["status"] for row in old["checks"]} == {"passed", "failed"}
+    post(qa, "late report", {**fields, "actual": "Late note"})
+    assert Record.objects.filter(action="late report", build=fields["build_id"]).exists()
+    assert Build.objects.count() == 2
+
+
+def test_fresh_verification_needed_and_replay_is_safe(qa):
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    qa.probe.side_effect = lambda *args: ({"prs": []}, "Server offline")
+    post(qa, "passed", {**fields, **DETAILS}, 409)
+    assert Check.objects.get().status == "claimed"
+    qa.probe.side_effect = lambda *args: (deepcopy(CANDIDATE), "")
+    post(qa, "passed", {**fields, **DETAILS})
+    assert Build.objects.count() == 1
+    post(qa, "passed", {**fields, **DETAILS}, 409)
+    assert Record.objects.filter(action="passed").count() == 1
+
+
+def test_release_needs_human_decision_and_no_implicit_publication(qa):
+    fields = add_check(qa)
+    draft = {
+        **fields,
+        "change": "Restored inventory on reconnect.",
+        "version": "v1",
+        "target": "BETA",
+        "baseline": "v0",
+    }
+    post(qa, "approve", fields, 409)
+    post(qa, "draft", draft, 409)
+    post(qa, "exception", fields, 400)
+    post(qa, "exception", {**fields, "actual": "Separate console ticket."})
+    post(qa, "approve", fields)
+    response = post(qa, "draft", draft)
+    release = response["build"]["release"]
+    assert release["changes"][0]["exceptions"] == 1
+    assert release["changes"][0]["beh"] == CANDIDATE["beh"]
+    assert draft["change"] in release["discord"]
+    assert not release["milestones"]
+    assert Build.objects.get().approved_at <= timezone.now()
+    assert not Record.objects.filter(action="announced").exists()
+    payload = {
+        **fields,
+        "version_at": release["updated_at"].isoformat().replace("+00:00", "Z"),
+        "detail": "Reviewed v1",
+    }
+    saved = post(qa, "release approved", payload)
+    assert saved["build"]["release"]["milestones"][0]["current"]
+    post(qa, "blog published", payload, 400)
+    change = {**draft, "notes": "Review console coverage.", "version_at": payload["version_at"]}
+    revised = post(qa, "draft", change)
+    assert not revised["build"]["release"]["milestones"][0]["current"]
+    post(qa, "deployed", payload, 409)
+
+
+@pytest.mark.django_db(transaction=True)
+def test_two_humans_cannot_claim_the_same_check(qa):
+    fields = add_check(qa)
+    other, _ = member(qa, 20)
+    barrier = Barrier(2)
+
+    def compete(actor):
+        try:
+            client = APIClient()
+            client.force_authenticate(user=actor)
+            barrier.wait(timeout=10)
+            response = client.post(qa.path, {**fields, "action": "claim"}, format="json")
+            return response.status_code
+        finally:
+            connections.close_all()
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert sorted(pool.map(compete, [qa.actor, other])) == [200, 409]
+    assert Record.objects.filter(action="claim").count() == 1
+
+
+def test_agent_prepares_once_from_shared_context_and_cannot_pass_for_humans(qa):
+    shared = Room.objects.create(workspace=qa.workspace, project=qa.project, issue=qa.issue, kind="issue")
+    private = Room.objects.create(workspace=qa.workspace, project=qa.project, kind="direct")
+    Message.objects.create(room=shared, author=qa.actor, text="Use a fresh pack.")
+    Message.objects.create(room=shared, author=qa.actor, text="Obsolete decision", deleted=True)
+    Message.objects.create(room=private, author=qa.actor, text="Private conversation")
+    Brief.objects.create(
+        workspace_id=qa.workspace.id, project_id=qa.project.id, issue=qa.issue, outcome="Restore inventory"
+    )
+    Brief.objects.create(workspace_id=qa.workspace.id, project_id=uuid4(), issue=qa.code, outcome="Old project")
+    enroll(qa.issue, explicit=True)
+    build = refresh(qa.issue.pk)
+    proposal = {"checks": [{**SPEC, "status": "passed"}, SPEC], "risks": "Console joins"}
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.prepare_review", return_value=proposal) as propose,
+    ):
+        prepare(build)
+        prepare(Build.objects.get())
+        assert propose.call_count == 1
+        _, context, key = propose.call_args.args
+        assert key == f"qa:{build.pk}"
+        assert context["brief"][0]["outcome"] == "Restore inventory"
+        assert len(context["brief"]) == 1
+        assert [row["text"] for row in context["decisions"]] == ["Use a fresh pack."]
+        assert context["build"]["beh"] == CANDIDATE["beh"]
+    assert Check.objects.get().status == "untested"
+    assert not Build.objects.get().approved_at
+
+
+def test_superseded_agent_response_is_discarded(qa):
+    enroll(qa.issue, explicit=True)
+    build = refresh(qa.issue.pk)
+
+    def reply(*args):
+        qa.probe.side_effect = lambda *args: ({**deepcopy(CANDIDATE), "res": "f" * 40}, "")
+        refresh(qa.issue.pk)
+        return {"checks": [SPEC]}
+
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.prepare_review", side_effect=reply),
+    ):
+        prepare(build)
+    assert not Check.objects.exists()
+
+
+def test_enrolled_qa_and_qualified_reminders_only(qa, monkeypatch):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    assert client.get(qa.base).data == []
+    post(qa, "claim", fields, 403, client)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    Participant.objects.create(room=room, user=qa.actor)
+    assert client.get(qa.base).data[0]["open_checks"] == 1
+    profile = Profile.objects.create(workspace=qa.workspace, user=tester, devices=["Xbox"])
+    enabled = {"owner": "team", "repositories": {"beh": "engine", "res": "assets"}, "notifications": True}
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.id): enabled}))
+    now = datetime(2026, 12, 21, 14, tzinfo=tz.utc)
+    build_id = fields["build_id"]
+    Build.objects.filter(id=build_id).update(prepared_at=now - timedelta(hours=3))
+    Review.objects.filter(pk=qa.issue.pk).update(checked_at=now)
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.post_group", return_value=True) as group,
+        patch("plane.team.delivery.notify", return_value=True) as notify,
+        patch("plane.teamqa.notices.timezone.now", return_value=now),
+    ):
+        coordinate(build_id)
+        coordinate(build_id)
+        assert group.call_count == 1
+        assert SPEC["action"] in group.call_args.args[3]
+        assert notify.call_count == 2
+        assert Notice.objects.filter(key__contains="unclaimed").count() == 0
+        profile.devices = ["PC"]
+        profile.save()
+        Review.objects.filter(pk=qa.issue.pk).update(paused=True)
+        coordinate(build_id)
+        assert notify.call_count == 2
+        Review.objects.filter(pk=qa.issue.pk).update(paused=False)
+        coordinate(build_id)
+        coordinate(build_id)
+        assert notify.call_count == 3
+        assert notify.call_args.args[2] == str(tester.id)
+        post(qa, "claim", fields, client=client)
+        assert client.get(qa.base).data[0]["mine"] == 1
+        Participant.objects.filter(user=tester).delete()
+        coordinate(build_id)
+        assert Check.objects.get().status == "untested"
+        assert client.get(qa.base).data == []
+
+
+def test_link_existing_bug_by_identifier_and_recheck_device(qa):
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    bug = Issue.objects.create(project=qa.project, name="Open regression", state=qa.issue.state)
+    payload = {**fields, "actual": "Inventory disappeared", "bug_identifier": f"PRJ-{bug.sequence_id}"}
+    post(qa, "failed", payload, 400)
+    post(qa, "failed", {**payload, **DETAILS, "bug_identifier": f"OTH-{bug.sequence_id}"}, 400)
+    result = post(qa, "failed", {**payload, **DETAILS})
+    assert result["build"]["checks"][0]["bug"]["id"] == bug.id
+    assert IssueRelation.objects.filter(issue=qa.issue, related_issue=bug, relation_type="blocked_by").count() == 1
+
+
+def test_unconfigured_project_never_follows_input_links(qa, monkeypatch):
+    monkeypatch.setenv("TEAM_QA_PROJECTS", "{}")
+    assert qa.client.get(qa.path).data == {"enabled": False, "related": []}
+    post(qa, "track", {}, 404)
+    qa.probe.assert_not_called()
+
+
+def test_asset_work_needs_linked_res_and_passing_resource_ci(qa):
+    assets = Issue.objects.create(project=qa.project, name="Assets", state=qa.code.state)
+    ModuleIssue.objects.create(project=qa.project, issue=assets, module=qa.module)
+    FlowStep.objects.create(module=qa.module, issue=assets, key="assets")
+    enroll(qa.issue, explicit=True)
+    assert refresh(qa.issue.pk) is None
+    assert "Link the RES" in Review.objects.get().reason
+    candidate = deepcopy(CANDIDATE)
+    companion = {
+        **candidate["prs"][0],
+        "role": "res",
+        "head": candidate["res"],
+        "repo": "assets",
+        "number": 4,
+        "url": "https://git.example/team/assets/pulls/4",
+    }
+    candidate["prs"].append(companion)
+    IssueLink.objects.create(issue=assets, project=qa.project, url=companion["url"])
+    qa.probe.side_effect = lambda *args: (deepcopy(candidate), "")
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    post(qa, "passed", {**fields, **DETAILS})
+    post(qa, "approve", fields, 409)
+    companion["ci"] = "success"
+    assert post(qa, "approve", fields)["build"]["approved_at"]
+
+
+def test_previous_bot_artifacts_stay_bound_to_their_own_run(qa):
+    candidate = deepcopy(CANDIDATE)
+    previous = "run-pr-87-41234"
+    candidate["run"] = {"id": previous, "artifacts": [{"kind": "screenshot", "index": 0}]}
+    qa.probe.side_effect = lambda *args: (deepcopy(candidate), "")
+    fields = add_check(qa)
+    candidate["run"]["id"] = "run-pr-87-61234"
+    refresh(qa.issue.id)
+    data = qa.client.get(qa.path).data["build"]
+    assert data["previous_runs"][0]["id"] == previous
+    root = f"{qa.path}builds/{fields['build_id']}/runs/"
+    asset = f"{root}{previous}/artifacts/0/"
+    with patch("plane.teamqa.views.load_artifact", return_value=(BytesIO(b"example"), "image/png")) as getter:
+        assert qa.client.get(f"{root}run-pr-87-7777/artifacts/0/").status_code == 404
+        assert qa.client.get(f"{root}{previous}/artifacts/1/").status_code == 404
+        getter.assert_not_called()
+        result = qa.client.get(asset)
+        assert result.status_code == 200
+        assert result["Cache-Control"] == "private, no-store"
+        assert b"".join(result.streaming_content) == b"example"
+        getter.assert_called_once_with(previous, 0, "screenshot")
+        ProjectMember.objects.filter(project=qa.project, member=qa.actor).update(is_active=False)
+        assert qa.client.get(asset).status_code in (403, 404)
+        assert getter.call_count == 1
+
+
+def test_retest_invites_original_tester_once_without_reposting_to_group(qa, monkeypatch):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    Participant.objects.create(room=room, user=qa.actor)
+    enabled = {
+        "owner": "team",
+        "repositories": {"beh": "engine", "res": "assets"},
+        "notifications": True,
+        "reminder_minutes": 0,
+    }
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.id): enabled}))
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.post_group", return_value=True) as group,
+        patch("plane.team.delivery.notify", return_value=True) as notify,
+    ):
+        coordinate(fields["build_id"])
+        post(qa, "claim", fields, client=client)
+        post(qa, "failed", {**fields, **DETAILS, "actual": "Empty inventory."}, client=client)
+        coordinate(fields["build_id"])
+        assert Notice.objects.filter(key__contains="failure").count() == 1
+        notify.reset_mock()
+        updated = deepcopy(CANDIDATE)
+        updated["prs"][0]["head"] = updated["beh"] = "e" * 40
+        qa.probe.side_effect = lambda *args: (deepcopy(updated), "")
+        build = refresh(qa.issue.pk)
+        coordinate(build.id)
+        coordinate(build.id)
+        assert group.call_count == 1
+        assert notify.call_count == 1
+        assert notify.call_args.args[2] == str(tester.pk)
+        assert "retest" in notify.call_args.args[4]
+        Review.objects.filter(pk=qa.issue.pk).update(reason="Server offline")
+        coordinate(build.id)
+        assert notify.call_count == 1
+
+
+def test_merge_history_keeps_newer_qa_distinct(qa):
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    post(qa, "passed", {**fields, **DETAILS})
+    post(qa, "approve", fields)
+    draft = {"change": "Inventory restoration.", "target": "BETA", "version": "v2", "baseline": "v1"}
+    saved = post(qa, "draft", {**fields, **draft})["build"]["release"]
+    newer = deepcopy(CANDIDATE)
+    newer["prs"][0]["head"] = newer["beh"] = "c" * 40
+    qa.probe.side_effect = lambda *args: (deepcopy(newer), "")
+    build = refresh(qa.issue.pk)
+    check = build.checks.get()
+    assert check.status == "retest"
+    assert check.requested_tester == qa.actor
+    current = {"build_id": str(build.id), "check_id": str(check.id)}
+    post(qa, "claim", current)
+    post(qa, "passed", {**current, **DETAILS})
+    post(qa, "approve", current)
+    payload = {**draft, **current, "version_at": saved["updated_at"].isoformat()}
+    post(qa, "draft", payload, 409)
+    updated = post(qa, "draft", {**payload, "replace_id": fields["build_id"]})
+    assert [row["id"] for row in updated["build"]["release"]["changes"]] == [build.id]
+    assert Record.objects.filter(action="release build replaced").count() == 1
+    assert Record.objects.filter(action="passed").count() == 2
+
+
+def test_only_finished_code_review_yields_to_missing_preview(qa):
+    step = FlowStep.objects.create(issue=qa.issue, module=qa.module, key="review", status=StepStatus.RUNNING)
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    Review.objects.filter(pk=qa.issue.pk).update(reason="The server is offline.")
+    with patch("plane.team.agents.agent_for", return_value=qa.actor):
+        reconcile_state(qa.issue.pk)
+        qa.issue.refresh_from_db()
+        assert qa.issue.state.group == "started"
+        FlowStep.objects.filter(pk=step.pk).update(status=StepStatus.DELIVERED)
+        reconcile_state(qa.issue.pk)
+        qa.issue.refresh_from_db()
+        assert qa.issue.state.group == "unstarted"
+        refresh(qa.issue.pk)
+        reconcile_state(qa.issue.pk)
+        qa.issue.refresh_from_db()
+        assert qa.issue.state.group == "started"

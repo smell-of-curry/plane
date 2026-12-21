@@ -4,12 +4,20 @@
  * See the LICENSE file for details.
  */
 
+import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
+import { useUserPermissions } from "@/hooks/store/user";
 import React from "react";
 import { observer } from "mobx-react";
 // plane imports
 import type { TIssueServiceType, TWorkItemWidgets } from "@plane/types";
+import { EIssueServiceType } from "@plane/types";
+// components
+import { TeamDiscussion } from "@/components/team/discussion";
+import { TeamFlowWidget } from "@/components/team-flow/issue-widget";
+import { ReviewQA } from "@/components/team-qa/issue-widget";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
+import { useUser } from "@/hooks/store/user";
 import { useTimeLineRelationOptions } from "@/components/relations";
 // local imports
 import { AttachmentsCollapsible } from "./attachments";
@@ -29,6 +37,12 @@ type Props = {
 export const IssueDetailWidgetCollapsibles = observer(function IssueDetailWidgetCollapsibles(props: Props) {
   const { workspaceSlug, projectId, issueId, disabled, issueServiceType, hideWidgets } = props;
   // store hooks
+  const { allowPermissions } = useUserPermissions();
+  const staff = [EUserPermissions.ADMIN, EUserPermissions.MEMBER];
+  const canUseTeam =
+    allowPermissions(staff, EUserPermissionsLevel.WORKSPACE, workspaceSlug) &&
+    allowPermissions(staff, EUserPermissionsLevel.PROJECT, workspaceSlug, projectId);
+  const { data: user } = useUser();
   const {
     issue: { getIssueById },
     subIssues: { subIssuesByIssueId },
@@ -52,6 +66,19 @@ export const IssueDetailWidgetCollapsibles = observer(function IssueDetailWidget
 
   return (
     <div className="flex flex-col">
+      {canUseTeam && user && issue && !issue.archived_at && issueServiceType !== EIssueServiceType.EPICS && (
+        <div className="flex min-w-0 flex-col gap-2" key={`${workspaceSlug}:${projectId}:${issueId}:${user.id}`}>
+          <TeamFlowWidget workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} disabled={disabled} />
+          <ReviewQA
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            issueId={issueId}
+            issueServiceType={issueServiceType}
+            disabled={disabled}
+          />
+          <TeamDiscussion issueId={issueId} projectId={projectId} workspaceSlug={workspaceSlug} />
+        </div>
+      )}
       {shouldRenderSubIssues && (
         <SubIssuesCollapsible
           workspaceSlug={workspaceSlug}

@@ -11,6 +11,7 @@ import { useParams, usePathname } from "next/navigation";
 import { EUserPermissionsLevel, EUserPermissions } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 import {
+  ChatOutline,
   CyclesOutline,
   GridOutline,
   IntakeOutline,
@@ -20,6 +21,7 @@ import {
   WorkItemsOutline,
 } from "@makeplane/propel/icons";
 import type { EUserProjectRoles } from "@plane/types";
+import { publicWorkspacePath } from "@plane/utils";
 // plane ui
 // components
 import { ListItem, ListItemLabel } from "@makeplane/propel/components/list";
@@ -151,6 +153,16 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
         shouldRender: project?.inbox_view ?? false,
         sortOrder: 7,
       },
+      {
+        i18n_key: "Team chat",
+        key: "team_chat",
+        name: "Team chat",
+        href: `/${workspaceSlug}/people/?project=${projectId}`,
+        icon: ChatOutline,
+        access: [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
+        shouldRender: true,
+        sortOrder: 8,
+      },
     ],
     [project]
   );
@@ -202,11 +214,13 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
         const hasAccess = allowPermissions(item.access, EUserPermissionsLevel.PROJECT, workspaceSlug, project.id);
         if (!hasAccess) return null;
 
+        const href = publicWorkspacePath(item.href);
+
         return (
           <ListItem key={item.key} density="compact">
             <ListItemLink
-              href={item.href}
-              render={<Link href={item.href} />}
+              href={href}
+              render={<Link href={href} />}
               onClick={handleProjectClick}
               aria-current={isActive(item) ? "page" : undefined}
             >

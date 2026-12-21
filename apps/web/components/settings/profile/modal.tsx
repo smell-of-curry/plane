@@ -7,7 +7,7 @@
 import { useCallback } from "react";
 import { CloseOutline } from "@makeplane/propel/icons";
 import { observer } from "mobx-react";
-import { useParams } from "react-router";
+import { useParams } from "@/app/compat/workspace-router";
 // plane imports
 import { Dialog, DialogClose, DialogCloseGroup, DialogContent, DialogTitle } from "@makeplane/propel/components/dialog";
 import { Icon } from "@makeplane/propel/components/icon";

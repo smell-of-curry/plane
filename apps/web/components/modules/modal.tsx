@@ -56,7 +56,7 @@ export const CreateUpdateModuleModal = observer(function CreateUpdateModuleModal
   });
 
   const handleCreateModule = async (payload: Partial<IModule>) => {
-    if (!workspaceSlug || !projectId) return;
+    if (!workspaceSlug || !(payload.project_id || projectId)) return;
 
     const selectedProjectId = payload.project_id ?? projectId.toString();
     await createModule(workspaceSlug.toString(), selectedProjectId, payload)
@@ -72,7 +72,10 @@ export const CreateUpdateModuleModal = observer(function CreateUpdateModuleModal
         setToast({
           type: "error",
           title: "Error!",
-          message: err?.detail ?? err?.error ?? "Module could not be created. Please try again.",
+          message:
+            (Array.isArray(err?.detail) ? err.detail[0] : err?.detail) ??
+            err?.error ??
+            "Module could not be created. Check the template and try again.",
         });
       });
   };
@@ -101,7 +104,7 @@ export const CreateUpdateModuleModal = observer(function CreateUpdateModuleModal
   };
 
   const handleFormSubmit = async (formData: Partial<IModule>) => {
-    if (!workspaceSlug || !projectId) return;
+    if (!workspaceSlug || !(formData.project_id || projectId)) return;
 
     const payload: Partial<IModule> = {
       ...formData,
@@ -148,6 +151,7 @@ export const CreateUpdateModuleModal = observer(function CreateUpdateModuleModal
           handleFormSubmit={handleFormSubmit}
           handleClose={handleClose}
           status={!!data}
+          workspaceSlug={workspaceSlug}
           projectId={activeProject ?? ""}
           setActiveProject={setActiveProject}
           data={data}

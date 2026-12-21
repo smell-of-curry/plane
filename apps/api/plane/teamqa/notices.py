@@ -1,0 +1,228 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Bounded QA coordination. Every send is conditional on current membership and coverage."""
+
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from django.db import transaction
+from django.utils import timezone
+
+from plane.team.models import Profile
+from plane.teamflow.access import active_members
+
+from .access import feature, module_links, roster, scoped_reviews, unavailable
+from .connectors import clean, project_settings
+from .models import Build, Check, Notice
+from .outcomes import release_stale_claims
+from .service import still_current
+
+
+def working_minutes(start, stop):
+    """Weekdays 09–17 in the tester's local timezone, with no elapsed-time weekend reminders."""
+    total = 0
+    day = start.date()
+    while day <= stop.date() and total < 24 * 60:
+        if day.weekday() < 5:
+            opening = datetime.combine(day, time(9), tzinfo=stop.tzinfo)
+            closing = datetime.combine(day, time(17), tzinfo=stop.tzinfo)
+            start_at, end_at = max(start, opening), min(stop, closing)
+            total += max(0, int((end_at - start_at).total_seconds() // 60))
+        day += timedelta(days=1)
+    return total
+
+
+def _local(user, profile, now):
+    try:
+        return now.astimezone(ZoneInfo((profile and profile.timezone) or user.user_timezone or "UTC"))
+    except (ValueError, ZoneInfoNotFoundError):
+        return now
+
+
+def _available(profile):
+    return not profile or profile.availability.casefold().strip() not in {
+        "away",
+        "offline",
+        "vacation",
+        "unavailable",
+        "out of office",
+    }
+
+
+def _qualified(profile, checks):
+    devices = {str(item).casefold() for item in ((profile and profile.devices) or [])}
+    return any(c.spec["platform"] == "Any" or c.spec["platform"].casefold() in devices for c in checks)
+
+
+def _once(build, purpose, text, recipient=None):
+    from plane.team.agents import post_group
+    from plane.team.delivery import notify
+
+    scope = build.review
+    destination = str(recipient) if recipient else "group"
+    key = f"qa:{build.id}:{purpose}:{destination}"
+    receipt, created = Notice.objects.get_or_create(key=key, defaults={"build": build})
+    if not created:
+        return
+    args = str(scope.workspace_id), str(scope.project_id)
+    if recipient:
+        sent = notify(*args, str(recipient), "qa", text, str(scope.issue_id), key)
+    else:
+        sent = post_group(*args, "qa", text, str(scope.issue_id), key)
+    if not sent:
+        receipt.delete()
+
+
+def staff_copy(review, build, rows):
+    platforms = ", ".join(sorted({c.spec["platform"] for c in rows}))
+    count = max((c.spec["players"] for c in rows), default=1)
+    label = f"{review.project.identifier}-{review.issue.sequence_id}"
+    summary = clean(build.change, 300) or clean(feature(review.issue))
+    highlights = "\n".join(
+        f"• {row.spec['platform']} · {clean(row.spec['action'], 100)} → {clean(row.spec['expected'], 100)}"
+        for row in rows[:3]
+    )
+    return (
+        f"{label} · {summary}\n{build.evidence['join']} · {platforms} · up to {count} "
+        f"{'player' if count == 1 else 'players'}.\n{highlights}\n"
+        "Open Review → QA and claim a check. Record your device and version. "
+        "For failures include time, expected and actual results, and a clip with account details hidden."
+    )
+
+
+def _lead_ids(review, role, active):
+    from plane.team.agents import agent_for
+
+    if role:
+        user = agent_for(str(review.workspace_id), str(review.project_id), role)
+        return {user.pk} if user and user.pk in active else set()
+    ids = {review.project.project_lead_id}
+    ids.update(module_links(review.issue).values_list("module__lead_id", flat=True))
+    return {item for item in ids if item in active and not active[item].is_bot}
+
+
+def _report_failures(review, build, active, qa):
+    for row in build.records.filter(action__in=["failed", "blocked"], test_case__revised_at=None).select_related(
+        "test_case"
+    ):
+        if row.action != row.test_case.status:
+            continue
+        target = row.details.get("target_id")
+        owners = set()
+        if target:
+            from plane.db.models import IssueAssignee
+
+            owners.update(
+                IssueAssignee.objects.filter(
+                    project_id=review.project_id, workspace_id=review.workspace_id, issue_id=target
+                ).values_list("assignee_id", flat=True)
+            )
+        if not owners.intersection(active):
+            owners = _lead_ids(review, None, active)
+        message = f"{feature(review.issue)} · {row.action}. Open the QA evidence for {row.test_case.spec['platform']}."
+        for recipient in owners.union(qa).intersection(active):
+            _once(build, f"failure-{row.pk}", message, recipient)
+
+
+def _invite(review, build, rows, testers, qa, profiles):
+    old = review.builds.exclude(pk=build.pk).filter(verified_at__lt=build.verified_at).first()
+    prior = list(old.checks.filter(revised_at=None)) if old else []
+    previous = {row.signature for row in prior}
+    platforms = {row.spec["platform"] for row in prior}
+    added = [c for c in rows if c.signature not in previous]
+    new_scope = (
+        not old or any(c.spec["platform"] not in platforms for c in added) or len(added) * 3 >= max(len(prior), 1)
+    )
+    if new_scope and testers:
+        text = staff_copy(review, build, rows)
+        _once(build, "initial", text)
+        for recipient in set(testers).union(qa):
+            _once(build, "initial", text, recipient)
+    retests = {}
+    for row in rows:
+        if row.status != Check.Status.RETEST:
+            continue
+        recipient = row.requested_tester_id
+        if recipient not in testers or not _available(profiles.get(recipient)):
+            profile = profiles.get(recipient)
+            alternate = profile.backup if profile else ""
+            candidates = [
+                uid
+                for uid, user in testers.items()
+                if alternate
+                and alternate.casefold() in {str(uid), (user.display_name or "").casefold()}
+                and _available(profiles.get(uid))
+                and _qualified(profiles.get(uid), [row])
+            ]
+            recipient = candidates[0] if len(candidates) == 1 else None
+        if recipient:
+            retests.setdefault(recipient, set()).add(row.spec["platform"])
+    for recipient, devices in retests.items():
+        title = feature(review.issue)
+        text = f"{title} is ready for your {', '.join(sorted(devices))} retest on {build.evidence['server']}."
+        _once(build, "retest", text, recipient)
+
+
+def _remind(review, build, rows, active, testers, profiles, delay):
+    current = timezone.now()
+    assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
+    open_checks = [row for row in rows if row.status in (Check.Status.RETEST, Check.Status.UNTESTED)]
+    milestone = review.issue.target_date
+    name = feature(review.issue)
+    for uid, person in testers.items():
+        profile = profiles.get(uid)
+        local = _local(person, profile, current)
+        if not _available(profile) or local.weekday() >= 5 or not 9 <= local.hour < 17:
+            continue
+        since = (build.prepared_at or build.verified_at).astimezone(local.tzinfo)
+        deadline = milestone and local.date() >= milestone - timedelta(days=1)
+        if uid in assigned and deadline:
+            _once(build, "due", f"Your checks for {name} are due {milestone}. Record the results or release them.", uid)
+        elif uid not in assigned and _qualified(profile, open_checks) and working_minutes(since, local) >= delay:
+            _once(build, "unclaimed", f"{name} still needs a tester on your platform. Claim a check in Review.", uid)
+    if not milestone or not rows:
+        return
+    for role in ("manager", None):
+        for uid in _lead_ids(review, role, active):
+            local = _local(active[uid], profiles.get(uid), current)
+            if local.weekday() >= 5 or not 9 <= local.hour < 17:
+                continue
+            if (role and local.date() >= milestone) or (not role and local.date() > milestone):
+                _once(build, "coverage", f"{name} has {len(rows)} unresolved checks for {milestone}.", uid)
+
+
+@transaction.atomic
+def coordinate(build_id):
+    review_id = Build.objects.filter(id=build_id).values_list("review_id", flat=True).first()
+    review = scoped_reviews().select_for_update(of=("self",)).filter(pk=review_id).first()
+    if not review or unavailable(review):
+        return
+    build = Build.objects.select_for_update().filter(pk=build_id, approved_at=None, superseded_at=None).first()
+    if not build or not still_current(review, build):
+        return
+    release_stale_claims(review, build)
+    config = project_settings(review.project_id)
+    if config.get("notifications") is not True:
+        return
+    active = {item.member_id: item.member for item in active_members(review.project).select_related("member")}
+    testers = {item.member_id: item.member for item in roster(review.issue)}
+    profiles = {p.user_id: p for p in Profile.objects.filter(workspace_id=review.workspace_id, user_id__in=active)}
+    qa = _lead_ids(review, "qa", active)
+    if not qa:
+        return
+    _report_failures(review, build, active, qa)
+    if build.questions:
+        for uid in _lead_ids(review, None, active):
+            _once(build, "questions", f"{feature(review.issue)} has a QA question. Review the checklist.", uid)
+        return
+    remaining = list(
+        build.checks.filter(revised_at=None).exclude(status__in=[Check.Status.PASSED, Check.Status.EXCEPTION])
+    )
+    if not remaining:
+        return
+    _invite(review, build, remaining, testers, qa, profiles)
+    delay = config.get("reminder_minutes", 120)
+    if isinstance(delay, int) and 0 < delay <= 1440:
+        _remind(review, build, remaining, active, testers, profiles, delay)

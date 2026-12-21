@@ -1,0 +1,372 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Conversation audience is computed from the current workspace, never the sender's cache."""
+
+from collections import defaultdict
+from datetime import timedelta
+from uuid import uuid4
+
+from django.db import transaction
+from django.db.models import Count, OuterRef, Subquery
+from django.shortcuts import get_object_or_404
+from django.utils.timezone import now
+from rest_framework.exceptions import PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from plane.db.models import Issue, Project
+from plane.db.models.project import ROLE
+from plane.settings.redis import redis_instance
+
+from .access import TeamView, active, audience, channel, item, project_ids, projects, refresh, uid, visible_rooms
+from .models import Agent, Alert, Audit, Job, Message, Participant, Profile, Request, Room
+
+
+def invalid(detail):
+    raise ValidationError({"detail": detail})
+
+
+def string(data, key, limit, required=False):
+    value = data.get(key, "")
+    if not isinstance(value, str) or len(value) > limit or "\0" in value or (required and not value.strip()):
+        invalid(f"Provide a valid {key} up to {limit} characters.")
+    return value.strip()
+
+
+def ids(data, key, limit=100):
+    values = data.getlist(key) if hasattr(data, "getlist") else data.get(key, [])
+    if not isinstance(values, list) or len(values) > limit:
+        invalid(f"Choose up to {limit} {key}.")
+    return set(map(uid, values))
+
+
+def scope(ws, user, key, lock=False):
+    allowed = visible_rooms(ws, user)
+    rooms = Room.objects.filter(id__in=allowed.values("id"))
+    return get_object_or_404(rooms.select_for_update() if lock else rooms, pk=key)
+
+
+def checked_members(ws, users, actor, project=None):
+    members = active(ws).filter(member_id__in=users)
+    available = set(members.values_list("member_id", flat=True))
+    bots = set(members.filter(member__is_bot=True).values_list("member_id", flat=True))
+    if project:
+        available &= set(projects(ws).filter(project_id=project).values_list("member_id", flat=True))
+    if bots:
+        configured = Agent.objects.filter(
+            profile__workspace_id=ws,
+            profile__user_id__in=bots,
+            projects__in=[project] if project else project_ids(ws, actor),
+        )
+        if set(configured.values_list("profile__user_id", flat=True)) != bots:
+            raise PermissionDenied("Teammate unavailable.")
+    if available != users:
+        raise PermissionDenied("Choose current members of this conversation's workspace and project.")
+    return available
+
+
+@transaction.atomic
+def create_room(ws, actor, data):
+    kind = data.get("kind")
+    if kind not in ("direct", "group", "project", "issue"):
+        invalid("Choose a conversation type.")
+    users = ids(data, "members") | {actor}
+    project = issue = identity = None
+    name = ""
+    if kind in ("project", "issue") or (kind == "group" and data.get("project_id")):
+        project = uid(data.get("project_id"))
+        if project not in project_ids(ws, actor):
+            raise PermissionDenied()
+    if kind in ("project", "issue"):
+        if kind == "issue":
+            issue = get_object_or_404(
+                Issue.issue_objects.filter(workspace_id=ws, project_id=project), id=uid(data.get("issue_id"))
+            )
+        identity = f"{kind}:{project}:{issue.pk if issue else ''}"
+        users = {actor}
+    else:
+        if len(users) < 2 or (kind == "direct" and len(users) != 2):
+            invalid("Choose a teammate.")
+        checked_members(ws, users, actor, project)
+        if kind == "direct":
+            identity = "direct:" + ":".join(sorted(map(str, users)))
+        else:
+            name = string(data, "name", 140, True)
+            identity = "group:" + str(uuid4())
+    room, created = Room.objects.get_or_create(
+        workspace_id=ws,
+        identity=identity,
+        defaults={"creator_id": actor, "project_id": project, "issue": issue, "kind": kind, "name": name},
+    )
+    if created or kind in ("issue", "project"):
+        Participant.objects.bulk_create([Participant(room=room, user_id=u) for u in users], ignore_conflicts=True)
+    if created:
+        Audit.objects.create(
+            workspace_id=ws,
+            actor_id=actor,
+            action="create_room",
+            target=room.id,
+            detail={"members": sorted(map(str, users))},
+        )
+        refresh(ws, audience(room))
+    return room
+
+
+def serialize_rooms(ws, user, rooms):
+    participants = defaultdict(dict)
+    working = defaultdict(list)
+    members = defaultdict(set)
+    latest = Message.objects.filter(room=OuterRef("pk"), deleted=False).order_by("-id")
+    rooms = list(
+        rooms.select_related("project", "issue__project", "issue__state")
+        .annotate(last_text=Subquery(latest.values("text")[:1]))
+        .order_by("-updated_at")
+    )
+    if not rooms:
+        return []
+    keys = [r.pk for r in rooms]
+    users = dict(active(ws).values_list("member_id", "member__display_name"))
+    for pid, mid in (
+        projects(ws)
+        .filter(project_id__in={r.project_id for r in rooms if r.project_id})
+        .values_list("project_id", "member_id")
+    ):
+        members[pid].add(mid)
+    for p in Participant.objects.filter(room_id__in=keys, user_id__in=users.keys()):
+        participants[p.room_id][p.user_id] = p
+    for room_id, who in (
+        Job.objects.filter(
+            message__room_id__in=keys, status__in=["pending", "running"], updated_at__gte=now() - timedelta(minutes=10)
+        )
+        .values_list("message__room_id", "agent__profile__user_id")
+        .distinct()
+    ):
+        working[room_id].append(str(who))
+    from django.db.models.functions import Coalesce
+
+    read = Participant.objects.filter(room_id=OuterRef("room_id"), user_id=user).values("read")[:1]
+    counts = dict(
+        Message.objects.filter(
+            room_id__in=keys,
+            deleted=False,
+            id__gt=Coalesce(Subquery(read), 0, output_field=Message._meta.get_field("id")),
+        )
+        .exclude(author_id=user)
+        .values("room_id")
+        .annotate(total=Count("id"))
+        .values_list("room_id", "total")
+    )
+    result = []
+    for room in rooms:
+        joined = participants[room.id]
+        mine = joined.get(user)
+        others = set(joined) if room.kind in ("direct", "group") else members[room.project_id]
+        if room.project_id:
+            others &= members[room.project_id]
+        name = room.name
+        if room.kind == "direct":
+            name = next((users[u] for u in others if u != user), "Former member")
+        if room.kind == "project":
+            name = room.project.name
+        if room.kind == "issue":
+            name = item(room.issue)["name"]
+        result.append(
+            {
+                "id": room.id,
+                "kind": room.kind,
+                "name": name,
+                "members": sorted(map(str, others)),
+                "project_id": room.project_id,
+                "purpose": room.purpose,
+                "can_manage": room.kind == "group" and room.creator_id == user and not room.purpose,
+                "issue_id": room.issue_id,
+                "pinned": bool(mine and mine.pinned),
+                "muted": bool(mine and mine.muted),
+                "unread": counts.get(room.id, 0),
+                "preview": (room.last_text or "")[:160],
+                "updated_at": room.updated_at,
+                "working": working[room.id],
+                "typing": [
+                    str(u)
+                    for u, p in joined.items()
+                    if u in others and u != user and p.typing_until and p.typing_until > now()
+                ],
+            }
+        )
+    return sorted(result, key=lambda r: (not r["pinned"], not r["unread"]))
+
+
+def one(room, user):
+    return serialize_rooms(room.workspace_id, user, Room.objects.filter(pk=room.pk))[0]
+
+
+def request_data(row, visible_projects):
+    message = row.message
+    return {
+        "id": row.id,
+        "kind": row.kind,
+        "room_id": message.room_id,
+        "author_id": message.author_id,
+        "message_id": message.id,
+        "recipient_id": row.recipient_id,
+        "created_at": row.created_at,
+        "text": message.text,
+        "issue_id": row.issue_id
+        if row.issue_id and row.issue.project_id in visible_projects and not row.issue.deleted_at
+        else None,
+    }
+
+
+class IndexView(TeamView):
+    def get(self, request, slug):
+        from .feed import people, preferences
+
+        ws, user = self.workspace.id, request.user.id
+        profile = Profile.objects.filter(workspace_id=ws, user_id=user).first() or Profile()
+        allowed = project_ids(ws, user)
+        rooms = visible_rooms(ws, user)
+        queries = Request.objects.filter(
+            message__room__in=rooms, message__deleted=False, resolved_at=None, recipient_id=user
+        ).select_related("message", "issue")
+        return Response(
+            {
+                "me": user,
+                "admin": self.membership.role == ROLE.ADMIN.value and not request.user.is_bot,
+                "projects": list(Project.objects.filter(pk__in=allowed).values("id", "name", "identifier")),
+                "people": people(ws, user),
+                "rooms": serialize_rooms(ws, user, rooms),
+                "preferences": preferences(profile),
+                "requests": [request_data(row, allowed) for row in queries],
+                "alerts": list(
+                    Alert.objects.filter(
+                        workspace_id=ws,
+                        recipient_id=user,
+                        read_at=None,
+                        project_id__in=allowed,
+                        message=None,
+                        issue__deleted_at=None,
+                        issue__project_id__in=allowed,
+                    )
+                    .order_by("-created_at")
+                    .values("id", "project_id", "issue_id", "kind", "text", "created_at")[:50]
+                ),
+            }
+        )
+
+
+class StreamView(TeamView):
+    def get(self, request, slug):
+        return Response({"channel": channel(self.workspace.id, request.user.id)})
+
+
+class RoomView(TeamView):
+    @transaction.atomic
+    def post(self, request, slug, room_id=None):
+        ws, user, data = self.workspace.id, request.user.id, request.data
+        if not room_id:
+            return Response(one(create_room(ws, user, data), user))
+        room = scope(ws, user, room_id, True)
+        previous = audience(room)
+        p, _ = Participant.objects.get_or_create(room=room, user_id=user)
+        changed = False
+        if "members" in data or "name" in data:
+            if room.kind != "group" or room.creator_id != user or room.purpose:
+                raise PermissionDenied("Only the group owner can edit this conversation.")
+            if "name" in data:
+                room.name = string(data, "name", 140, True)
+                room.save(update_fields=["name"])
+            if "members" in data:
+                chosen = checked_members(ws, ids(data, "members") | {user}, user, room.project_id)
+                if len(chosen) < 2:
+                    invalid("Choose at least one teammate.")
+                room.participants.exclude(user_id__in=chosen).delete()
+                Participant.objects.bulk_create([Participant(room=room, user_id=u) for u in chosen - previous])
+                Audit.objects.create(
+                    workspace_id=ws,
+                    actor_id=user,
+                    target=room.id,
+                    action="members",
+                    detail={"members": sorted(map(str, chosen))},
+                )
+            changed = True
+        for field in ("pinned", "muted"):
+            if field in data:
+                if type(data[field]) is not bool:
+                    invalid("Choose on or off.")
+                setattr(p, field, data[field])
+                changed = True
+        if "read" in data:
+            value = data["read"]
+            if type(value) is not int or value < 0 or value > 2**63 - 1:
+                invalid("Invalid read position.")
+            if value > p.read:
+                if not room.messages.filter(pk=value).exists():
+                    invalid("Message unavailable.")
+                p.read = value
+                Alert.objects.filter(recipient_id=user, message__room=room, message_id__lte=value, read_at=None).update(
+                    read_at=now()
+                )
+                changed = True
+            transaction.on_commit(lambda: redis_instance().setex(f"team:online:{ws}:{user}", 90, "1"), robust=True)
+        if data.get("typing") is True and (not p.typing_until or p.typing_until < now() + timedelta(seconds=3)):
+            p.typing_until = now() + timedelta(seconds=6)
+            from .tasks import expire_typing
+
+            transaction.on_commit(lambda: expire_typing.apply_async(args=[str(room.id)], countdown=7), robust=True)
+            changed = True
+        if changed:
+            p.save()
+            refresh(ws, previous | audience(room) if {"name", "members", "typing"} & data.keys() else [user])
+        return Response(one(room, user))
+
+
+class AlertView(TeamView):
+    def post(self, request, slug, alert_id):
+        Alert.objects.filter(workspace=self.workspace, recipient=request.user, pk=alert_id, read_at=None).update(
+            read_at=now()
+        )
+        from .native import mark_seen
+
+        mark_seen(alert_id)
+        refresh(self.workspace.id, [request.user.id])
+        return Response({"ok": True})
+
+
+class AgentView(TeamView):
+    @transaction.atomic
+    def post(self, request, slug, user_id):
+        from .feed import people
+
+        if request.user.is_bot or self.membership.role != ROLE.ADMIN.value:
+            raise PermissionDenied()
+        agent = get_object_or_404(
+            Agent.objects.select_for_update(), profile__workspace=self.workspace, profile__user_id=user_id
+        )
+        data = request.data
+        if "paused" in data and type(data["paused"]) is bool:
+            agent.paused = data["paused"]
+        elif "permissions" in data:
+            values = data["permissions"]
+            if not isinstance(values, list) or not all(
+                p in ("chat", "work", "review", "qa", "coordinate") for p in values
+            ):
+                invalid("Choose chat, coordinate, work, review or qa.")
+            agent.permissions = sorted(set(values))
+        else:
+            invalid("Choose a permission or pause state.")
+        agent.save()
+        Audit.objects.create(
+            workspace=self.workspace,
+            actor=request.user,
+            action="agent_settings",
+            target=agent.pk,
+            detail={"paused": agent.paused, "permissions": agent.permissions},
+        )
+        from .tasks import reconcile
+
+        transaction.on_commit(lambda: reconcile.delay(), robust=True)
+        refresh(self.workspace.id, active(self.workspace.id).values_list("member_id", flat=True))
+        return Response(
+            next((p for p in people(self.workspace.id, request.user.id) if str(p["id"]) == str(user_id)), {})
+        )

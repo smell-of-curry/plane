@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { useEffect } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
@@ -31,7 +33,7 @@ import type { Route } from "./+types/page";
 export const IssueDetailsPage = observer(function IssueDetailsPage({ params }: Route.ComponentProps) {
   // router
   const router = useAppRouter();
-  const { workspaceSlug, workItem } = params;
+  const { workspaceSlug, workItem } = workspaceParams(params);
   // store hooks
   const { t } = useTranslation();
   const {

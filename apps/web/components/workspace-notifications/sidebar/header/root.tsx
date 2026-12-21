@@ -5,7 +5,7 @@
  */
 
 import { observer } from "mobx-react";
-import { useNavigate } from "react-router";
+import { useNavigate } from "@/app/compat/workspace-router";
 // plane imports
 import { ENotificationLoader, ENotificationQueryParamType } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";

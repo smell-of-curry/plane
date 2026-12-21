@@ -24,6 +24,7 @@ import { generateWorkItemLink } from "@plane/utils";
 // components
 import type { TPowerKSearchResultsKeys } from "@/components/power-k/core/types";
 import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
+import { contextualTitle } from "@/components/team-flow/templates";
 
 export type TPowerKSearchResultGroupDetails = {
   icon?: React.ComponentType<{ className?: string }>;
@@ -57,7 +58,8 @@ export const POWER_K_SEARCH_RESULTS_GROUPS_MAP: Record<TPowerKSearchResultsKeys,
         size="xs"
       />
     ),
-    itemName: (workItem: IWorkspaceIssueSearchResult) => workItem.name,
+    itemName: (workItem: IWorkspaceIssueSearchResult) =>
+      contextualTitle(workItem.name, workItem.module_name ?? null, false),
     path: (workItem: IWorkspaceIssueSearchResult) =>
       generateWorkItemLink({
         workspaceSlug: workItem?.workspace__slug,

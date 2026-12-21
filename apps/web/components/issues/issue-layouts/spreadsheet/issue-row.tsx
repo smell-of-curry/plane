@@ -22,7 +22,7 @@ import { cn, generateWorkItemLink } from "@plane/utils";
 // components
 import { MultipleSelectEntityAction } from "@/components/core/multiple-select";
 import RenderIfVisible from "@/components/core/render-if-visible-HOC";
-import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
+import { IssueIdentifier, useStageTitle } from "@/components/issues/issue-detail/issue-identifier";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useIssues } from "@/hooks/store/use-issues";
@@ -206,6 +206,7 @@ const IssueRowDetails = observer(function IssueRowDetails(props: IssueRowDetails
   const { subIssues: subIssuesStore, issue } = useIssueDetail();
 
   const issueDetail = issue.getIssueById(issueId);
+  const stageTitle = useStageTitle(issueDetail);
 
   const subIssueIndentation = `${spacingLeft}px`;
 
@@ -290,6 +291,7 @@ const IssueRowDetails = observer(function IssueRowDetails(props: IssueRowDetails
                 <div className="relative flex cursor-pointer items-center text-caption-sm-regular hover:text-primary">
                   {issueDetail.project_id && (
                     <IssueIdentifier
+                      showModuleLabel={stageTitle === issueDetail.name}
                       issueId={issueDetail.id}
                       projectId={issueDetail.project_id}
                       size="xs"
@@ -355,12 +357,12 @@ const IssueRowDetails = observer(function IssueRowDetails(props: IssueRowDetails
               <div className="my-auto flex h-full w-full items-center justify-between gap-2 truncate">
                 <div className="line-clamp-1 w-full text-body-sm-regular text-primary">
                   <div className="w-full overflow-hidden">
-                    <Tooltip label={issueDetail.name} layout="stacked" disabled={isMobile}>
+                    <Tooltip label={stageTitle} layout="stacked" disabled={isMobile}>
                       <div
                         className="h-full w-full cursor-pointer truncate pr-4 text-left text-body-xs-medium text-primary focus:outline-none"
                         tabIndex={-1}
                       >
-                        {issueDetail.name}
+                        {stageTitle}
                       </div>
                     </Tooltip>
                   </div>

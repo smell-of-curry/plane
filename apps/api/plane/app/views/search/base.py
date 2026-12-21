@@ -36,6 +36,7 @@ from plane.db.models import (
     Issue,
     Cycle,
     Module,
+    ModuleIssue,
     Page,
     IssueView,
     ProjectMember,
@@ -110,14 +111,36 @@ class GlobalSearchEndpoint(BaseAPIView):
         if workspace_search == "false" and project_id:
             issues = issues.filter(project_id=project_id)
 
-        return issues.distinct().values(
-            "name",
-            "id",
-            "sequence_id",
-            "project__identifier",
-            "project_id",
-            "workspace__slug",
-        )[:100]
+        module_names = (
+            ModuleIssue.objects.filter(
+                issue_id=OuterRef("pk"),
+                project_id=OuterRef("project_id"),
+                workspace_id=OuterRef("workspace_id"),
+                module__workspace_id=OuterRef("workspace_id"),
+                module__project_id=OuterRef("project_id"),
+                module__deleted_at__isnull=True,
+                module__archived_at__isnull=True,
+                project__project_projectmember__member=self.request.user,
+                project__project_projectmember__role__gt=ROLE.GUEST.value,
+                project__project_projectmember__is_active=True,
+                project__project_projectmember__deleted_at__isnull=True,
+            )
+            .order_by("-created_at", "id")
+            .values("module__name")
+        )
+        return (
+            issues.annotate(module_name=Subquery(module_names[:1]))
+            .distinct()
+            .values(
+                "name",
+                "module_name",
+                "id",
+                "sequence_id",
+                "project__identifier",
+                "project_id",
+                "workspace__slug",
+            )[:100]
+        )
 
     def filter_cycles(self, query, slug, project_id, workspace_search):
         fields = ["name"]

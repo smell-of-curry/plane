@@ -6,12 +6,12 @@
 
 import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
-import { Link } from "react-router";
+import { Link } from "@/app/compat/workspace-router";
 // plane imports
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { ROLE } from "@plane/constants";
 import { Popover, PopoverContent, PopoverTrigger } from "@makeplane/propel/components/popover";
-import { cn, getFileURL } from "@plane/utils";
+import { cn, getFileURL, publicWorkspacePath } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
@@ -35,7 +35,7 @@ export const EditorUserMention = observer(function EditorUserMention(props: Prop
   // derived values
   const userDetails = getUserDetails(id);
   const roleDetails = projectId ? getProjectMemberDetails(id, projectId.toString())?.role : null;
-  const profileLink = `/${workspaceSlug}/profile/${id}`;
+  const profileLink = publicWorkspacePath(`/${workspaceSlug}/profile/${id}`);
 
   if (!userDetails) {
     return (

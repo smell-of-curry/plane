@@ -5,7 +5,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent } from "react";
-import { Link } from "react-router";
+import { Link } from "@/app/compat/workspace-router";
 import {
   AddOutline,
   ArrowNarrowRightOutline,

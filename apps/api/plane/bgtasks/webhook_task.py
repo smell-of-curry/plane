@@ -23,6 +23,7 @@ from django.template.loader import render_to_string
 from django.core.exceptions import ObjectDoesNotExist
 
 # Module imports
+from plane.utils.workspace_links import workspace_web_url
 from plane.api.serializers import (
     CycleIssueSerializer,
     CycleSerializer,
@@ -205,7 +206,7 @@ def send_webhook_deactivation_email(webhook_id: str, receiver_id: str, current_s
         context = {
             "email": receiver.email,
             "message": message,
-            "webhook_url": f"{current_site}/{str(webhook.workspace.slug)}/settings/webhooks/{str(webhook.id)}",
+            "webhook_url": workspace_web_url(current_site, webhook.workspace.slug, f"/settings/webhooks/{webhook.id}"),
         }
         html_content = render_to_string("emails/notifications/webhook-deactivate.html", context)
         text_content = generate_plain_text_from_html(html_content)

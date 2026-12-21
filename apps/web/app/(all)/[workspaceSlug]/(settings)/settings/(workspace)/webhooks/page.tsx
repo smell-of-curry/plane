@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { useEffect, useState } from "react";
 import { observer } from "mobx-react";
 import useSWR from "swr";
@@ -31,7 +33,7 @@ function WebhooksListPage({ params }: Route.ComponentProps) {
   // states
   const [showCreateWebhookModal, setShowCreateWebhookModal] = useState(false);
   // router
-  const { workspaceSlug } = params;
+  const { workspaceSlug } = workspaceParams(params);
   // plane hooks
   const { t } = useTranslation();
   // mobx store
