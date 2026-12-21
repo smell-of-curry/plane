@@ -361,6 +361,14 @@ class Command(BaseCommand):
         return rows
 
     def _plan_member(self, workspace, member, project, planned_roles):
+        # A reviewed existing project identity can be matched independently of
+        # mailbox verification. Never resolve an account by name or grant access.
+        reviewed = ""
+        if isinstance(member, dict):
+            if not project or set(member) != {"user_id", "reviewed_display_name"}:
+                _fail("Reviewed members require an existing project, ID and exact display name.")
+            reviewed = _text(member["reviewed_display_name"], "reviewed name", 255, required=True)
+            member = str(_uuid(member["user_id"], "member"))
         if not isinstance(member, str) or not member.strip():
             _fail("Invalid group member.")
         member = member.strip()
@@ -380,8 +388,10 @@ class Command(BaseCommand):
             return {"kind": "agent", "role": role, "user": user, "skip": False}
         user_id = _uuid(member, "member")
         user = User.objects.filter(pk=user_id).first()
-        skip = not _verified_human(workspace, user, project)
-        return {"kind": "human", "role": "", "user": user, "skip": skip}
+        if reviewed and (not user or user.display_name != reviewed or user.is_bot):
+            _fail("The reviewed project member no longer matches.")
+        skip = not _verified_human(workspace, user, project, reviewed)
+        return {"kind": "human", "role": "", "user": user, "reviewed": reviewed, "skip": skip}
 
     def _apply(self, plan):
         workspace, owner = plan["workspace"], plan["owner"]
@@ -446,11 +456,21 @@ class Command(BaseCommand):
                     user = created_agents.get(member["role"])
                 if user is None or member["skip"]:
                     continue
-                if member["kind"] == "human" and not _verified_human(workspace, user, row["project"]):
-                    continue
+                if member["kind"] == "human":
+                    user = User.objects.select_for_update().filter(pk=user.pk).first()
+                    if not _verified_human(workspace, user, row["project"], member["reviewed"]):
+                        continue
                 if member["kind"] == "agent" and not _active_agent(workspace, user, row["project"]):
                     continue
-                Participant.objects.get_or_create(room=room, user=user)
+                _, joined = Participant.objects.get_or_create(room=room, user=user)
+                if joined and member.get("reviewed"):
+                    Audit.objects.create(
+                        workspace=workspace,
+                        actor=owner,
+                        target=room.id,
+                        action="reviewed_member",
+                        detail={"user_id": str(user.id), "project_id": str(row["project"].id)},
+                    )
         Audit.objects.create(
             workspace=workspace,
             actor=owner,
@@ -529,8 +549,12 @@ class Command(BaseCommand):
         )
 
 
-def _verified_human(workspace, user, project):
-    if user is None or not user.is_active or user.is_bot or not user.is_email_verified:
+def _verified_human(workspace, user, project, reviewed=""):
+    if user is None or not user.is_active or user.is_bot:
+        return False
+    if reviewed and (not project or reviewed != user.display_name):
+        return False
+    if not reviewed and not user.is_email_verified:
         return False
     member = WorkspaceMember.objects.filter(
         workspace=workspace, member=user, is_active=True, role__gte=ROLE.MEMBER.value

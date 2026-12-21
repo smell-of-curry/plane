@@ -19,7 +19,7 @@ from plane.db.models import (
     WorkspaceMember,
     WorkspaceMemberInvite,
 )
-from plane.team.models import Agent, Participant, Profile, Room
+from plane.team.models import Agent, Audit, Participant, Profile, Room
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
@@ -128,6 +128,42 @@ def env(workspace, create_user):
         "human": human,
         "outsider": outsider,
     }
+
+
+def test_reviewed_members_require_exact_identity_and_current_project_role(env, tmp_path):
+    owner, ws, project = env["owner"], env["workspace"], env["project"]
+    human = _user("known@example.test", verified=False)
+    other = _user("unconfirmed@example.test", verified=False)
+    guest = _user("guest@example.test", verified=False)
+    inactive = _user("former@example.test", verified=False)
+    for user, role in ((human, 15), (other, 15), (guest, 5), (inactive, 15)):
+        WorkspaceMember.objects.create(workspace=ws, member=user, role=role)
+        ProjectMember.objects.create(workspace=ws, project=project, member=user, role=role, is_active=user != inactive)
+    reviewed = [
+        {"user_id": str(user.id), "reviewed_display_name": user.display_name}
+        for user in (human, guest, env["outsider"], inactive)
+    ]
+    group = {
+        "name": "Checks",
+        "purpose": "qa",
+        "project_id": str(project.id),
+        "members": [str(owner.id), str(other.id), *reviewed],
+    }
+    config = _write(tmp_path, _config(owner, project, env["human"], groups=[group]))
+    _run(ws.slug, config, apply=True)
+    _run(ws.slug, config, apply=True)
+    room = Room.objects.get(purpose="qa")
+    assert set(room.participants.values_list("user_id", flat=True)) == {owner.id, human.id}
+    assert Audit.objects.get(actor=owner, target=room.id, action="reviewed_member").detail == {
+        "user_id": str(human.id),
+        "project_id": str(project.id),
+    }
+    assert not ProjectMember.objects.filter(project=project, member=env["outsider"]).exists()
+    human.refresh_from_db()
+    assert not human.is_email_verified
+    User.objects.filter(pk=human.id).update(display_name="renamed")
+    with pytest.raises(CommandError, match="no longer matches"):
+        _run(ws.slug, config, apply=True)
 
 
 def test_dry_run_writes_nothing(env, tmp_path):

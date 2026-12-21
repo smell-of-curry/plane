@@ -200,6 +200,24 @@ def _send(client, base, room_id, text, **extra):
     return _ok(_post(client, f"{base}rooms/{room_id}/messages/", payload))
 
 
+def test_configured_qa_group_requires_current_admin_owner_and_project_members(chat):
+    group = _group(chat)
+    Room.objects.filter(pk=group["id"]).update(purpose="qa", project=chat["project"])
+    url = f"{chat['base']}rooms/{group['id']}/"
+    roster = {"members": [str(chat["member"].id)]}
+    _denied(_post(chat["peer_c"], url, roster))
+    for outsider in ("hidden_member", "guest"):
+        _denied(_post(chat["admin_c"], url, {"members": [str(chat[outsider].id)]}))
+    room = _ok(_post(chat["admin_c"], url, roster))
+    assert room["can_manage"] is True
+    assert set(room["members"]) == {str(chat["member"].id), str(chat["admin"].id)}
+    _denied(chat["peer_c"].get(url + "messages/"))
+    WorkspaceMember.objects.filter(workspace=chat["workspace"], member=chat["admin"]).update(role=15)
+    locked = _ok(_post(chat["admin_c"], url, {"pinned": True}))
+    assert locked["can_manage"] is False
+    _denied(_post(chat["admin_c"], url, {"members": [str(chat["peer"].id)]}))
+
+
 def test_unauthenticated_index_rejected(chat):
     response = Client().get(f"{chat['base']}index/")
     _denied(response)
