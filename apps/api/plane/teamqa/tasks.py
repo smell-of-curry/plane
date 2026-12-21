@@ -20,6 +20,27 @@ from .prepare import prepare
 from .service import enroll, refresh
 
 
+def wake_review(module_id):
+    """Do not wait for the periodic scan after adoption or a new draft on an existing PR."""
+
+    def committed():
+        steps = FlowStep.objects.filter(
+            key="review",
+            module_id=module_id,
+            module__status=ModuleStatus.IN_PROGRESS,
+            module__archived_at=None,
+            module__deleted_at=None,
+        ).values("issue_id")
+        for issue in Issue.issue_objects.filter(id__in=steps).exclude(
+            state__group__in=[StateGroup.COMPLETED, StateGroup.CANCELLED]
+        ):
+            review = enroll(issue)
+            if review and not pause_reason(review):
+                synchronize_review.delay(str(review.pk))
+
+    transaction.on_commit(committed, robust=True)
+
+
 @shared_task(ignore_result=True)
 def synchronize_reviews():
     """Only explicitly adopted Review steps enter reconciliation. A short title is never authority."""

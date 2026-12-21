@@ -251,6 +251,9 @@ def attach_prs(step, data, repositories):
             link.save(disable_auto_set_user=True)
     if step.key == "res-integration" and "res" not in roles:
         raise ValidationError("Resource integration requires a resource pack PR.")
+    from plane.teamqa.tasks import wake_review
+
+    wake_review(step.module_id)
 
 
 def notify_delivery(step, run, message):

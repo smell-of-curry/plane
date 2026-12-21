@@ -30,6 +30,9 @@ def _enqueue(condition):
 
 
 def wake_module(module_id):
+    from plane.teamqa.tasks import wake_review
+
+    wake_review(module_id)
     transaction.on_commit(partial(_enqueue, Q(module_id=module_id)), robust=True)
 
 

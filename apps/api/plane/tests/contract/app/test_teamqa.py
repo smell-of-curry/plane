@@ -138,6 +138,28 @@ def member(qa, role=15):
     return user, client
 
 
+def test_new_draft_wakes_only_committed_active_adopted_review(qa, monkeypatch, django_capture_on_commit_callbacks):
+    from unittest.mock import Mock
+
+    from plane.teamqa.tasks import wake_review
+
+    sync = Mock()
+    monkeypatch.setattr("plane.teamqa.tasks.synchronize_review.delay", sync)
+    with django_capture_on_commit_callbacks(execute=True):
+        wake_review(qa.module.id)
+    sync.assert_not_called()
+    FlowStep.objects.create(module=qa.module, issue=qa.issue, key="review")
+    with django_capture_on_commit_callbacks(execute=True):
+        wake_review(qa.module.id)
+        sync.assert_not_called()
+    sync.assert_called_once_with(str(qa.issue.id))
+    qa.module.status = "paused"
+    qa.module.save()
+    with django_capture_on_commit_callbacks(execute=True):
+        wake_review(qa.module.id)
+    sync.assert_called_once()
+
+
 def test_no_retroactive_enrolment_and_paused_module(qa):
     synchronize_reviews()
     assert not Review.objects.exists()

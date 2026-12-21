@@ -602,7 +602,7 @@ def _qa_build(env):
     return Build.objects.create(review=review, fingerprint="f" * 64, evidence={"prs": []})
 
 
-def test_qa_job_accepts_valid_checklist(env, decide):
+def test_qa_job_accepts_valid_checklist(env, decide, monkeypatch, django_capture_on_commit_callbacks):
     build = _qa_build(env)
     job = _job(
         env["qa"],
@@ -613,7 +613,12 @@ def test_qa_job_accepts_valid_checklist(env, decide):
         context={"feature": "Spawn", "build": {}},
     )
     decide.return_value = QA_OK
-    _run(job)
+    refresh = Mock()
+    monkeypatch.setattr("plane.teamqa.tasks.synchronize_review.delay", refresh)
+    with django_capture_on_commit_callbacks(execute=True):
+        _run(job)
+        refresh.assert_not_called()
+    refresh.assert_called_once_with(str(job.issue_id))
     assert job.status == "completed"
     assert job.result["checks"][0]["action"] == QA_CHECK["action"]
     assert job.result["change"] == QA_OK["change"]

@@ -136,6 +136,11 @@ def finish(job, status, outcome=None, delay=0):
     current.save()
     _audit(current, "agent_" + status, reason=current.result.get("reason", ""))
     _refresh(current)
+    if current.kind == "qa" and status == "completed":
+        from plane.teamqa.tasks import synchronize_review
+
+        # The default queue rechecks linked revisions before using the completed proposal.
+        transaction.on_commit(lambda: synchronize_review.delay(str(current.issue_id)), robust=True)
     if status == "pending":
         agents.enqueue(current.pk, delay)
     if current.message_id and status != "pending":

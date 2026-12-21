@@ -45,7 +45,10 @@ const isValidURL = isValidNextPath;
  * including query string (e.g. `?folder=` / `?type=`).
  */
 const buildLoginRedirectHref = (pathname: string | null, search: string) => {
-  const returnTo = publicWorkspaceUrl(`${pathname || ""}${search || ""}`);
+  // Preserve ordinary in-page anchors without sending arbitrary fragments through sign-in.
+  const hash =
+    typeof window !== "undefined" && /^#[\w.-]{1,200}$/.test(window.location.hash) ? window.location.hash : "";
+  const returnTo = publicWorkspaceUrl(`${pathname || ""}${search || ""}${hash}`);
   if (!returnTo || returnTo === "/") return "/";
   return `/?next_path=${encodeURIComponent(returnTo)}`;
 };
