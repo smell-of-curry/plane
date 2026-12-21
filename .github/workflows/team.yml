@@ -67,6 +67,11 @@ jobs:
           plane/tests/contract/app/test_teamqa.py
           plane/tests/unit/utils/test_teamqa_provenance.py
           plane/tests/unit/utils/test_workspace_links.py
+          plane/tests/contract/app/test_page_folders.py
+          plane/tests/contract/app/test_page_parent_archive_scope_app.py
+          plane/tests/contract/app/test_page_order_by_allowlist_app.py
+          plane/tests/contract/app/test_page_duplicate_project_scope_app.py
+          plane/tests/contract/app/test_project_design_boards.py
   browser:
     name: Navigation, workflow and live updates
     runs-on: ubuntu-24.04

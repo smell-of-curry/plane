@@ -20,7 +20,7 @@ from rest_framework import status
 # Module imports
 from .. import BaseViewSet
 from plane.app.serializers import IssueRelationSerializer, RelatedIssueSerializer
-from plane.app.permissions import ProjectEntityPermission, issue_hidden_from_guest
+from plane.app.permissions import ProjectEntityPermission, issue_hidden_from_guest, visible_issue_q
 from plane.db.models import (
     Project,
     IssueRelation,
@@ -139,8 +139,13 @@ class IssueRelationViewSet(BaseViewSet):
             "related_issue_id", flat=True
         )
 
+        # Relations can cross projects: only serialize related work items the caller may view.
         queryset = (
-            Issue.issue_objects.filter(visible_targets(request.user, slug), workspace__slug=slug)
+            Issue.issue_objects.filter(
+                visible_targets(request.user, slug),
+                workspace__slug=slug,
+                pk__in=Issue.objects.filter(visible_issue_q(request.user)).values("id"),
+            )
             .select_related("workspace", "project", "state", "parent")
             .prefetch_related("assignees", "labels", "issue_module__module")
             .annotate(
@@ -264,13 +269,15 @@ class IssueRelationViewSet(BaseViewSet):
         if not issue_in_project(issue_id, slug, project_id):
             return Response({"error": "Issue not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        # Cross-project handoffs require access to both work items.
+        # Relations can cross projects: keep the workspace's work items the caller may view and drop the rest.
         issues = list(
             Issue.issue_objects.filter(
                 visible_targets(request.user, slug),
                 workspace__slug=slug,
                 pk__in=issues,
-            ).values_list("id", flat=True)
+            )
+            .filter(pk__in=Issue.objects.filter(visible_issue_q(request.user)).values("id"))
+            .values_list("id", flat=True)
         )
 
         issue_relation = add_relations(
@@ -326,6 +333,10 @@ class IssueRelationViewSet(BaseViewSet):
         # participant's project may remove them.
         if not issue_in_project(issue_id, slug, project_id):
             return Response({"error": "Issue not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        # The other side must be a work item the caller may view; a hidden one answers like a missing relation.
+        if not Issue.objects.filter(visible_issue_q(request.user), pk=related_issue).exists():
+            return Response({"error": "Issue relation not found"}, status=status.HTTP_404_NOT_FOUND)
 
         issue_relations = IssueRelation.objects.filter(
             workspace__slug=slug,

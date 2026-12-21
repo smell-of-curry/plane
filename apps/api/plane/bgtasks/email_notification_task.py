@@ -305,9 +305,11 @@ def send_email_notification(self, issue_id, notification_data, receiver_id, emai
         actors_involved = []
         display_name = title_for(issue, receiver_id)
         for actor_id, changes in data.items():
-            actor = User.objects.filter(pk=actor_id).first()
+            actor = User.objects.filter(pk=actor_id).select_related("avatar_asset").first()
             if actor is None:
                 continue
+            avatar_path = actor.avatar_asset.asset_url if actor.avatar_asset else None
+            actor_avatar_url = f"{origin}{avatar_path}" if avatar_path else ""
             comment = changes.pop("comment", False)
             mention = changes.pop("mention", False)
             actors_involved.append(actor_id)
@@ -316,7 +318,7 @@ def send_email_notification(self, issue_id, notification_data, receiver_id, emai
                     {
                         "actor_comments": comment,
                         "actor_detail": {
-                            "avatar_url": f"{origin}{actor.avatar_url}",
+                            "avatar_url": actor_avatar_url,
                             "first_name": actor.first_name,
                             "last_name": actor.last_name,
                         },
@@ -329,7 +331,7 @@ def send_email_notification(self, issue_id, notification_data, receiver_id, emai
                     {
                         "actor_comments": mention,
                         "actor_detail": {
-                            "avatar_url": f"{origin}{actor.avatar_url}",
+                            "avatar_url": actor_avatar_url,
                             "first_name": actor.first_name,
                             "last_name": actor.last_name,
                         },
@@ -344,7 +346,7 @@ def send_email_notification(self, issue_id, notification_data, receiver_id, emai
                 template_data.append(
                     {
                         "actor_detail": {
-                            "avatar_url": f"{origin}{actor.avatar_url}",
+                            "avatar_url": actor_avatar_url,
                             "first_name": actor.first_name,
                             "last_name": actor.last_name,
                         },

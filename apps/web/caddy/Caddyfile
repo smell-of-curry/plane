@@ -3,7 +3,7 @@
 		trusted_proxies static private_ranges
 	}
 
-	order rate_limit before file_server
+	order rate_limit before handle
 }
 
 :3000 {
@@ -22,10 +22,13 @@
 		rate_limit {
 			zone bundles {
 				key {client_ip}
-				events 6000
+				events {$WEB_ASSET_RATE_LIMIT:6000}
 				window 1m
 			}
 		}
+		@missing not file
+		header @missing Cache-Control "no-store"
+		respond @missing 404
 		@fingerprinted {
 			path_regexp fingerprinted -[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$
 			file
@@ -42,6 +45,7 @@
 				window 1m
 			}
 		}
+		header Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server
 	}
