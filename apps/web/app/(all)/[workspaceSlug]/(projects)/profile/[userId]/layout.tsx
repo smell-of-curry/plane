@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 import { usePathname } from "next/navigation";
 import { Outlet } from "react-router";
@@ -31,7 +33,7 @@ const userService = new UserService();
 
 function UseProfileLayout({ params }: Route.ComponentProps) {
   // router
-  const { workspaceSlug, userId } = params;
+  const { workspaceSlug, userId } = workspaceParams(params);
   const pathname = usePathname();
   // store hooks
   const { allowPermissions } = useUserPermissions();

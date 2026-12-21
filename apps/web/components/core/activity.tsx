@@ -31,7 +31,7 @@ import {
 import { BlockedIcon, BlockerIcon } from "@plane/blocks/icons";
 import { Tooltip } from "@makeplane/propel/components/tooltip";
 import type { IIssueActivity } from "@plane/types";
-import { renderFormattedDate, generateWorkItemLink, capitalizeFirstLetter } from "@plane/utils";
+import { renderFormattedDate, generateWorkItemLink, capitalizeFirstLetter, publicWorkspaceUrl } from "@plane/utils";
 // helpers
 import { useLabel } from "@/hooks/store/use-label";
 import { usePlatformOS } from "@/hooks/use-platform-os";
@@ -82,9 +82,11 @@ function UserLink({ activity }: { activity: IIssueActivity }) {
 
   return (
     <a
-      href={`/${workspaceSlug ?? activity.workspace_detail?.slug}/profile/${
-        activity.new_identifier ?? activity.old_identifier
-      }`}
+      href={publicWorkspaceUrl(
+        `/${workspaceSlug ?? activity.workspace_detail?.slug}/profile/${
+          activity.new_identifier ?? activity.old_identifier
+        }`
+      )}
       target="_blank"
       rel="noopener noreferrer"
       className="inline-flex items-center font-medium text-primary hover:underline"
@@ -429,7 +431,9 @@ const activityDetails: {
               <span className="whitespace-nowrap">to the cycle</span>{" "}
             </span>
             <a
-              href={`/${workspaceSlug}/projects/${activity.project}/cycles/${activity.new_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${workspaceSlug}/projects/${activity.project}/cycles/${activity.new_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline items-center gap-1 font-medium text-primary hover:underline"
@@ -443,7 +447,9 @@ const activityDetails: {
           <>
             <span className="flex-shrink-0 whitespace-nowrap">set the cycle to </span>
             <a
-              href={`/${workspaceSlug}/projects/${activity.project}/cycles/${activity.new_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${workspaceSlug}/projects/${activity.project}/cycles/${activity.new_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline items-center gap-1 font-medium text-primary hover:underline"
@@ -457,7 +463,9 @@ const activityDetails: {
           <>
             removed <IssueLink activity={activity} /> from the cycle{" "}
             <a
-              href={`/${workspaceSlug}/projects/${activity.project}/cycles/${activity.old_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${workspaceSlug}/projects/${activity.project}/cycles/${activity.old_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline items-center gap-1 font-medium text-primary hover:underline"
@@ -476,7 +484,9 @@ const activityDetails: {
           <>
             added {showIssue ? <IssueLink activity={activity} /> : "this work item"} to the module{" "}
             <a
-              href={`/${workspaceSlug}/projects/${activity.project}/modules/${activity.new_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${workspaceSlug}/projects/${activity.project}/modules/${activity.new_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline items-center gap-1 font-medium text-primary hover:underline"
@@ -490,7 +500,9 @@ const activityDetails: {
           <>
             set the module to{" "}
             <a
-              href={`/${workspaceSlug}/projects/${activity.project}/modules/${activity.new_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${workspaceSlug}/projects/${activity.project}/modules/${activity.new_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline items-center gap-1 font-medium text-primary hover:underline"
@@ -504,7 +516,9 @@ const activityDetails: {
           <>
             removed <IssueLink activity={activity} /> from the module{" "}
             <a
-              href={`/${workspaceSlug}/projects/${activity.project}/modules/${activity.old_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${workspaceSlug}/projects/${activity.project}/modules/${activity.old_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline items-center gap-1 font-medium text-primary hover:underline"

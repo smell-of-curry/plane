@@ -30,6 +30,8 @@ from plane.db.models import (
     CycleIssue,
 )
 from plane.bgtasks.issue_activities_task import issue_activity
+from plane.teamflow.access import visible_targets
+from plane.teamflow.graph import add_relations, remove_relation
 from plane.utils.issue_relation_mapper import get_actual_relation
 from plane.utils.host import base_host
 
@@ -138,7 +140,7 @@ class IssueRelationViewSet(BaseViewSet):
         )
 
         queryset = (
-            Issue.issue_objects.filter(workspace__slug=slug)
+            Issue.issue_objects.filter(visible_targets(request.user, slug), workspace__slug=slug)
             .select_related("workspace", "project", "state", "parent")
             .prefetch_related("assignees", "labels", "issue_module__module")
             .annotate(
@@ -262,16 +264,16 @@ class IssueRelationViewSet(BaseViewSet):
         if not issue_in_project(issue_id, slug, project_id):
             return Response({"error": "Issue not found"}, status=status.HTTP_404_NOT_FOUND)
 
-        # Scope to workspace to prevent cross-tenant IDOR
-        # Relations can cross projects so only workspace scope is enforced
+        # Cross-project handoffs require access to both work items.
         issues = list(
             Issue.issue_objects.filter(
+                visible_targets(request.user, slug),
                 workspace__slug=slug,
                 pk__in=issues,
             ).values_list("id", flat=True)
         )
 
-        issue_relation = IssueRelation.objects.bulk_create(
+        issue_relation = add_relations(
             [
                 IssueRelation(
                     issue_id=(issue if relation_type in ["blocking", "start_after", "finish_after"] else issue_id),
@@ -335,7 +337,7 @@ class IssueRelationViewSet(BaseViewSet):
             # Previously fell through to `None.delete()` -> AttributeError -> 500.
             return Response({"error": "Issue relation not found"}, status=status.HTTP_404_NOT_FOUND)
         current_instance = json.dumps(IssueRelationSerializer(issue_relations).data, cls=DjangoJSONEncoder)
-        issue_relations.delete()
+        remove_relation(issue_relations)
         issue_activity.delay(
             type="issue_relation.activity.deleted",
             requested_data=json.dumps(request.data, cls=DjangoJSONEncoder),

@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 import { Outlet } from "react-router";
 // plane imports
@@ -22,7 +24,7 @@ import type { Route } from "./+types/layout";
 
 function ProjectLayout({ params }: Route.ComponentProps) {
   // router
-  const { workspaceSlug, projectId } = params;
+  const { workspaceSlug, projectId } = workspaceParams(params);
   // store hooks
   const { sidebarCollapsed } = useAppTheme();
   // preferences

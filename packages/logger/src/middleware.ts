@@ -12,6 +12,9 @@ import { loggerConfig } from "./config";
 export const loggerMiddleware: RequestHandler = expressWinston.logger({
   ...loggerConfig,
   transports: [new transports.Console()],
-  msg: "{{req.method}} {{req.url}} {{res.statusCode}} {{res.responseTime}}ms",
-  expressFormat: true,
+  // Session cookies, service authentication and collaboration query strings are private.
+  requestWhitelist: ["method", "httpVersion"],
+  responseWhitelist: ["statusCode"],
+  msg: "{{req.method}} {{req.path}} {{res.statusCode}} {{res.responseTime}}ms",
+  expressFormat: false,
 });

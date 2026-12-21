@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import useSWR from "swr";
 // plane imports
 import { GROUP_CHOICES } from "@plane/constants";
@@ -13,6 +15,7 @@ import { ContentWrapper } from "@plane/blocks/layout";
 // components
 import { PageHead } from "@/components/core/page-title";
 import { ProfileActivity } from "@/components/profile/overview/activity";
+import { TeamOutstandingRequests } from "@/components/team-nav";
 import { ProfilePriorityDistribution } from "@/components/profile/overview/priority-distribution";
 import { ProfileStateDistribution } from "@/components/profile/overview/state-distribution";
 import { ProfileStats } from "@/components/profile/overview/stats";
@@ -25,7 +28,7 @@ import type { Route } from "./+types/page";
 const userService = new UserService();
 
 export default function ProfileOverviewPage({ params }: Route.ComponentProps) {
-  const { workspaceSlug, userId } = params;
+  const { workspaceSlug, userId } = workspaceParams(params);
 
   const { t } = useTranslation();
   const { data: userProfile } = useSWR(USER_PROFILE_DATA(workspaceSlug, userId), () =>
@@ -43,6 +46,7 @@ export default function ProfileOverviewPage({ params }: Route.ComponentProps) {
     <>
       <PageHead title={t("profile.page_label")} />
       <ContentWrapper className="space-y-7">
+        <TeamOutstandingRequests workspaceSlug={workspaceSlug} userId={userId} />
         <ProfileStats userProfile={userProfile} />
         <ProfileWorkload stateDistribution={stateDistribution} />
         <div className="grid grid-cols-1 items-stretch gap-5 xl:grid-cols-2">

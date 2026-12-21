@@ -1,0 +1,114 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+export type TTeamPerson = {
+  id: string;
+  name: string;
+  avatar: string | null;
+  role: string;
+  team: string;
+  skills: string;
+  focus: string;
+  availability: string;
+  timezone: string;
+  backup: string;
+  devices?: string[];
+  automated: boolean;
+  owner: string;
+  permissions: string;
+  paused: boolean;
+  projects: string[];
+};
+
+export type TTeamRoomKind = "direct" | "group" | "project" | "issue";
+
+export type TTeamRoom = {
+  id: string;
+  name: string;
+  kind: TTeamRoomKind;
+  project_id: string | null;
+  issue_id: string | null;
+  members: string[];
+  pinned: boolean;
+  muted: boolean;
+  unread: number;
+  updated_at: string;
+  preview: string;
+  working: string[];
+  typing: string[];
+};
+
+export type TTeamRequest = {
+  id: string;
+  room_id: string;
+  message_id: number;
+  author_id: string;
+  recipient_id: string;
+  text: string;
+  created_at: string;
+  kind: string;
+  issue_id: string;
+};
+
+export type TTeamPreferences = {
+  email: boolean;
+  push: boolean;
+  digest: boolean;
+  quiet_start: string;
+  quiet_end: string;
+};
+
+export type TTeamProject = {
+  id: string;
+  name: string;
+  identifier: string;
+};
+
+export type TTeamAlert = {
+  id: string;
+  project_id: string;
+  issue_id: string;
+  kind: string;
+  text: string;
+  created_at: string;
+};
+
+export type TTeamIndex = {
+  me: string;
+  admin: boolean;
+  people: TTeamPerson[];
+  rooms: TTeamRoom[];
+  projects: TTeamProject[];
+  requests: TTeamRequest[];
+  preferences: TTeamPreferences;
+  alerts?: TTeamAlert[];
+};
+
+export type TTeamItem = {
+  id: string;
+  name: string;
+  identifier: string;
+  project_id: string;
+  state: string;
+};
+
+export type TTeamPost = {
+  id: string;
+  author_id: string;
+  project_id: string;
+  text: string;
+  created_at: string;
+  kind: string;
+  message_count?: number;
+  item: TTeamItem | null;
+  room_id: string | null;
+  message_id: number | null;
+};
+
+export type TTeamFeed = {
+  posts: TTeamPost[];
+  last_visit: string | null;
+};

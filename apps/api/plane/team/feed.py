@@ -1,0 +1,655 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Team directory, profile, preferences, devices, and project-scoped feed."""
+
+import os
+import re
+from datetime import timedelta, timezone as dt_timezone
+from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from django.db import IntegrityError, transaction
+from django.db.models import F, Q
+from django.utils import timezone
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.response import Response
+
+from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, Project
+from plane.db.models.state import StateGroup
+
+from .access import TeamView, active, item, project_ids, projects, refresh, visible_rooms
+from .models import Agent, Device, Message, Profile, Update
+
+CLOCK = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+EXPO = re.compile(r"^(ExponentPushToken|ExpoPushToken)\[[^\[\]]+\]$")
+ALLOWED_DEVICES = ("PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch")
+PROFILE_FIELDS = {
+    "role": 100,
+    "team": 100,
+    "skills": 2000,
+    "focus": 2000,
+    "availability": 120,
+    "timezone": 64,
+    "backup": 100,
+}
+MEANINGFUL = {
+    "name",
+    "description",
+    "parent",
+    "priority",
+    "state",
+    "target_date",
+    "start_date",
+    "labels",
+    "assignees",
+    "comment",
+}
+CLOSED = {StateGroup.COMPLETED.value, StateGroup.CANCELLED.value}
+FEED_DAYS = 21
+FEED_LIMIT = 100
+GROUP_WINDOW = timedelta(minutes=15)
+
+
+def iso(value):
+    if not value:
+        return None
+    if timezone.is_naive(value):
+        value = timezone.make_aware(value, dt_timezone.utc)
+    return value.astimezone(dt_timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def preferences(profile):
+    raw = (profile.preferences if profile else None) or {}
+    return {
+        "email": _flag(raw.get("email"), True),
+        "push": _flag(raw.get("push"), True),
+        "digest": _flag(raw.get("digest"), False),
+        "quiet_start": raw.get("quiet_start") or "",
+        "quiet_end": raw.get("quiet_end") or "",
+    }
+
+
+def people(workspace_id, viewer_id):
+    if not active(workspace_id).filter(member_id=viewer_id).exists():
+        return []
+    private = _private_ids()
+    members = list(active(workspace_id).select_related("member"))
+    member_ids = [row.member_id for row in members]
+    owned = {member_id: set() for member_id in member_ids}
+    if member_ids:
+        for member_id, project_id in (
+            projects(workspace_id).filter(member_id__in=member_ids).values_list("member_id", "project_id")
+        ):
+            if project_id not in private:
+                owned[member_id].add(project_id)
+    viewer_projects = owned.get(viewer_id, set())
+    profiles = {
+        profile.user_id: profile
+        for profile in Profile.objects.filter(workspace_id=workspace_id, user_id__in=member_ids)
+    }
+    agents = {
+        agent.profile.user_id: agent
+        for agent in Agent.objects.filter(profile__workspace_id=workspace_id, profile__user_id__in=member_ids)
+        .select_related("profile", "profile__user", "owner")
+        .prefetch_related("projects")
+    }
+    rows = []
+    for membership in members:
+        user = membership.member
+        agent = agents.get(user.id)
+        if user.is_bot and agent is None:
+            continue
+        shared = _shared_projects(owned.get(user.id, set()), agent, viewer_projects)
+        if agent is not None and not shared:
+            continue
+        rows.append(_person(user, profiles.get(user.id), agent, shared))
+    rows.sort(key=lambda row: (row["name"].lower(), row["id"]))
+    return rows
+
+
+def _shared_projects(owned, agent, viewer_projects):
+    projects_owned = set(owned)
+    if agent is not None:
+        configured = {project.id for project in agent.projects.all()}
+        if configured:
+            projects_owned &= configured
+    return sorted(str(pid) for pid in projects_owned & viewer_projects)
+
+
+def _person(user, profile, agent, projects):
+    name = (user.display_name or user.full_name or "").strip() or "Member"
+    avatar = user.avatar_url or None
+    permissions = ""
+    owner = ""
+    paused = False
+    automated = False
+    if agent is not None:
+        automated = True
+        owner = str(agent.owner_id) if agent.owner_id else ""
+        paused = bool(agent.paused)
+        raw = agent.permissions if isinstance(agent.permissions, list) else []
+        permissions = ",".join(str(item) for item in raw if item)
+    return {
+        "id": str(user.id),
+        "name": name,
+        "avatar": avatar,
+        "role": (profile.role if profile else "") or "",
+        "team": (profile.team if profile else "") or "",
+        "skills": (profile.skills if profile else "") or "",
+        "focus": (profile.focus if profile else "") or "",
+        "availability": (profile.availability if profile else "") or "",
+        "timezone": (profile.timezone if profile and profile.timezone else "UTC") or "UTC",
+        "backup": (profile.backup if profile else "") or "",
+        "devices": _devices(profile),
+        "automated": automated,
+        "owner": owner,
+        "permissions": permissions,
+        "paused": paused,
+        "projects": projects,
+    }
+
+
+def _devices(profile):
+    raw = (profile.devices if profile else None) or []
+    if not isinstance(raw, list):
+        return []
+    cleaned = []
+    for value in raw:
+        if value in ALLOWED_DEVICES and value not in cleaned:
+            cleaned.append(value)
+    return cleaned
+
+
+def _devices_payload(value):
+    if not isinstance(value, list):
+        raise ValidationError({"detail": "Invalid devices."})
+    cleaned = []
+    for entry in value:
+        if entry not in ALLOWED_DEVICES:
+            raise ValidationError({"detail": "Invalid devices."})
+        if entry in cleaned:
+            raise ValidationError({"detail": "Duplicate devices."})
+        cleaned.append(entry)
+    return cleaned
+
+
+def _backup_id(workspace, viewer, value):
+    if not value:
+        return ""
+    backup_id = str(_uuid(value))
+    if backup_id == str(viewer.id):
+        raise ValidationError({"detail": "Backup must be a teammate."})
+    allowed = {row["id"] for row in people(workspace.id, viewer.id) if row["projects"] and not row["automated"]}
+    if backup_id not in allowed:
+        raise ValidationError({"detail": "Backup must be a teammate."})
+    return backup_id
+
+
+def _flag(value, default):
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() not in ("0", "false", "off", "no")
+    return bool(value)
+
+
+def _profile(workspace, user):
+    profile, _ = Profile.objects.get_or_create(workspace=workspace, user=user)
+    return profile
+
+
+def _uuid(value):
+    try:
+        return UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        raise ValidationError({"detail": "Invalid identifier."})
+
+
+def _private_ids():
+    ids = set()
+    for part in (os.environ.get("TEAM_PRIVATE_PROJECTS") or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        try:
+            ids.add(UUID(part))
+        except ValueError:
+            continue
+    return ids
+
+
+def _feed_projects(workspace_id, user_id):
+    private = _private_ids()
+    return [pid for pid in project_ids(workspace_id, user_id) if pid not in private]
+
+
+def _live_issue(issue, project_id=None):
+    if issue is None or issue.deleted_at or issue.archived_at or issue.is_draft:
+        return False
+    if project_id and issue.project_id != project_id:
+        return False
+    if issue.state_id and issue.state and issue.state.group == StateGroup.TRIAGE.value:
+        return False
+    return True
+
+
+def _post(pid, author_id, project_id, text, created_at, kind, issue=None, room_id=None, message_id=None):
+    return {
+        "id": str(pid),
+        "author_id": str(author_id) if author_id else "",
+        "project_id": str(project_id) if project_id else "",
+        "text": text or "",
+        "created_at": iso(created_at),
+        "kind": kind,
+        "item": item(issue) if issue is not None else None,
+        "room_id": str(room_id) if room_id else None,
+        "message_id": message_id,
+        "_sort": created_at or timezone.now(),
+    }
+
+
+def _issue_qs(project_ids_):
+    return Issue.issue_objects.select_related("project", "state").filter(project_id__in=project_ids_)
+
+
+def _collect_updates(project_ids_):
+    posts = []
+    rows = (
+        Update.objects.filter(project_id__in=project_ids_)
+        .select_related("item", "item__project", "item__state", "project")
+        .order_by("-created_at")[:FEED_LIMIT]
+    )
+    for row in rows:
+        issue = row.item
+        if issue is not None and not _live_issue(issue, row.project_id):
+            continue
+        posts.append(
+            _post(
+                f"update:{row.id}", row.author_id, row.project_id, row.text, row.created_at, row.kind or "update", issue
+            )
+        )
+    return posts
+
+
+def _collect_messages(workspace_id, user_id, project_ids_, author_id=None):
+    rooms = visible_rooms(workspace_id, user_id).filter(kind__in=["project", "issue"], project_id__in=project_ids_)
+    since = timezone.now() - timedelta(days=FEED_DAYS)
+    source = Message.objects.filter(room__in=rooms, deleted=False, created_at__gte=since)
+    if author_id:
+        source = source.filter(author_id=author_id)
+    messages = list(
+        source.select_related(
+            "room", "item", "item__project", "item__state", "room__issue__project", "room__issue__state"
+        ).order_by("-created_at", "-id")[:400]
+    )
+    # A conversation is one entry even when the speaker changes. Only quote
+    # the latest speaker’s consecutive lines. Keep work items and threads distinct.
+    latest = {}
+    speaker_changed = set()
+    posts = []
+    for message in messages:
+        issue = message.item or message.room.issue
+        if issue is not None and not _live_issue(issue, message.room.project_id):
+            continue
+        key = (message.room_id, issue.pk if issue else None, message.parent_id)
+        last = latest.get(key)
+        if last is not None and last["_sort"] - message.created_at <= GROUP_WINDOW:
+            last["message_count"] += 1
+            if last["author_id"] != str(message.author_id):
+                speaker_changed.add(key)
+            elif key not in speaker_changed and last["message_count"] <= 3 and message.text:
+                excerpt = message.text + "\n" + last["text"]
+                if len(excerpt) <= 500:
+                    last["text"] = excerpt
+            continue
+        if len(posts) >= 12:
+            continue
+        post = _post(
+            f"message:{message.id}",
+            message.author_id,
+            message.room.project_id,
+            message.text[:500] or "Shared a file",
+            message.created_at,
+            "message",
+            issue,
+            message.room_id,
+            message.id,
+        )
+        post["message_count"] = 1
+        posts.append(post)
+        latest[key] = post
+        speaker_changed.discard(key)
+    return posts
+
+
+def _collect_activity(project_ids_):
+    since = timezone.now() - timedelta(days=FEED_DAYS)
+    rows = list(
+        IssueActivity.objects.filter(
+            project_id__in=project_ids_,
+            created_at__gte=since,
+            issue__deleted_at__isnull=True,
+            issue__project_id=F("project_id"),
+            issue__archived_at__isnull=True,
+            issue__is_draft=False,
+        )
+        .exclude(issue__state__group=StateGroup.TRIAGE.value)
+        .filter(Q(verb="created") | Q(field__in=MEANINGFUL) | Q(issue_comment_id__isnull=False))
+        .select_related("issue", "issue__project", "issue__state")
+        .order_by("-created_at", "-id")[:400]
+    )
+    rows.sort(key=lambda row: (row.created_at, str(row.id)))
+    groups = []
+    for row in rows:
+        issue = row.issue
+        if not _live_issue(issue, row.project_id):
+            continue
+        if (
+            groups
+            and groups[-1]["issue_id"] == issue.id
+            and groups[-1]["author_id"] == row.actor_id
+            and row.created_at - groups[-1]["created_at"] <= GROUP_WINDOW
+        ):
+            groups[-1]["texts"].append(_activity_text(row, issue))
+            groups[-1]["created_at"] = row.created_at
+            groups[-1]["id"] = row.id
+            continue
+        groups.append(
+            {
+                "id": row.id,
+                "issue_id": issue.id,
+                "author_id": row.actor_id,
+                "project_id": row.project_id,
+                "texts": [_activity_text(row, issue)],
+                "created_at": row.created_at,
+                "issue": issue,
+            }
+        )
+    return [
+        _post(
+            f"activity:{group['id']}",
+            group["author_id"],
+            group["project_id"],
+            "\n".join(dict.fromkeys(group["texts"])),
+            group["created_at"],
+            "activity",
+            group["issue"],
+        )
+        for group in groups[-FEED_LIMIT:]
+    ]
+
+
+def _activity_text(activity, issue):
+    ident = f"{issue.project.identifier}-{issue.sequence_id}"
+    comment = (activity.comment or "").strip()
+    if activity.field in ("description", "comment") or activity.issue_comment_id:
+        return f"{ident} {comment}".strip()
+    extra = (activity.new_value or "").strip()
+    if comment and extra:
+        return f"{ident} {comment} {extra}".strip()
+    if comment:
+        return f"{ident} {comment}".strip()
+    if activity.verb == "created":
+        return f"{ident} created"
+    return f"{ident} updated"
+
+
+def _collect_blockers(project_ids_):
+    posts = []
+    relations = (
+        IssueRelation.objects.filter(
+            project_id__in=project_ids_,
+            relation_type="blocked_by",
+            issue__deleted_at__isnull=True,
+            related_issue__deleted_at__isnull=True,
+            issue__project_id=F("project_id"),
+            related_issue__project_id__in=project_ids_,
+        )
+        .exclude(issue__state__group__in=CLOSED)
+        .exclude(related_issue__state__group__in=CLOSED)
+        .exclude(issue__archived_at__isnull=False)
+        .exclude(related_issue__archived_at__isnull=False)
+        .select_related("issue", "issue__project", "issue__state", "related_issue", "related_issue__project")
+        .order_by("-created_at")[:40]
+    )
+    for relation in relations:
+        if not _live_issue(relation.issue, relation.project_id) or not _live_issue(relation.related_issue):
+            continue
+        blocked = item(relation.issue)
+        blocker = item(relation.related_issue)
+        posts.append(
+            _post(
+                f"blocker:{relation.id}",
+                relation.issue.created_by_id,
+                relation.project_id,
+                f"{blocked['identifier']} is blocked by {blocker['identifier']}",
+                relation.created_at,
+                "blocker",
+                relation.issue,
+            )
+        )
+    return posts
+
+
+def _collect_reviews(workspace_id, project_ids_):
+    try:
+        from plane.teamqa.models import Build
+    except Exception:
+        return []
+    posts = []
+    builds = (
+        Build.objects.filter(
+            review__workspace_id=workspace_id,
+            review__project_id__in=project_ids_,
+            review__paused=False,
+            superseded_at__isnull=True,
+            prepared_at__isnull=False,
+            approved_at__isnull=True,
+            review__issue__deleted_at__isnull=True,
+            review__issue__project_id=F("review__project_id"),
+        )
+        .select_related("review", "review__issue", "review__issue__project", "review__issue__state")
+        .order_by("-prepared_at")[:40]
+    )
+    for build in builds:
+        issue = build.review.issue
+        if not _live_issue(issue, build.review.project_id):
+            continue
+        packed = item(issue)
+        posts.append(
+            _post(
+                f"review:{issue.id}",
+                issue.created_by_id,
+                issue.project_id,
+                f"{packed['identifier']} is ready for review",
+                build.prepared_at or build.verified_at,
+                "review",
+                issue,
+            )
+        )
+    return posts
+
+
+def feed_posts(workspace_id, user_id, author_id=None):
+    project_ids_ = _feed_projects(workspace_id, user_id)
+    if not project_ids_:
+        return []
+    posts = []
+    posts.extend(_collect_updates(project_ids_))
+    posts.extend(_collect_messages(workspace_id, user_id, project_ids_, author_id))
+    posts.extend(_collect_activity(project_ids_))
+    posts.extend(_collect_blockers(project_ids_))
+    posts.extend(_collect_reviews(workspace_id, project_ids_))
+    if author_id:
+        posts = [post for post in posts if post["author_id"] == str(author_id)]
+    posts.sort(key=lambda post: post["_sort"], reverse=True)
+    trimmed = []
+    for post in posts[:FEED_LIMIT]:
+        post.pop("_sort", None)
+        trimmed.append(post)
+    return trimmed
+
+
+def _work(workspace_id, viewer_id, user_id):
+    shared = set(_feed_projects(workspace_id, viewer_id)) & set(_feed_projects(workspace_id, user_id))
+    if not shared:
+        return []
+    issue_ids = IssueAssignee.objects.filter(
+        assignee_id=user_id, project_id__in=shared, deleted_at__isnull=True
+    ).values_list("issue_id", flat=True)
+    issues = _issue_qs(shared).filter(id__in=issue_ids).exclude(state__group__in=CLOSED).order_by("-updated_at")[:50]
+    return [item(issue) for issue in issues]
+
+
+def _audience(workspace_id, project_id):
+    from .access import projects
+
+    return list(projects(workspace_id).filter(project_id=project_id).values_list("member_id", flat=True))
+
+
+class FeedView(TeamView):
+    def get(self, request, slug):
+        profile = Profile.objects.filter(workspace=self.workspace, user=request.user).first()
+        return Response(
+            {
+                "posts": feed_posts(self.workspace.id, request.user.id),
+                "last_visit": iso(profile.visited) if profile else None,
+            }
+        )
+
+    def post(self, request, slug, **kwargs):
+        if request.data.get("seen") is True:
+            profile = _profile(self.workspace, request.user)
+            profile.visited = timezone.now()
+            profile.save(update_fields=["visited"])
+            return self.get(request, slug)
+        text = request.data.get("text")
+        project_id = request.data.get("project_id")
+        if not isinstance(text, str) or not text.strip():
+            raise ValidationError({"detail": "Text is required."})
+        text = text.strip()
+        if len(text) > 4000:
+            raise ValidationError({"detail": "Text is too long."})
+        project_id = _uuid(project_id)
+        allowed = set(_feed_projects(self.workspace.id, request.user.id))
+        if project_id not in allowed:
+            raise PermissionDenied("Project membership required.")
+        project = Project.objects.filter(pk=project_id, workspace=self.workspace).first()
+        if project is None:
+            raise NotFound("Project unavailable.")
+        update = Update.objects.create(project=project, author=request.user, text=text, kind="update")
+        refresh(self.workspace.id, _audience(self.workspace.id, project.id))
+        packed = _post(
+            f"update:{update.id}", update.author_id, update.project_id, update.text, update.created_at, "update"
+        )
+        packed.pop("_sort", None)
+        return Response(packed)
+
+
+class ProfileView(TeamView):
+    def get(self, request, slug, user_id=None):
+        user_id = _uuid(user_id)
+        roster = {row["id"]: row for row in people(self.workspace.id, request.user.id)}
+        person = roster.get(str(user_id))
+        if person is None:
+            raise NotFound("Profile unavailable.")
+        return Response(
+            {
+                "person": person,
+                "work": _work(self.workspace.id, request.user.id, user_id),
+                "activity": feed_posts(self.workspace.id, request.user.id, author_id=user_id)[:40],
+            }
+        )
+
+    def post(self, request, slug, **kwargs):
+        profile = _profile(self.workspace, request.user)
+        updates = []
+        for field, limit in PROFILE_FIELDS.items():
+            if field not in request.data:
+                continue
+            value = request.data.get(field)
+            if value is None:
+                value = ""
+            if not isinstance(value, str):
+                raise ValidationError({"detail": f"Invalid {field}."})
+            value = value.strip()
+            if len(value) > limit:
+                raise ValidationError({"detail": f"{field} is too long."})
+            if field == "timezone":
+                value = value or "UTC"
+                try:
+                    ZoneInfo(value)
+                except (ValueError, ZoneInfoNotFoundError):
+                    raise ValidationError({"detail": "Invalid timezone."})
+            if field == "backup":
+                value = _backup_id(self.workspace, request.user, value)
+            setattr(profile, field, value)
+            updates.append(field)
+        if "devices" in request.data:
+            profile.devices = _devices_payload(request.data.get("devices"))
+            updates.append("devices")
+        if updates:
+            profile.save(update_fields=updates)
+            refresh(self.workspace.id, [request.user.id])
+        roster = {row["id"]: row for row in people(self.workspace.id, request.user.id)}
+        person = roster.get(str(request.user.id))
+        if person is None:
+            raise NotFound("Profile unavailable.")
+        return Response(person)
+
+
+class PreferencesView(TeamView):
+    def post(self, request, slug, **kwargs):
+        current = preferences(_profile(self.workspace, request.user))
+        payload = {}
+        for key in ("email", "push", "digest"):
+            if key in request.data:
+                value = request.data.get(key)
+                if not isinstance(value, bool):
+                    raise ValidationError({"detail": f"Invalid {key}."})
+                payload[key] = value
+            else:
+                payload[key] = current[key]
+        for key in ("quiet_start", "quiet_end"):
+            if key in request.data:
+                value = request.data.get(key) or ""
+                if not isinstance(value, str) or (value and not CLOCK.match(value)):
+                    raise ValidationError({"detail": "Quiet hours must be HH:MM or empty."})
+                payload[key] = value
+            else:
+                payload[key] = current[key]
+        profile = _profile(self.workspace, request.user)
+        profile.preferences = payload
+        profile.save(update_fields=["preferences"])
+        refresh(self.workspace.id, [request.user.id])
+        return Response(preferences(profile))
+
+
+class DeviceView(TeamView):
+    def post(self, request, slug, **kwargs):
+        token = request.data.get("token")
+        if not isinstance(token, str) or not token.strip():
+            raise ValidationError({"detail": "Token is required."})
+        token = token.strip()
+        if len(token) > 256 or not EXPO.match(token):
+            raise ValidationError({"detail": "Invalid Expo token."})
+        profile = _profile(self.workspace, request.user)
+        remove = request.data.get("remove") is True
+        with transaction.atomic():
+            existing = Device.objects.select_for_update().filter(token=token).first()
+            if remove:
+                if existing and existing.profile_id == profile.id:
+                    existing.delete()
+            elif existing is None:
+                try:
+                    with transaction.atomic():
+                        Device.objects.create(profile=profile, token=token)
+                except IntegrityError:
+                    Device.objects.filter(token=token).update(profile=profile)
+            elif existing.profile_id != profile.id:
+                existing.profile = profile
+                existing.save(update_fields=["profile"])
+        refresh(self.workspace.id, [request.user.id])
+        return Response({"ok": True})

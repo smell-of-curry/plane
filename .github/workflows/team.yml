@@ -1,0 +1,108 @@
+name: Team collaboration
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: team-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  services:
+    name: API, migrations and delivery
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_USER: plane
+          POSTGRES_DB: plane
+          POSTGRES_PASSWORD: plane
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U plane"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: valkey/valkey:8-alpine
+        ports: ["6379:6379"]
+    defaults:
+      run:
+        working-directory: apps/api
+    env:
+      SECRET_KEY: synthetic-settings-only
+      DATABASE_URL: postgresql://plane:plane@127.0.0.1:5432/plane
+      REDIS_URL: redis://127.0.0.1:6379/0
+      AMQP_URL: redis://127.0.0.1:6379/1
+      CELERY_BROKER_URL: redis://127.0.0.1:6379/1
+      DJANGO_SETTINGS_MODULE: plane.settings.test
+      WEB_URL: http://127.0.0.1:3000
+      CORS_ALLOWED_ORIGINS: http://127.0.0.1:3000
+      AWS_STORAGE_BUCKET_NAME: synthetic
+      AWS_EC2_METADATA_DISABLED: "true"
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version-file: apps/api/pyproject.toml
+          python-version: "3.12.12"
+          enable-cache: true
+          cache-dependency-glob: apps/api/uv.lock
+      - run: uv sync --locked
+      - run: uv run --no-sync python manage.py check
+      - run: uv run --no-sync python manage.py makemigrations --check --dry-run
+      - run: uv run --no-sync python manage.py migrate --noinput
+      - run: >-
+          uv run --no-sync pytest -q --tb=short
+          plane/tests/unit/team
+          plane/tests/unit/bg_tasks/test_team_delivery.py
+          plane/tests/unit/bg_tasks/test_email_notification_delivery.py
+          plane/tests/contract/app/test_teamflow.py
+          plane/tests/unit/utils/test_teamflow.py
+          plane/tests/contract/app/test_teamqa.py
+          plane/tests/unit/utils/test_teamqa_provenance.py
+          plane/tests/unit/utils/test_workspace_links.py
+  browser:
+    name: Navigation, workflow and live updates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: corepack enable && pnpm install --frozen-lockfile
+      - run: node --test packages/utils/tests/workspace-path.test.mjs apps/web/components/team-nav/*.test.mjs
+      - run: pnpm turbo run build --filter=web^... --filter=live^... --concurrency=2
+      - run: |
+          echo "export default {}" > "$RUNNER_TEMP/team.mjs"
+          pnpm --filter web exec vitest run --config "$RUNNER_TEMP/team.mjs" components/team/helpers.test.ts components/team-flow/templates.test.ts
+          pnpm --filter live exec vitest run tests/lib/team-events-compression.test.ts tests/controllers/team-events.test.ts tests/services/team-stream.service.test.ts
+      - run: pnpm --filter live check:types
+      - run: pnpm --filter web check:types
+        env:
+          VITE_SINGLE_WORKSPACE_SLUG: example
+          NODE_OPTIONS: --max-old-space-size=6000
+  native:
+    name: Native app and link handling
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm run check
+      - run: npm test

@@ -14,6 +14,7 @@ from django.template.loader import render_to_string
 
 
 # Module imports
+from plane.utils.workspace_links import workspace_web_url
 from plane.license.utils.instance_value import get_email_configuration
 from plane.utils.email import generate_plain_text_from_html
 from plane.utils.exception_logger import log_exception
@@ -33,7 +34,9 @@ def project_add_user_email(current_site, project_member_id, invitor_id):
         project_name = project_member.project.name
         workspace_name = project_member.workspace.name
         member_email = project_member.member.email
-        project_url = f"{current_site}/{project_member.workspace.slug}/projects/{project_member.project_id}/issues"
+        project_url = workspace_web_url(
+            current_site, project_member.workspace.slug, f"/projects/{project_member.project_id}/issues"
+        )
         # set the context
         context = {
             "project_name": project_name,

@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 // plane imports
 import { useTranslation } from "@plane/i18n";
@@ -22,7 +24,7 @@ import type { Route } from "./+types/page";
 import { FeaturesModulesProjectSettingsHeader } from "./header";
 
 function FeaturesModulesSettingsPage({ params }: Route.ComponentProps) {
-  const { workspaceSlug, projectId } = params;
+  const { workspaceSlug, projectId } = workspaceParams(params);
   // store hooks
   const { workspaceUserInfo, allowPermissions } = useUserPermissions();
   const { currentProjectDetails } = useProject();

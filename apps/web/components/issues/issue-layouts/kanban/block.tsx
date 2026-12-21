@@ -25,7 +25,7 @@ import { cn, generateWorkItemLink } from "@plane/utils";
 // components
 import RenderIfVisible from "@/components/core/render-if-visible-HOC";
 import { HIGHLIGHT_CLASS, getIssueBlockId } from "@/components/issues/issue-layouts/utils";
-import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
+import { IssueIdentifier, useStageTitle } from "@/components/issues/issue-detail/issue-identifier";
 // hooks
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useKanbanView } from "@/hooks/store/use-kanban-view";
@@ -65,6 +65,7 @@ interface IssueDetailsBlockProps {
 
 const KanbanIssueDetailsBlock = observer(function KanbanIssueDetailsBlock(props: IssueDetailsBlockProps) {
   const { cardRef, issue, updateIssue, quickActions, isReadOnly, displayProperties, isEpic = false } = props;
+  const stageTitle = useStageTitle(issue);
   // refs
   const menuActionRef = useRef<HTMLButtonElement | null>(null);
   // states
@@ -100,6 +101,7 @@ const KanbanIssueDetailsBlock = observer(function KanbanIssueDetailsBlock(props:
       <div className="relative">
         {issue.project_id && (
           <IssueIdentifier
+            showModuleLabel={stageTitle === issue.name}
             issueId={issue.id}
             projectId={issue.project_id}
             size="xs"
@@ -124,9 +126,9 @@ const KanbanIssueDetailsBlock = observer(function KanbanIssueDetailsBlock(props:
         </div>
       </div>
 
-      <Tooltip label={issue.name} layout="stacked" disabled={isMobile}>
+      <Tooltip label={stageTitle} layout="stacked" disabled={isMobile}>
         <div className="w-full text-body-sm-medium break-words text-primary">
-          <span>{issue.name}</span>
+          <span>{stageTitle}</span>
         </div>
       </Tooltip>
 

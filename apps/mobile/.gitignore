@@ -1,0 +1,17 @@
+!package-lock.json
+.expo/
+android/
+ios/
+.credentials/
+credentials.json
+google-services.json
+GoogleService-Info.plist
+*.keystore
+*.mobileprovision
+*.p8
+*.p12
+*.apk
+*.ipa
+*.jks
+.env*
+app.private.json

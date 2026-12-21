@@ -6,7 +6,7 @@
 
 import { observer } from "mobx-react";
 import { usePathname } from "next/navigation";
-import { useParams } from "react-router";
+import { useParams } from "@/app/compat/workspace-router";
 // plane imports
 import { List } from "@makeplane/propel/components/list";
 import {

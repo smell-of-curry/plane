@@ -44,6 +44,11 @@ app = Celery("plane")
 app.config_from_object("django.conf:settings", namespace="CELERY")
 
 app.conf.beat_schedule = {
+    "module-reconcile": {"task": "plane.teamflow.tasks.reconcile_workflows", "schedule": 60.0},
+    "review-sync": {"task": "plane.teamqa.tasks.synchronize_reviews", "schedule": 120.0},
+    "team-delivery": {"task": "plane.team.tasks.deliver", "schedule": 30.0},
+    "team-coordinate": {"task": "plane.team.tasks.coordinate", "schedule": 600.0},
+    "team-recover": {"task": "plane.team.tasks.reconcile", "schedule": 30.0},
     # Intra day recurring jobs
     "check-every-five-minutes-to-send-email-notifications": {
         "task": "plane.bgtasks.email_notification_task.stack_email_notification",

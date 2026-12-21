@@ -299,11 +299,17 @@ class ModuleViewSet(BaseViewSet):
         serializer = ModuleWriteSerializer(data=request.data, context={"project": project})
 
         if serializer.is_valid():
-            serializer.save()
+            created = True
+            if "flow" in request.data:
+                from plane.teamflow.templates import apply_template
+
+                saved, created = apply_template(request, project, serializer)
+            else:
+                saved = serializer.save()
 
             module = (
                 self.get_queryset()
-                .filter(pk=serializer.data["id"])
+                .filter(pk=saved.id)
                 .values(  # Required fields
                     "id",
                     "workspace_id",
@@ -337,16 +343,17 @@ class ModuleViewSet(BaseViewSet):
                     "updated_at",
                 )
             ).first()
-            # Send the model activity
-            model_activity.delay(
-                model_name="module",
-                model_id=str(module["id"]),
-                requested_data=request.data,
-                current_instance=None,
-                actor_id=request.user.id,
-                slug=slug,
-                origin=base_host(request=request, is_app=True),
-            )
+            if created:
+                # Keep template routing and brief data out of existing module webhooks.
+                model_activity.delay(
+                    model_name="module",
+                    model_id=str(module["id"]),
+                    requested_data={key: value for key, value in request.data.items() if key != "flow"},
+                    current_instance=None,
+                    actor_id=request.user.id,
+                    slug=slug,
+                    origin=base_host(request=request, is_app=True),
+                )
             datetime_fields = ["created_at", "updated_at"]
             module = user_timezone_converter(module, datetime_fields, request.user.user_timezone)
             return Response(module, status=status.HTTP_201_CREATED)

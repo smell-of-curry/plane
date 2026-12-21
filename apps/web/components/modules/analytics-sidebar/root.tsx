@@ -34,6 +34,7 @@ import { getDate, renderFormattedPayloadDate } from "@plane/utils";
 import { SidebarPropertyListItem } from "@/components/common/layout/sidebar/property-list-item";
 import { MemberSelect } from "@/components/dropdowns/member/member-select";
 import { CreateUpdateModuleLinkModal, ModuleAnalyticsProgress, ModuleLinksList } from "@/components/modules";
+import { AdoptionReview } from "@/components/team-flow/adoption";
 import { ModuleStatusDropdown } from "@/components/modules/module-status-dropdown";
 import { ModuleQuickActions } from "@/components/modules/quick-actions";
 // hooks
@@ -414,6 +415,14 @@ export const ModuleAnalyticsSidebar = observer(function ModuleAnalyticsSidebar(p
           />
         )}
 
+        {workspaceSlug && projectId && !isArchived && (
+          <AdoptionReview
+            key={moduleId}
+            moduleId={moduleId}
+            workspaceSlug={workspaceSlug.toString()}
+            projectId={projectId.toString()}
+          />
+        )}
         <div className="w-full border-t border-subtle" />
         <ModuleLinksCollapsible
           moduleDetails={moduleDetails}

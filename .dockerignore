@@ -67,3 +67,6 @@ temp/
 build/
 node_modules/
 README.md
+
+# The standalone Expo client has its own npm lock and build boundary.
+apps/mobile/

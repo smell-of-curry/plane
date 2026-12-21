@@ -5,6 +5,7 @@
  */
 
 import * as React from "react";
+import { publicWorkspaceUrl } from "@plane/utils";
 
 export type TControlLink = React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   href: string;
@@ -46,7 +47,7 @@ export const ControlLink = React.forwardRef(function ControlLink(
 
   return (
     <a
-      href={href}
+      href={publicWorkspaceUrl(href)}
       target={target}
       onClick={handleOnClick}
       {...rest}

@@ -4,14 +4,15 @@
  * See the LICENSE file for details.
  */
 
+import { publicWorkspacePath, workspaceParams } from "@plane/utils";
+
 import { redirect } from "react-router";
 import type { Route } from "./+types/project-settings";
 
 export const clientLoader = ({ params }: Route.ClientLoaderArgs) => {
-  const { workspaceSlug, projectId } = params;
+  const { workspaceSlug, projectId } = workspaceParams(params);
   const splat = params["*"] || "";
-  const destination = `/${workspaceSlug}/settings/projects/${projectId}${splat ? `/${splat}` : ""}/`;
-  throw redirect(destination);
+  throw redirect(publicWorkspacePath(`/${workspaceSlug}/settings/projects/${projectId}${splat ? `/${splat}` : ""}/`));
 };
 
 export default function ProjectSettings() {

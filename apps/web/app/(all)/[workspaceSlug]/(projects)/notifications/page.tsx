@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { workspaceParams } from "@plane/utils";
+
 import { observer } from "mobx-react";
 // plane imports
 import { useTranslation } from "@plane/i18n";
@@ -15,7 +17,7 @@ import { useWorkspace } from "@/hooks/store/use-workspace";
 import type { Route } from "./+types/page";
 
 function WorkspaceDashboardPage({ params }: Route.ComponentProps) {
-  const { workspaceSlug } = params;
+  const { workspaceSlug } = workspaceParams(params);
   // plane hooks
   const { t } = useTranslation();
   // hooks

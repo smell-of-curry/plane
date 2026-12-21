@@ -5,6 +5,7 @@
  */
 
 import { observer } from "mobx-react";
+import { publicWorkspaceUrl } from "@plane/utils";
 // hooks
 import { ModuleOutline } from "@makeplane/propel/icons";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
@@ -35,7 +36,9 @@ export const IssueModuleActivity = observer(function IssueModuleActivity(props: 
           <>
             <span>added this work item to the module </span>
             <a
-              href={`/${activity.workspace_detail?.slug}/projects/${activity.project}/modules/${activity.new_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${activity.workspace_detail?.slug}/projects/${activity.project}/modules/${activity.new_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 truncate font-medium text-primary hover:underline"
@@ -47,7 +50,9 @@ export const IssueModuleActivity = observer(function IssueModuleActivity(props: 
           <>
             <span>set the module to </span>
             <a
-              href={`/${activity.workspace_detail?.slug}/projects/${activity.project}/modules/${activity.new_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${activity.workspace_detail?.slug}/projects/${activity.project}/modules/${activity.new_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 truncate font-medium text-primary hover:underline"
@@ -59,7 +64,9 @@ export const IssueModuleActivity = observer(function IssueModuleActivity(props: 
           <>
             <span>removed the work item from the module </span>
             <a
-              href={`/${activity.workspace_detail?.slug}/projects/${activity.project}/modules/${activity.old_identifier}`}
+              href={publicWorkspaceUrl(
+                `/${activity.workspace_detail?.slug}/projects/${activity.project}/modules/${activity.old_identifier}`
+              )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 truncate font-medium text-primary hover:underline"

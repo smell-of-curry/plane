@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { publicWorkspaceUrl } from "./workspace-path";
 import sanitizeHtml from "sanitize-html";
 import type { Content, JSONContent } from "@plane/types";
 
@@ -74,7 +75,7 @@ export const copyUrlToClipboard = async (path: string) => {
   const originUrl = typeof window !== "undefined" ? window.location.origin : "";
   // create URL object and ensure proper path formatting
   const url = new URL(path, originUrl);
-  await copyTextToClipboard(url.toString());
+  await copyTextToClipboard(publicWorkspaceUrl(url.toString()));
 };
 
 /**

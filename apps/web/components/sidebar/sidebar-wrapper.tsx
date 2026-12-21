@@ -11,10 +11,13 @@ import { useOutsideClickDetector } from "@plane/hooks";
 import { useTranslation } from "@plane/i18n";
 import { PreferencesOutline } from "@makeplane/propel/icons";
 import { ScrollArea } from "@makeplane/propel/components/scroll-area";
+import { WorkspaceAvatar } from "@makeplane/propel/components/workspace-avatar";
+import { getFileURL } from "@plane/utils";
 // components
 import { CustomizeNavigationDialog } from "@/components/navigation/customize-navigation-dialog";
 // hooks
 import { useAppTheme } from "@/hooks/store/use-app-theme";
+import { useWorkspace } from "@/hooks/store/use-workspace";
 // plane web components
 import { WorkspaceSidebarFooter } from "@/components/workspace/sidebar/footer";
 import { AppSidebarToggleButton } from "./sidebar-toggle-button";
@@ -35,6 +38,7 @@ export const SidebarWrapper = observer(function SidebarWrapper(props: TSidebarWr
   const [isCustomizeNavDialogOpen, setIsCustomizeNavDialogOpen] = useState(false);
   // store hooks
   const { toggleSidebar, sidebarCollapsed } = useAppTheme();
+  const { currentWorkspace } = useWorkspace();
   // refs
   const ref = useRef<HTMLDivElement>(null);
 
@@ -62,7 +66,14 @@ export const SidebarWrapper = observer(function SidebarWrapper(props: TSidebarWr
           {/* Workspace switcher and settings */}
 
           <div className="flex items-center justify-between gap-2 px-1">
-            <span className="text-body-md-medium text-primary">{title}</span>
+            <div className="flex min-w-0 items-center gap-2">
+              <WorkspaceAvatar
+                size="sm"
+                src={getFileURL(currentWorkspace?.logo_url ?? "")}
+                alt={currentWorkspace?.name ?? title}
+              />
+              <span className="truncate text-body-md-medium text-primary">{currentWorkspace?.name ?? title}</span>
+            </div>
             <div className="flex items-center gap-2">
               {title === "Projects" && (
                 <IconButton

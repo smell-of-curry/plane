@@ -22,6 +22,7 @@ import { env } from "@/env";
 // hocuspocus server
 import { HocusPocusServerManager } from "@/hocuspocus";
 import { drainCollaborationServer, withinShutdownDeadline } from "@/lib/drain-server";
+import { closeAllTeamEventStreams, isTeamEventStreamRequest } from "@/lib/team-events";
 // redis
 import { redisManager } from "@/redis";
 
@@ -62,7 +63,14 @@ export class Server {
     // Security middleware
     this.app.use(helmet());
     // Middleware for response compression
-    this.app.use(compression({ level: env.COMPRESSION_LEVEL, threshold: env.COMPRESSION_THRESHOLD }));
+    this.app.use(
+      compression({
+        level: env.COMPRESSION_LEVEL,
+        threshold: env.COMPRESSION_THRESHOLD,
+        // SSE must flush immediately; gzip would hold keepalives and refresh events.
+        filter: (req, res) => !isTeamEventStreamRequest(req) && compression.filter(req, res),
+      })
+    );
     // Logging middleware
     this.app.use(loggerMiddleware);
     // Body parsing middleware
@@ -116,6 +124,7 @@ export class Server {
         })
       : Promise.resolve(undefined);
 
+    closeAllTeamEventStreams();
     if (this.hocuspocusServer) this.hocuspocusServer.closeConnections();
     try {
       // Redis stays up until pending saves finish: the Redis extension takes a lock for every store.

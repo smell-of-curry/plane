@@ -9,6 +9,7 @@ from uuid import UUID
 
 
 # Module imports
+from plane.teamflow.titles import title_for
 from plane.utils.exception_logger import log_exception
 from plane.db.models import (
     IssueMention,
@@ -168,7 +169,7 @@ def create_mention_notification(project, notification_comment, issue, actor_id, 
         data={
             "issue": {
                 "id": str(issue_id),
-                "name": str(issue.name),
+                "name": title_for(issue, mention_id),
                 "identifier": str(issue.project.identifier),
                 "sequence_id": issue.sequence_id,
                 "state_name": issue.state.name,
@@ -375,7 +376,7 @@ def notifications(
                             data={
                                 "issue": {
                                     "id": str(issue_id),
-                                    "name": str(issue.name),
+                                    "name": title_for(issue, subscriber),
                                     "identifier": str(issue.project.identifier),
                                     "sequence_id": issue.sequence_id,
                                     "state_name": issue.state.name,
@@ -416,7 +417,7 @@ def notifications(
                                 data={
                                     "issue": {
                                         "id": str(issue_id),
-                                        "name": str(issue.name),
+                                        "name": title_for(issue, subscriber),
                                         "identifier": str(issue.project.identifier),
                                         "project_id": str(issue.project.id),
                                         "workspace_slug": str(issue.project.workspace.slug),
@@ -470,7 +471,7 @@ def notifications(
                         notification = create_mention_notification(
                             project=project,
                             issue=issue,
-                            notification_comment=f"{actor.display_name} has mentioned you in a comment in issue {issue.name}",  # noqa: E501
+                            notification_comment=f"{actor.display_name} has mentioned you in a comment in issue {title_for(issue, mention_id)}",  # noqa: E501
                             actor_id=actor_id,
                             mention_id=mention_id,
                             issue_id=issue_id,
@@ -488,7 +489,7 @@ def notifications(
                                     data={
                                         "issue": {
                                             "id": str(issue_id),
-                                            "name": str(issue.name),
+                                            "name": title_for(issue, mention_id),
                                             "identifier": str(issue.project.identifier),
                                             "sequence_id": issue.sequence_id,
                                             "state_name": issue.state.name,
@@ -537,11 +538,11 @@ def notifications(
                                 entity_identifier=issue_id,
                                 entity_name="issue",
                                 project=project,
-                                message=f"You have been mentioned in the issue {issue.name}",
+                                message=f"You have been mentioned in the issue {title_for(issue, mention_id)}",
                                 data={
                                     "issue": {
                                         "id": str(issue_id),
-                                        "name": str(issue.name),
+                                        "name": title_for(issue, mention_id),
                                         "identifier": str(issue.project.identifier),
                                         "sequence_id": issue.sequence_id,
                                         "state_name": issue.state.name,
@@ -574,13 +575,13 @@ def notifications(
                             bulk_email_logs.append(
                                 EmailNotificationLog(
                                     triggered_by_id=actor_id,
-                                    receiver_id=subscriber,
+                                    receiver_id=mention_id,
                                     entity_identifier=issue_id,
                                     entity_name="issue",
                                     data={
                                         "issue": {
                                             "id": str(issue_id),
-                                            "name": str(issue.name),
+                                            "name": title_for(issue, mention_id),
                                             "identifier": str(issue.project.identifier),
                                             "sequence_id": issue.sequence_id,
                                             "state_name": issue.state.name,
@@ -613,7 +614,9 @@ def notifications(
                             notification = create_mention_notification(
                                 project=project,
                                 issue=issue,
-                                notification_comment=f"You have been mentioned in the issue {issue.name}",
+                                notification_comment=(
+                                    f"You have been mentioned in the issue {title_for(issue, mention_id)}"
+                                ),
                                 actor_id=actor_id,
                                 mention_id=mention_id,
                                 issue_id=issue_id,
@@ -623,13 +626,13 @@ def notifications(
                                 bulk_email_logs.append(
                                     EmailNotificationLog(
                                         triggered_by_id=actor_id,
-                                        receiver_id=subscriber,
+                                        receiver_id=mention_id,
                                         entity_identifier=issue_id,
                                         entity_name="issue",
                                         data={
                                             "issue": {
                                                 "id": str(issue_id),
-                                                "name": str(issue.name),
+                                                "name": title_for(issue, mention_id),
                                                 "identifier": str(issue.project.identifier),
                                                 "sequence_id": issue.sequence_id,
                                                 "state_name": issue.state.name,

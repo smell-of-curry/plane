@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 // plane imports
 import {
@@ -28,14 +28,18 @@ import { getDate, renderFormattedPayloadDate, getTabIndex } from "@plane/utils";
 import { MemberSelect } from "@/components/dropdowns/member/member-select";
 import { ProjectSelect } from "@/components/dropdowns/project/project-select";
 import { ModuleStatusSelect } from "@/components/modules";
+import { TemplatePicker } from "@/components/team-flow/template-picker";
+import { templateProblem } from "@/components/team-flow/templates";
+import type { TemplateDraft } from "@/components/team-flow/types";
 // hooks
 import { useUserProfile } from "@/hooks/store/user";
 import { useUser } from "@/hooks/store/user/user-user";
 
 type Props = {
-  handleFormSubmit: (values: Partial<IModule>, dirtyFields: any) => Promise<void>;
+  handleFormSubmit: (values: Partial<IModule> & { flow?: TemplateDraft }) => Promise<void>;
   handleClose: () => void;
   status: boolean;
+  workspaceSlug: string;
   projectId: string;
   setActiveProject: React.Dispatch<React.SetStateAction<string | null>>;
   data?: IModule;
@@ -51,16 +55,28 @@ const defaultValues: Partial<IModule> = {
 };
 
 export function ModuleForm(props: Props) {
-  const { handleFormSubmit, handleClose, status, projectId, setActiveProject, data, isMobile = false } = props;
+  const {
+    handleFormSubmit,
+    handleClose,
+    status,
+    workspaceSlug,
+    projectId,
+    setActiveProject,
+    data,
+    isMobile = false,
+  } = props;
+  const [workflow, setWorkflow] = useState<TemplateDraft | null>(null);
   // store hooks
   const { projectsWithCreatePermissions } = useUser();
   const { data: userProfile } = useUserProfile();
   // form info
   const {
-    formState: { errors, isSubmitting, dirtyFields },
+    formState: { errors, isSubmitting },
     handleSubmit,
     control,
     reset,
+    watch,
+    setValue,
   } = useForm<IModule>({
     defaultValues: {
       project_id: projectId,
@@ -77,11 +93,9 @@ export function ModuleForm(props: Props) {
   const { t } = useTranslation();
 
   const handleCreateUpdateModule = async (formData: Partial<IModule>) => {
-    await handleFormSubmit(formData, dirtyFields);
-
-    reset({
-      ...defaultValues,
-    });
+    if (templateProblem(workflow)) return;
+    // Keep the request ID and the user's edits intact if the network drops.
+    await handleFormSubmit({ ...formData, project_id: projectId, ...(workflow ? { flow: workflow } : {}) });
   };
 
   useEffect(() => {
@@ -102,9 +116,14 @@ export function ModuleForm(props: Props) {
                 name="project_id"
                 render={({ field: { value, onChange } }) => (
                   <ProjectSelect
-                    value={value}
+                    value={value || projectId}
                     onChange={(val) => {
                       if (!val) return;
+                      if (projectId !== val) {
+                        setWorkflow(null);
+                        setValue("lead_id", null);
+                        setValue("member_ids", []);
+                      }
                       onChange(val);
                       setActiveProject(val);
                     }}
@@ -236,6 +255,16 @@ export function ModuleForm(props: Props) {
                 )}
               />
             </div>
+            {!status && (
+              <TemplatePicker
+                key={projectId}
+                workspaceSlug={workspaceSlug}
+                projectId={projectId}
+                leadId={watch("lead_id") ?? null}
+                draft={workflow}
+                onChange={setWorkflow}
+              />
+            )}
           </div>
         </DialogBody>
       </DialogMain>
@@ -253,6 +282,7 @@ export function ModuleForm(props: Props) {
           size="md"
           stretch="auto"
           type="submit"
+          disabled={!projectId || !!templateProblem(workflow)}
           loading={isSubmitting}
           tabIndex={getIndex("submit")}
           label={

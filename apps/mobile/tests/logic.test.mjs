@@ -1,0 +1,168 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  browseRoute,
+  checkAction,
+  compareRooms,
+  description,
+  externalRoute,
+  foregroundChange,
+  issueRoute,
+  itemTitle,
+  lineEvent,
+  localUrl,
+  mentions,
+  newestFirst,
+  parseWorkItemRef,
+  plainText,
+  pushRoute,
+  quiet,
+  roomRoute,
+  validHour,
+  visibleName,
+} from "../lib/logic.ts";
+
+const deploy = { slug: "team", origin: "https://plane.example.com" };
+const project = "beefee00-a72f-4bdd-a4e1-1234c0de2012";
+const issue = "11111111-2222-3333-4444-555555555555";
+const me = "98887777-2222-3333-4444-555555555555";
+const room = "20000000-2222-3333-4444-555555555555";
+const direct = {
+  id: room,
+  members: [me, issue],
+  updated_at: "2026-01-01",
+  pinned: false,
+  kind: "direct",
+  unread: 2,
+  muted: false,
+};
+const people = [
+  { id: me, name: "Pat", timezone: "UTC" },
+  { id: issue, name: "Dee Lin" },
+];
+const first = { me, rooms: [direct], people, preferences: { push: true, quiet_start: "", quiet_end: "" } };
+const route = (url) => externalRoute(url, deploy, "plane-workspace");
+
+test("web chat links land at the exact message", () => {
+  assert.equal(route(deploy.origin + "/team/people/" + room + "/?message=25"), roomRoute(room, 25));
+  assert.equal(route("plane-workspace://team/people/" + room + "?message=24"), roomRoute(room, 24));
+});
+test("short pinned-host links omit the workspace slug", () => {
+  assert.equal(route(deploy.origin + "/people/" + room + "?message=9"), roomRoute(room, 9));
+  assert.equal(route(deploy.origin + "/projects/" + project + "/issues/" + issue), issueRoute(project, issue));
+  assert.equal(route(deploy.origin + "/projects/" + project), "/project?project=" + project);
+  assert.equal(route(deploy.origin + "/people?user=" + me), "/profile?user=" + me);
+});
+test("custom scheme links still require the configured workspace slug", () => {
+  assert.equal(route("plane-workspace://people/" + room), "/");
+});
+test("work item alert and universal link share the same route", () => {
+  const target = issueRoute(project, issue);
+  assert.equal(route("/team/projects/" + project + "/issues/" + issue + "/"), target);
+  assert.equal(pushRoute({ slug: "team", project_id: project, issue_id: issue }, "team"), target);
+});
+test("browse links open the resolver screen for configured and short paths", () => {
+  const target = browseRoute("ABC-7");
+  assert.equal(parseWorkItemRef("ABC-7/"), "ABC-7");
+  assert.equal(route(deploy.origin + "/team/browse/ABC-7/"), target);
+  assert.equal(route(deploy.origin + "/browse/ABC-7/"), target);
+  assert.equal(route("plane-workspace://team/browse/ABC-7"), target);
+  for (const path of [
+    deploy.origin + "/other/browse/ABC-7/",
+    deploy.origin + "/browse/ABC/",
+    deploy.origin + "/browse/ABC-7-extra/",
+    "plane-workspace://other/browse/ABC-7",
+  ])
+    assert.equal(route(path), "/");
+});
+test("other workspaces and embedded credentials cannot redirect", () => {
+  for (const path of [
+    "https://other.example.com/team/people/" + room,
+    "https://x@plane.example.com/team/people/" + room,
+    "/finance/people/" + room,
+    "plane-workspace://other/people/" + room,
+    "intent://team/people/" + room,
+    "https://plane.example.com.attacker.example/team/people/" + room,
+  ])
+    assert.equal(route(path), "/");
+  assert.equal(pushRoute({ slug: "other", room_id: room }, "team"), null);
+});
+test("nonpositive, fractional, malformed and unsafe messages do not become read cursors", () => {
+  for (const value of [-1, 0, "not-a-number", 1.2, Number.MAX_SAFE_INTEGER + 1])
+    assert.equal(roomRoute(room, value), roomRoute(room));
+  assert.equal(roomRoute("invalid", 5), "/people");
+});
+test("only the configured origin may receive authenticated media requests", () => {
+  assert.equal(localUrl("/api/files/icon.png", deploy.origin), deploy.origin + "/api/files/icon.png");
+  for (const value of ["//other.example.com", "javascript:alert(1)", "file:///etc", null])
+    assert.equal(localUrl(value, deploy.origin), null);
+});
+test("room ordering keeps pins, then non-muted unread, then recency", () => {
+  const older = { ...direct, updated_at: "2025-02-02" };
+  const pin = { ...older, pinned: true, unread: 0 };
+  const muted = { ...direct, muted: true };
+  assert.deepEqual([muted, older, pin].sort(compareRooms), [pin, older, muted]);
+  assert.equal(visibleName(direct, first), "Dee Lin");
+});
+test("mention matching handles spaces and punctuation without tagging similar names", () => {
+  assert.deepEqual(mentions("Thanks @Dee Lin! @Pat?", people), [me, issue]);
+  assert.deepEqual(mentions("no@pat.io, @Patricia or @Dee", people), []);
+});
+test("overlapping history pages keep refreshed messages and omit duplicates", () => {
+  const latest = { id: 42, text: "edited" };
+  assert.deepEqual(
+    newestFirst([{ messages: [{ id: 41 }, latest] }, { messages: [{ id: 40 }, { id: 42, text: "old" }] }]),
+    [latest, { id: 41 }, { id: 40 }]
+  );
+});
+test("offline drafts and plain work item text do not introduce HTML", () => {
+  const original = "One <two> & three\nFour";
+  assert.equal(plainText(description(original)), original);
+  assert.equal(
+    itemTitle({ module_ids: [project], name: "Review" }, [{ id: project, name: "Transport" }]),
+    "Transport · Review"
+  );
+});
+test("only eligible testers can claim a live check", () => {
+  for (const status of ["untested", "retest", "blocked"])
+    assert.equal(checkAction({ status }, me, true, true), "claim");
+  for (const status of ["passed", "exception", "failed"]) assert.equal(checkAction({ status }, me, true, true), null);
+  assert.equal(checkAction({ status: "claimed", tester_id: issue }, me, true, true), null);
+  assert.equal(checkAction({ status: "claimed", tester_id: me }, me, true, true), "result");
+  assert.equal(checkAction({ status: "untested" }, me, false, true), null);
+  assert.equal(checkAction({ status: "untested" }, me, true, false), null);
+});
+test("a split server event refreshes only after receiving the complete frame", () => {
+  const first = lineEvent("event: message\r\ndata: team:re");
+  assert.equal(first.refresh, false);
+  const second = lineEvent(first.rest + "fresh\r\n\r\n: ping\r\n\r\n");
+  assert.equal(second.refresh, true);
+  assert.equal(second.rest, "");
+  assert.equal(lineEvent(": heartbeat\n\n").refresh, false);
+});
+test("quiet hours mirror the server around midnight and boundaries", () => {
+  assert.ok(validHour("23:59") && !validHour("24:00") && !validHour("12:65"));
+  assert.equal(quiet("22:00", "22:00", "06:30"), true);
+  assert.equal(quiet("06:30", "22:00", "06:30"), false);
+  assert.equal(quiet("04:30", "22:00", "06:30"), true);
+  assert.equal(quiet("09:30", "09:00", "10:00"), true);
+  assert.equal(quiet("09:30", "09:00", "09:00"), false);
+});
+test("foreground sync respects conversation visibility, muting, settings, account and quiet time", () => {
+  const next = { ...first, rooms: [{ ...direct, unread: 3 }] };
+  assert.equal(foregroundChange(first, next), roomRoute(room));
+  assert.equal(foregroundChange(first, next, room), null);
+  assert.equal(foregroundChange(first, { ...next, me: issue }), null);
+  assert.equal(foregroundChange(first, { ...next, rooms: [{ ...direct, unread: 3, muted: true }] }), null);
+  assert.equal(foregroundChange(first, { ...next, preferences: { push: false } }), null);
+  const quietNow = { ...next, preferences: { push: true, quiet_start: "22:00", quiet_end: "07:00" } };
+  assert.equal(foregroundChange(first, quietNow, undefined, new Date("2026-04-23T01:00:00Z")), null);
+  assert.equal(foregroundChange(first, { ...first, alerts: [{ id: issue }] }), "/work");
+  assert.equal(foregroundChange(next, next), null);
+});

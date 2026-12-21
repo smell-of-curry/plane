@@ -5,8 +5,13 @@ name: Publish Plane Images
 on:
   workflow_dispatch:
     inputs:
+      single_workspace_slug:
+        description: "Optional single-workspace routes. Publishes only single-<slug>-<commit SHA> tags."
+        required: false
+        type: string
+        default: ""
       image_tag:
-        description: "Extra mutable tag (also always tags with commit SHA)"
+        description: "Extra mutable tag on multi-workspace builds (also always tags with commit SHA)"
         required: false
         type: string
         default: "main"
@@ -50,6 +55,15 @@ jobs:
             context: ./apps/proxy
             dockerfile: ./apps/proxy/Dockerfile.ce
     steps:
+      - name: Validate workspace routing
+        env:
+          SINGLE_WORKSPACE: ${{ inputs.single_workspace_slug }}
+        run: |
+          if [[ -n "$SINGLE_WORKSPACE" && ! "$SINGLE_WORKSPACE" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]]; then
+            echo "Expected a lowercase workspace slug with at most 63 characters." >&2
+            exit 1
+          fi
+
       - name: Checkout
         uses: actions/checkout@v6
 
@@ -69,8 +83,9 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_OWNER }}/${{ matrix.image }}
           tags: |
-            type=sha,format=long,prefix=
-            type=raw,value=${{ inputs.image_tag }},enable=${{ inputs.image_tag != '' }}
+            type=sha,format=long,prefix=,enable=${{ inputs.single_workspace_slug == '' }}
+            type=raw,value=${{ inputs.image_tag }},enable=${{ inputs.single_workspace_slug == '' && inputs.image_tag != '' }}
+            type=raw,value=single-${{ inputs.single_workspace_slug }}-${{ github.sha }},enable=${{ inputs.single_workspace_slug != '' }}
 
       - name: Build and push
         uses: docker/build-push-action@v6
@@ -78,6 +93,8 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
+          build-args: |
+            VITE_SINGLE_WORKSPACE_SLUG=${{ inputs.single_workspace_slug }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

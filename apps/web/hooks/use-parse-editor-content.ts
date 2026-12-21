@@ -8,7 +8,7 @@ import { useCallback } from "react";
 // plane types
 import type { TSearchEntities } from "@plane/types";
 // helpers
-import { getBase64Image, getEditorAssetSrc } from "@plane/utils";
+import { getBase64Image, getEditorAssetSrc, publicWorkspacePath } from "@plane/utils";
 import type { TCustomComponentsMetaData } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
@@ -175,14 +175,14 @@ export const useParseEditorContent = (args: TArgs) => {
       // replace the matched mention components with [display_name](redirect_url)
       const mentionRegex =
         /<mention-component[^>]*entity_identifier="([^"]+)"[^>]*entity_name="([^"]+)"[^>]*><\/mention-component>/g;
-      const originUrl = typeof window !== "undefined" && (window.location.origin ?? "");
+      const originUrl = typeof window !== "undefined" ? window.location.origin : "";
       parsedMarkdownContent = parsedMarkdownContent.replace(mentionRegex, (_match, id, entity_type) => {
         const entityType = entity_type as TSearchEntities;
         if (!id || !entityType) return "";
         if (entityType === "user_mention") {
           const userDetails = getUserDetails(id);
           if (!userDetails) return "";
-          return `[${userDetails.display_name}](${originUrl}/${workspaceSlug}/profile/${id})`;
+          return `[${userDetails.display_name}](${originUrl}${publicWorkspacePath(`/${workspaceSlug}/profile/${id}`)})`;
         } else {
           const mentionDetails = parseAdditionalEditorContent({
             id,
@@ -192,7 +192,7 @@ export const useParseEditorContent = (args: TArgs) => {
             return "";
           } else {
             const { redirectionPath, textContent } = mentionDetails;
-            return `[${textContent}](${originUrl}/${redirectionPath})`;
+            return `[${textContent}](${originUrl}${publicWorkspacePath("/" + redirectionPath.replace(/^\/+/, ""))})`;
           }
         }
       });
@@ -250,9 +250,9 @@ export const useParseEditorContent = (args: TArgs) => {
         const id = element.getAttribute("entity_identifier");
         if (id) {
           const userDetails = getUserDetails(id);
-          const originUrl = typeof window !== "undefined" && (window.location.origin ?? "");
-          const path = `${workspaceSlug}/profile/${id}`;
-          const url = `${originUrl}/${path}`;
+          const originUrl = typeof window !== "undefined" ? window.location.origin : "";
+          const path = publicWorkspacePath(`/${workspaceSlug}/profile/${id}`);
+          const url = `${originUrl}${path}`;
           if (userDetails) {
             userMentions.push({
               id,

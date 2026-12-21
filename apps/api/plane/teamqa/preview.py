@@ -1,0 +1,184 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Build provenance from approved sources. Browser input never supplies a revision."""
+
+import re
+from datetime import datetime
+from urllib.parse import quote
+
+import httpx
+
+from .connectors import (
+    RES_ID,
+    SHA,
+    Unavailable,
+    _json,
+    _pins,
+    _record_pr,
+    _run_receipt,
+    clean,
+    digest,
+)
+
+
+def _resolve_resource(client, config, server, candidate):
+    stamp = server.get("resRevision") or ""
+    branch = server.get("resBranch")
+    if not RES_ID.fullmatch(stamp):
+        raise Unavailable("The installed resource pack has no readable revision.")
+    if not branch:
+        if candidate:
+            raise Unavailable("The preview fell back to a released resource pack. Load the linked RES revision.")
+        if not re.fullmatch(r"v?\d+\.\d+(?:\.\d+)?", stamp):
+            raise Unavailable("The fallback pack has no version. Check the installed resource archive.")
+        return stamp
+    if not re.fullmatch(r"[a-f0-9]{7,40}", stamp):
+        raise Unavailable("The installed pack has no commit stamp.")
+    repo = f"/api/v1/repos/{config['owner']}/{config['repositories']['res']}"
+    full = stamp if len(stamp) == 40 else _json(client, "FORGEJO", f"{repo}/git/commits/{stamp}")["sha"]
+    if not SHA.fullmatch(full) or not full.startswith(stamp):
+        raise Unavailable("Could not identify the installed resource revision.")
+    if candidate:
+        if branch != candidate["branch"] or full != candidate["head"]:
+            raise Unavailable("The installed RES revision differs from the linked pull request.")
+    else:
+        # A paired branch without an attached PR can still change during testing.
+        if branch != server["branch"] or branch in (".", ".."):
+            raise Unavailable("Link the matching resource pack pull request before testing.")
+        current = _json(client, "FORGEJO", f"{repo}/branches/{quote(branch, safe='')}")
+        if current["commit"]["id"] != full:
+            raise Unavailable("The resource branch changed. Refresh the preview.")
+    return full
+
+
+def _match_server(servers, prs, config):
+    beh = prs.get("beh")
+    res = prs.get("res")
+    if beh:
+        if beh["state"] != "open" or not beh["preview"]:
+            raise Unavailable("The BEH pull request must be open with the dev-server label.")
+        number, expected = beh["number"], beh["head"]
+        if res and beh["branch"] != res["branch"]:
+            raise Unavailable("Use matching branch names for BEH and RES.")
+    else:
+        # Dedicated manager previews need an operator-approved baseline, never a made-up BEH PR.
+        explicit = (config.get("res_previews") or {}).get(str(res["number"]), {}) if res else {}
+        number, expected = explicit.get("server_number"), explicit.get("beh")
+        if not isinstance(number, int) or number < 1 or not SHA.fullmatch(expected or ""):
+            raise Unavailable("An isolated resource preview with an approved BEH baseline is required.")
+    if res and res["state"] != "open" and res["state"] != "merged":
+        raise Unavailable("The linked RES pull request was closed without merging.")
+    matches = [
+        row
+        for row in servers
+        if row.get("type") == "pr" and row.get("prNumber") == number and row.get("name") == f"PR-{number}"
+    ]
+    if len(matches) != 1 or matches[0].get("status") != "running":
+        raise Unavailable(f"PR-{number} is offline or starting.")
+    server = matches[0]
+    if beh and server.get("branch") != beh["branch"]:
+        raise Unavailable("The preview is serving a different branch.")
+    if not server.get("behRevision") or server["behRevision"] != expected:
+        raise Unavailable("The installed BEH revision is missing or differs from the approved build.")
+    if not server.get("updatedAt") or not datetime.fromisoformat(server["updatedAt"]).tzinfo:
+        raise Unavailable("The manager did not return a deployment timestamp.")
+    return server
+
+
+def _validate_pins(config, prs, pins):
+    for role in ("data", "showdown", "sdk"):
+        if role not in prs:
+            continue
+        pin = pins.get(role)
+        if role == "showdown" and str(pin).startswith("file:"):
+            # For vendored packages a file name alone says nothing about its source revision.
+            expected = config.get("archive_integrity", {}).get(prs[role]["head"])
+            if expected and expected == pins.get("archive_integrity"):
+                continue
+        if not pin or pin not in (prs[role]["head"], prs[role].get("merge_sha")):
+            raise Unavailable(f"The BEH {role} pin has not been verified against its pull request.")
+
+
+def _dependencies(config, prs, report):
+    """An extra repository can be reviewed without claiming it reached the server."""
+    other = set(prs).difference({"data", "showdown", "sdk", "beh", "res"})
+    if not other:
+        return
+    receipt = config.get("installed_dependencies", {}).get(report["server"], {})
+    if any(receipt.get(key) != report[key] for key in ("deployed", "beh", "res")):
+        raise Unavailable("Verify the additional repositories against this deployment.")
+    for role in sorted(other):
+        stamp = receipt.get("revisions", {}).get(role)
+        if not stamp or stamp not in (prs[role]["head"], prs[role].get("merge_sha")):
+            raise Unavailable(f"The installed {role} revision differs from the linked pull request.")
+
+
+def identity(report):
+    return digest(
+        {
+            "prs": [(pr["repo"], pr["number"], pr["head"]) for pr in report["prs"]],
+            "server": report["server"],
+            "deployed": report["deployed"],
+            "beh": report["beh"],
+            "res": report["res"],
+            "plan": report["plan"],
+        }
+    )
+
+
+def observe(config, refs, previous, quick=False):
+    """Always refresh head/pack information. Return partial evidence on unavailability."""
+    data = {"prs": []}
+    if not refs:
+        return data, "Link a Forgejo pull request on Review or a related module item."
+    if len(refs) > 8:
+        return data, "Split this review into smaller candidates before testing."
+    old = {(item["role"], item["number"]): item for item in previous.get("prs", [])}
+    try:
+        with httpx.Client(timeout=httpx.Timeout(6, connect=3), follow_redirects=False) as client:
+            for role, number in refs:
+                item = _record_pr(client, config, role, number, old.get((role, number)), quick)
+                data["prs"].append(item)
+            grouped = {pr["role"]: pr for pr in data["prs"]}
+            if len(grouped) != len(refs):
+                raise Unavailable("Keep a single current pull request per repository on this review.")
+            if not any(role in grouped for role in ("beh", "res")):
+                raise Unavailable("Link the BEH or RES pull request that consumes these changes.")
+            if not {"beh", "res"}.issubset(config["repositories"]):
+                raise Unavailable("Configure both BEH and RES before verifying previews.")
+            for pr in data["prs"]:
+                if pr["state"] not in ("open", "merged"):
+                    raise Unavailable("Replace a closed pull request before testing.")
+            servers = _json(client, "MANAGER", "/dev-servers")["servers"]
+            row = _match_server(servers, grouped, config)
+            data.update(
+                server=row["name"],
+                deployed=row["updatedAt"],
+                beh=row["behRevision"],
+                installed_res=clean(row.get("resRevision"), 64),
+                resource_source="branch" if row.get("resBranch") else "release",
+                game_version=clean(row.get("minecraftVersion") or row.get("bdsVersion"), 40),
+            )
+            data["res"] = _resolve_resource(client, config, row, grouped.get("res"))
+            pins = previous.get("pins") if previous.get("beh") == data["beh"] else None
+            if not pins or not all(key in pins for key in ("data", "showdown", "sdk")):
+                pins = _pins(client, config, data["beh"])
+            data["pins"] = pins
+            _validate_pins(config, grouped, pins)
+            _dependencies(config, grouped, data)
+            data["join"] = f"Hub → Beta Navigator → {row['name']}"
+            if quick and all(previous.get(key) == data[key] for key in ("deployed", "beh", "res", "server")):
+                data["run"] = previous.get("run") or {}
+                return data, ""
+            try:
+                runs = _json(client, "MANAGER", f"/dev-servers/pr-{row['prNumber']}/tests")
+                data["run"] = _run_receipt(runs["runs"], row)
+            except Unavailable:
+                data["run"] = {}
+            return data, ""
+    except Unavailable as exc:
+        return data, str(exc)
+    except (KeyError, AttributeError, TypeError, ValueError, OverflowError):
+        return data, "The preview metadata is incomplete. Recheck the deployed build."

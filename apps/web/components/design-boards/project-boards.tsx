@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { observer } from "mobx-react";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate } from "@/app/compat/workspace-router";
 import useSWR from "swr";
 import { Button } from "@makeplane/propel/components/button";
 import { GridOutline, ArrowNarrowRightOutline, DeleteOutline, EditOutline } from "@makeplane/propel/icons";

@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { publicWorkspaceUrl } from "@plane/utils";
+
 /**
  * Ensures that a URL has a trailing slash while preserving query parameters and fragments
  * @param url - The URL to process
@@ -14,7 +16,7 @@ export function ensureTrailingSlash(url: string): string {
     const fallbackBaseUrl =
       typeof window !== "undefined" && window.location.origin ? window.location.origin : "http://dummy.com";
     // Handle relative URLs by creating a URL object with a fallback base URL
-    const urlObj = new URL(url, fallbackBaseUrl);
+    const urlObj = new URL(publicWorkspaceUrl(url, fallbackBaseUrl), fallbackBaseUrl);
 
     // Don't modify root path
     if (urlObj.pathname === "/") {

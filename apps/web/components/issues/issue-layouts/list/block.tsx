@@ -23,7 +23,7 @@ import { cn, generateWorkItemLink } from "@plane/utils";
 // components
 import { MultipleSelectEntityAction } from "@/components/core/multiple-select";
 import { IssueProperties } from "@/components/issues/issue-layouts/properties";
-import { IssueIdentifier } from "@/components/issues/issue-detail/issue-identifier";
+import { IssueIdentifier, useStageTitle } from "@/components/issues/issue-detail/issue-identifier";
 // hooks
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
@@ -104,6 +104,7 @@ export const IssueBlock = observer(function IssueBlock(props: IssueBlockProps) {
 
   // derived values
   const issue = issuesMap[issueId];
+  const stageTitle = useStageTitle(issue);
   const subIssuesCount = issue?.sub_issues_count ?? 0;
   const canEditIssueProperties = canEditProperties(issue?.project_id ?? undefined);
   const isDraggingAllowed = canDrag && canEditIssueProperties;
@@ -242,6 +243,7 @@ export const IssueBlock = observer(function IssueBlock(props: IssueBlockProps) {
                 <div className="flex-shrink-0" style={{ minWidth: `${keyMinWidth}px` }}>
                   {issue.project_id && (
                     <IssueIdentifier
+                      showModuleLabel={stageTitle === issue.name}
                       issueId={issueId}
                       projectId={issue.project_id}
                       size="xs"
@@ -274,8 +276,8 @@ export const IssueBlock = observer(function IssueBlock(props: IssueBlockProps) {
               )}
             </div>
 
-            <Tooltip label={issue.name} layout="stacked" align="start" disabled={isCurrentBlockDragging || isMobile}>
-              <p className="cursor-pointer truncate text-body-xs-medium text-primary">{issue.name}</p>
+            <Tooltip label={stageTitle} layout="stacked" align="start" disabled={isCurrentBlockDragging || isMobile}>
+              <p className="cursor-pointer truncate text-body-xs-medium text-primary">{stageTitle}</p>
             </Tooltip>
           </div>
           {!issue?.tempId && (

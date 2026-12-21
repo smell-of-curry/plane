@@ -4,6 +4,8 @@
  * See the LICENSE file for details.
  */
 
+import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
+import { useUserPermissions } from "@/hooks/store/user";
 import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
@@ -18,12 +20,18 @@ import { TourRoot } from "@/components/onboarding/tour/root";
 import { DashboardWidgets } from "./home-dashboard-widgets";
 import { UserGreetingsView } from "./user-greetings";
 import { HomePeekOverviewsRoot } from "../issues/peek-overview/peek-overviews";
+import { TeamHomeActivity } from "@/components/team-nav";
 
 export const WorkspaceHomeView = observer(function WorkspaceHomeView() {
   // store hooks
   const { workspaceSlug } = useParams();
   const { data: currentUser } = useUser();
   const { data: currentUserProfile, updateTourCompleted } = useUserProfile();
+  const { allowPermissions } = useUserPermissions();
+  const canUseTeam = allowPermissions(
+    [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
+    EUserPermissionsLevel.WORKSPACE
+  );
   const { fetchWidgets } = useHome();
 
   useSWR(
@@ -57,6 +65,9 @@ export const WorkspaceHomeView = observer(function WorkspaceHomeView() {
         <ContentWrapper className="mx-auto scrollbar-hide gap-6 bg-surface-1 px-page-x">
           <div className="mx-auto w-full max-w-[750px]">
             {currentUser && <UserGreetingsView user={currentUser} />}
+            {canUseTeam && workspaceSlug && (
+              <TeamHomeActivity key={workspaceSlug.toString()} workspaceSlug={workspaceSlug.toString()} />
+            )}
             <DashboardWidgets />
           </div>
         </ContentWrapper>

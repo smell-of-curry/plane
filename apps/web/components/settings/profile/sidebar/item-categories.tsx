@@ -8,7 +8,7 @@ import type React from "react";
 import type { IconGlyph } from "@makeplane/propel/components/icon";
 import { KeyOutline, LockOutline, SettingsOutline, SubscribeOutline, UserOutline } from "@makeplane/propel/icons";
 import { observer } from "mobx-react";
-import { useParams } from "react-router";
+import { useParams } from "@/app/compat/workspace-router";
 // plane imports
 import { List } from "@makeplane/propel/components/list";
 import {

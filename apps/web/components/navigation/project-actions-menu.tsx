@@ -5,7 +5,7 @@
  */
 
 import { useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate } from "@/app/compat/workspace-router";
 import {
   ArchiveOutline,
   LinkOutline,

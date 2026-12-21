@@ -16,6 +16,9 @@ from drf_spectacular.views import (
 handler404 = "plane.app.views.error_404.custom_404_view"
 
 urlpatterns = [
+    path("api/workspaces/<str:slug>/team/flow/", include("plane.teamflow.urls")),
+    path("api/workspaces/<str:slug>/team/qa/", include("plane.teamqa.urls")),
+    path("api/workspaces/<str:slug>/team/", include("plane.team.urls")),
     path("api/", include("plane.app.urls")),
     path("api/public/", include("plane.space.urls")),
     path("api/instances/", include("plane.license.urls")),
