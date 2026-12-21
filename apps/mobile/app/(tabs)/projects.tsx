@@ -6,15 +6,14 @@
 
 import { useRouter } from "expo-router";
 import { useState } from "react";
-import { Offline, SettingsButton, useConversation } from "../../lib/overview";
+import { Offline, SettingsButton } from "../../lib/overview";
 import { useSession } from "../../lib/session";
-import { Card, Empty, Field, Heading, Icon, IconButton, Row, Screen } from "../../lib/ui";
+import { Card, Empty, Field, Heading, Icon, Row, Screen } from "../../lib/ui";
 
 export default function Projects() {
   const { team, refresh } = useSession(),
     router = useRouter();
   const [search, setSearch] = useState("");
-  const chat = useConversation();
   const projects = team.projects
     .filter((p) => (p.name + " " + p.identifier).toLowerCase().includes(search.trim().toLowerCase()))
     .sort((a, b) => a.name.localeCompare(b.name));
@@ -32,14 +31,6 @@ export default function Projects() {
               subtitle={project.identifier}
               left={<Icon name="grid-outline" />}
               onPress={() => router.push("/project?project=" + project.id)}
-              right={
-                <IconButton
-                  icon="chatbubbles-outline"
-                  label={"Open " + project.name + " team chat"}
-                  disabled={chat.busy}
-                  onPress={() => chat.run({ kind: "project", project_id: project.id })}
-                />
-              }
             />
           ))}
         </Card>

@@ -5,16 +5,14 @@
  */
 
 import { useRouter } from "expo-router";
-import { useDeferredValue, useState } from "react";
+import { useDeferredValue, useMemo, useState } from "react";
 import { FlatList, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import type { Person, Room } from "../../lib/contracts";
-import { compareRooms, visibleName } from "../../lib/logic";
-import { Conversation, loadPersonInfo, Offline, useConversation } from "../../lib/overview";
+import { peopleEntries } from "../../lib/logic";
+import { Conversation, loadPersonInfo, Offline, PinControl, useConversation } from "../../lib/overview";
 import { useSession } from "../../lib/session";
 import { Avatar, Button, Empty, Field, Heading, IconButton, Row, Section, ui, useColors } from "../../lib/ui";
 
-type Entry = { heading: string } | Person | Room;
 export default function People() {
   const { team, refresh } = useSession(),
     router = useRouter(),
@@ -22,19 +20,8 @@ export default function People() {
   const chat = useConversation();
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<"all" | "directory" | "chats">("all");
-  const q = useDeferredValue(search.trim().toLowerCase());
-  const rooms = team.rooms
-    .filter((room) => (visibleName(room, team) + " " + room.preview).toLowerCase().includes(q))
-    .sort(compareRooms);
-  const members = team.people.filter((p) =>
-    [p.name, p.skills, p.role, p.focus, p.team, p.automated ? "agent" : "", p.availability]
-      .join(" ")
-      .toLowerCase()
-      .includes(q)
-  );
-  const data: Entry[] = [];
-  if (mode !== "directory" && rooms.length) data.push({ heading: "Conversations" }, ...rooms);
-  if (mode !== "chats" && members.length) data.push({ heading: "Directory" }, ...members);
+  const query = useDeferredValue(search);
+  const data = useMemo(() => peopleEntries(team, query, mode), [team, query, mode]);
   return (
     <SafeAreaView edges={["left", "right", "top"]} style={{ flex: 1, backgroundColor: c.background }}>
       <FlatList
@@ -52,7 +39,13 @@ export default function People() {
           alignSelf: "center",
         }}
         keyExtractor={(item) =>
-          "heading" in item ? item.heading : "kind" in item ? "room" + item.id : "person" + item.id
+          item.kind === "heading"
+            ? item.title
+            : item.kind === "room"
+              ? "room" + item.room.id
+              : item.kind === "project"
+                ? "project" + item.project.id
+                : "person" + item.person.id
         }
         ListHeaderComponent={
           <View style={ui.stack}>
@@ -81,32 +74,48 @@ export default function People() {
           </View>
         }
         ListEmptyComponent={<Empty title="No matches" hint="Try a different name or clear the filter." />}
-        renderItem={({ item }) =>
-          "heading" in item ? (
-            <View style={{ paddingVertical: 10 }}>
-              <Section title={item.heading} />
-            </View>
-          ) : "kind" in item ? (
-            <Conversation room={item} />
-          ) : (
+        renderItem={({ item }) => {
+          if (item.kind === "heading") {
+            return (
+              <View style={{ paddingVertical: 10 }}>
+                <Section title={item.title} />
+              </View>
+            );
+          }
+          if (item.kind === "room") return <Conversation room={item.room} />;
+          if (item.kind === "project") {
+            const project = item.project;
+            return (
+              <Row
+                title={project.name}
+                subtitle={project.identifier}
+                onPress={() => chat.run({ kind: "project", project_id: project.id })}
+              />
+            );
+          }
+          const { person, room, pinned } = item;
+          return (
             <Row
-              title={item.name + (item.id === team.me ? " (you)" : "")}
-              subtitle={loadPersonInfo(item)}
-              left={<Avatar person={item} />}
-              onPress={() => router.push("/profile?user=" + item.id)}
+              title={person.name + (person.id === team.me ? " (you)" : "")}
+              subtitle={loadPersonInfo(person)}
+              left={<Avatar person={person} />}
+              onPress={() => router.push("/profile?user=" + person.id)}
               right={
-                item.id === team.me ? undefined : (
-                  <IconButton
-                    label={"Message " + item.name}
-                    icon="chatbubble-outline"
-                    disabled={chat.busy}
-                    onPress={() => chat.run({ kind: "direct", members: [item.id] })}
-                  />
+                person.id === team.me ? undefined : (
+                  <View style={[ui.row, { gap: 2 }]}>
+                    <PinControl name={person.name} pinned={pinned} roomId={room?.id} personId={person.id} />
+                    <IconButton
+                      label={"Message " + person.name}
+                      icon="chatbubble-outline"
+                      disabled={chat.busy}
+                      onPress={() => chat.run({ kind: "direct", members: [person.id] })}
+                    />
+                  </View>
                 )
               }
             />
-          )
-        }
+          );
+        }}
       />
     </SafeAreaView>
   );

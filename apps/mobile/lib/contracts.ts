@@ -37,9 +37,12 @@ export type Room = {
   unread: number;
   updated_at: string;
   preview: string;
+  has_messages?: boolean;
   working: string[];
   typing: string[];
 };
+
+export type SidebarOrder = { sections?: string[]; people: string[]; groups: string[]; pins: string[] };
 
 export type TeamRequest = {
   id: string;
@@ -63,6 +66,7 @@ export type Team = {
   requests: TeamRequest[];
   alerts?: { id: string; project_id: string; issue_id: string; kind: string; text: string; created_at: string }[];
   preferences: Preferences;
+  sidebar?: SidebarOrder;
 };
 export type Item = { id: string; name: string; identifier: string; project_id: string; state: string };
 export type Post = {

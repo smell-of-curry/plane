@@ -10,6 +10,7 @@ import {
   browseRoute,
   checkAction,
   compareRooms,
+  peopleEntries,
   description,
   externalRoute,
   foregroundChange,
@@ -165,4 +166,67 @@ test("foreground sync respects conversation visibility, muting, settings, accoun
   assert.equal(foregroundChange(first, quietNow, undefined, new Date("2026-04-23T01:00:00Z")), null);
   assert.equal(foregroundChange(first, { ...first, alerts: [{ id: issue }] }), "/work");
   assert.equal(foregroundChange(next, next), null);
+});
+test("saved pins precede recent conversations, including a contact without a room", () => {
+  const other = { id: "ash", name: "Ash", skills: "modeling" };
+  const active = { ...direct, preview: "Hi", pinned: true };
+  const team = {
+    ...first,
+    people: [...people, other],
+    rooms: [active],
+    projects: [],
+    sidebar: { people: [other.id, issue], pins: [other.id] },
+  };
+  const rows = peopleEntries(team, "", "all");
+  assert.equal(rows[0].title, "Pinned");
+  assert.equal(rows[1].person.id, other.id);
+  assert.equal(rows[1].room, undefined);
+  assert.equal(rows[1].pinned, true);
+  assert.equal(rows[2].room.id, room);
+  assert.equal(rows.filter((r) => r.person?.id === issue).length, 0);
+  assert.equal(peopleEntries(team, "", "directory").find((r) => r.person?.id === issue).pinned, true);
+  assert.equal(peopleEntries(team, "modeling", "all")[1].person.id, "ash");
+  assert.equal(
+    peopleEntries(team, "", "chats").some((r) => r.kind === "person"),
+    false
+  );
+  assert.deepEqual(team.rooms, [active]);
+});
+test("explicit room order beats recency, unused project shortcuts only appear in search", () => {
+  const group = {
+    ...direct,
+    kind: "group",
+    name: "Design",
+    id: "design",
+    preview: "",
+    unread: 0,
+    updated_at: "2025-01-02",
+  };
+  const project = { id: "active", name: "Server Updates", identifier: "ADDON" };
+  const empty = {
+    ...group,
+    kind: "project",
+    project_id: project.id,
+    id: "empty",
+    name: project.name,
+    has_messages: false,
+  };
+  const team = {
+    ...first,
+    projects: [project],
+    rooms: [{ ...direct, preview: "" }, group, empty],
+    sidebar: { groups: ["design"] },
+  };
+  assert.deepEqual(
+    peopleEntries(team, "", "all")
+      .filter((r) => r.room)
+      .map((r) => r.room.id),
+    ["design", room]
+  );
+  assert.equal(peopleEntries(team, "ADDON", "all")[1].project.id, "active");
+  assert.equal(peopleEntries(team, "Design", "all").filter((r) => r.room).length, 1);
+  empty.pinned = true;
+  assert.equal(peopleEntries(team, "Server", "all").filter((r) => r.kind === "project").length, 0);
+  assert.equal(peopleEntries(team, "Server", "all")[1].room.id, "empty");
+  assert.equal(peopleEntries(team, "missing", "all").length, 0);
 });
