@@ -39,7 +39,11 @@ export function TeamGroupDialog(props: GroupDialogProps) {
   const [query, setQuery] = useState("");
   const [members, setMembers] = useState<string[]>(room?.members.filter((id) => id !== index.me) ?? []);
   const [saving, setSaving] = useState(false);
-  const people = useMemo(() => filterPeople(index.people, query, index.me), [index.people, index.me, query]);
+  const projectId = room?.project_id;
+  const people = useMemo(() => {
+    const eligible = projectId ? index.people.filter((p) => p.projects.includes(projectId)) : index.people;
+    return filterPeople(eligible, query, index.me);
+  }, [index.people, index.me, query, projectId]);
 
   useEffect(() => {
     if (!open) return;
@@ -83,6 +87,12 @@ export function TeamGroupDialog(props: GroupDialogProps) {
           </DialogHeader>
           <DialogBody>
             <div className="flex flex-col gap-3">
+              {room && (
+                <p className="text-body-sm-regular text-secondary">
+                  New members can read this group’s history.
+                  {room.purpose === "qa" && " Adding a tester also lets them claim and report checks for this project."}
+                </p>
+              )}
               <Input
                 size="lg"
                 value={name}

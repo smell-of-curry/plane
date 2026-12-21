@@ -113,6 +113,12 @@ def create_room(ws, actor, data):
     return room
 
 
+def _can_manage(room, user, admin):
+    # A configured roster can confer project QA permissions. Its original owner
+    # must still be an active administrator and have access to the room.
+    return room.kind == "group" and room.creator_id == user and (not room.purpose or admin)
+
+
 def serialize_rooms(ws, user, rooms):
     participants = defaultdict(dict)
     working = defaultdict(list)
@@ -125,6 +131,10 @@ def serialize_rooms(ws, user, rooms):
     )
     if not rooms:
         return []
+    admin = (
+        any(r.purpose and r.creator_id == user for r in rooms)
+        and active(ws).filter(member_id=user, role=ROLE.ADMIN.value, member__is_bot=False).exists()
+    )
     keys = [r.pk for r in rooms]
     users = dict(active(ws).values_list("member_id", "member__display_name"))
     for pid, mid in (
@@ -179,7 +189,7 @@ def serialize_rooms(ws, user, rooms):
                 "members": sorted(map(str, others)),
                 "project_id": room.project_id,
                 "purpose": room.purpose,
-                "can_manage": room.kind == "group" and room.creator_id == user and not room.purpose,
+                "can_manage": _can_manage(room, user, admin),
                 "issue_id": room.issue_id,
                 "pinned": bool(mine and mine.pinned),
                 "muted": bool(mine and mine.muted),
@@ -271,7 +281,8 @@ class RoomView(TeamView):
         p, _ = Participant.objects.get_or_create(room=room, user_id=user)
         changed = False
         if "members" in data or "name" in data:
-            if room.kind != "group" or room.creator_id != user or room.purpose:
+            admin = self.membership.role == ROLE.ADMIN.value and not request.user.is_bot
+            if not _can_manage(room, user, admin):
                 raise PermissionDenied("Only the group owner can edit this conversation.")
             if "name" in data:
                 room.name = string(data, "name", 140, True)
