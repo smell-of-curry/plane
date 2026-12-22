@@ -17,7 +17,7 @@ import { AgentDirectory } from "./agent-work";
 import { PinButton, saveSidebarHide } from "../team-nav/sidebar-controls";
 import { hiddenSidebarRooms } from "../team-nav/helpers";
 import { filterPeople, myOpenRequests, personName, roomContextLabel, roomDisplayName, sortRooms } from "./helpers";
-import type { TeamIndex, TeamRoom } from "./types";
+import type { TeamIndex, TeamPerson, TeamProject, TeamRoom } from "./types";
 
 type SidebarProps = {
   workspaceSlug: string;
@@ -29,6 +29,201 @@ type SidebarProps = {
   onNewGroup: () => void;
   onOpenSettings: () => void;
 };
+
+type SidebarTab = "All" | "Agents" | "Hidden";
+
+const sidebarHeading = "px-2 pt-3 pb-1 text-body-xs-semibold text-tertiary";
+const sidebarRow = "flex min-w-0 items-center gap-1 rounded-md pr-2 hover:bg-layer-1-hover";
+const sidebarOpenRow =
+  "flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent-strong";
+
+type OpenRequestRow = ReturnType<typeof myOpenRequests>[number];
+
+function useTeamSidebarDirectory(index: TeamIndex, query: string, tab: SidebarTab) {
+  const needle = query.trim().toLowerCase();
+  const byId = useMemo(() => new Map(index.people.map((person) => [person.id, person] as const)), [index.people]);
+  const contacts = useMemo(() => filterPeople(index.people, query, index.me), [index.people, index.me, query]);
+  const hiddenFromSidebar = useMemo(() => hiddenSidebarRooms(index.sidebar), [index.sidebar]);
+  const rooms = useMemo(() => {
+    const matching = new Set(contacts.map((person) => person.id));
+    return sortRooms(index.rooms).filter(
+      (room) =>
+        (room.kind === "group" ||
+          room.has_messages !== false ||
+          room.pinned ||
+          room.unread ||
+          hiddenFromSidebar.has(room.id)) &&
+        (!needle ||
+          roomDisplayName(room, byId, index.me).toLowerCase().includes(needle) ||
+          room.preview.toLowerCase().includes(needle) ||
+          (room.kind === "direct" && room.members.some((id) => matching.has(id))))
+    );
+  }, [index, needle, contacts, hiddenFromSidebar, byId]);
+  const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
+  const pins = new Set(index.sidebar?.pins);
+  const agents = contacts.filter((person) => person.automated);
+  const shownRooms = tab === "Hidden" ? rooms.filter((room) => hiddenFromSidebar.has(room.id)) : rooms;
+  const directByPerson = new Map(
+    index.rooms
+      .filter((room) => room.kind === "direct")
+      .map((room) => [room.members.find((id) => id !== index.me), room] as const)
+  );
+  const people = contacts.filter((person) => !inChats.has(person.id));
+  const existingProjects = new Set(rooms.filter((room) => room.kind === "project").map((room) => room.project_id));
+  const projects = needle
+    ? index.projects.filter(
+        (project) =>
+          !existingProjects.has(project.id) && `${project.identifier} ${project.name}`.toLowerCase().includes(needle)
+      )
+    : [];
+  const requests = myOpenRequests(index).filter(
+    (row) =>
+      !needle ||
+      row.text.toLowerCase().includes(needle) ||
+      personName(byId, row.author_id).toLowerCase().includes(needle)
+  );
+
+  return {
+    agents,
+    byId,
+    directByPerson,
+    hiddenFromSidebar,
+    people,
+    pins,
+    projects,
+    requests,
+    rooms,
+    shownRooms,
+  };
+}
+
+type SidebarRequestButtonProps = {
+  row: OpenRequestRow;
+  people: ReadonlyMap<string, TeamPerson>;
+  onOpenRequest: (roomId: string, messageId: number) => void;
+};
+
+function SidebarRequestButton(props: SidebarRequestButtonProps) {
+  const { row, people, onOpenRequest } = props;
+  return (
+    <button
+      type="button"
+      className="flex w-full flex-col rounded-md p-2 text-left hover:bg-layer-1-hover"
+      onClick={() => onOpenRequest(row.room_id, row.message_id)}
+    >
+      <span className="text-body-sm-medium text-primary">
+        {row.kind} from {personName(people, row.author_id)}
+      </span>
+      <span className="w-full truncate text-body-xs-regular text-secondary">{row.text}</span>
+    </button>
+  );
+}
+
+type SidebarConversationRowProps = {
+  workspaceSlug: string;
+  room: TeamRoom;
+  byId: ReadonlyMap<string, TeamPerson>;
+  index: TeamIndex;
+  hiddenFromSidebar: Set<string>;
+  onSelectRoom: (room: TeamRoom) => void;
+};
+
+function SidebarConversationRow(props: SidebarConversationRowProps) {
+  const { workspaceSlug, room, index, byId, hiddenFromSidebar, onSelectRoom } = props;
+  const name = roomDisplayName(room, byId, index.me);
+  const sidebarHidden = hiddenFromSidebar.has(room.id);
+  const other = room.kind === "direct" ? byId.get(room.members.find((id) => id !== index.me) ?? "") : null;
+
+  return (
+    <div className={sidebarRow}>
+      <button type="button" className={sidebarOpenRow} onClick={() => onSelectRoom(room)}>
+        <Avatar alt="" fallback={name.slice(0, 1).toUpperCase()} size="md" src={getFileURL(other?.avatar ?? "")} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-body-sm-medium text-primary">
+            {name}
+            {room.muted ? " · Muted" : ""}
+            {sidebarHidden ? " · Hidden from sidebar" : ""}
+          </span>
+          <span className="block truncate text-body-xs-regular text-secondary">
+            {room.preview || roomContextLabel(room, index.projects)}
+          </span>
+        </span>
+        {room.unread > 0 && !room.muted && <Badge variant="brand" size="xs" label={String(room.unread)} />}
+      </button>
+      {sidebarHidden && room.kind !== "direct" ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          stretch="auto"
+          label="Show in sidebar"
+          aria-label={`Show ${name} in sidebar`}
+          onClick={() => void saveSidebarHide(workspaceSlug, room.id, false)}
+        />
+      ) : (
+        <PinButton slug={workspaceSlug} roomId={room.id} name={name} pinned={room.pinned} />
+      )}
+    </div>
+  );
+}
+
+type SidebarContactRowProps = {
+  workspaceSlug: string;
+  person: TeamPerson;
+  existing: TeamRoom | undefined;
+  pinned: boolean;
+  onSelectPerson: (userId: string) => void;
+};
+
+function SidebarContactRow(props: SidebarContactRowProps) {
+  const { workspaceSlug, person, existing, pinned, onSelectPerson } = props;
+  return (
+    <div className={sidebarRow}>
+      <button type="button" className={sidebarOpenRow} onClick={() => onSelectPerson(person.id)}>
+        <Avatar
+          alt=""
+          fallback={person.name.slice(0, 1).toUpperCase()}
+          size="md"
+          src={getFileURL(person.avatar ?? "")}
+        />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-body-sm-medium text-primary">
+            {person.name}
+            {person.paused ? " · paused" : ""}
+          </span>
+          <span className="block truncate text-body-xs-regular text-secondary">
+            {person.role || person.availability || person.team || "Member"}
+          </span>
+        </span>
+      </button>
+      <PinButton
+        slug={workspaceSlug}
+        roomId={existing?.id}
+        personId={person.id}
+        name={person.name}
+        pinned={existing?.pinned ?? pinned}
+      />
+    </div>
+  );
+}
+
+type SidebarProjectRowProps = {
+  project: TeamProject;
+  onSelectProject: (projectId: string) => void;
+};
+
+function SidebarProjectRow(props: SidebarProjectRowProps) {
+  const { project, onSelectProject } = props;
+  return (
+    <button
+      type="button"
+      className="flex w-full items-center justify-between rounded-md p-2 text-left hover:bg-layer-1-hover"
+      onClick={() => onSelectProject(project.id)}
+    >
+      <span className="truncate text-body-sm-medium text-primary">{project.name}</span>
+      <span className="text-caption-md-regular text-tertiary">{project.identifier}</span>
+    </button>
+  );
+}
 
 // A standalone directory. The room route replaces this surface, including at desktop widths.
 export function TeamSidebar(props: SidebarProps) {
@@ -43,52 +238,8 @@ export function TeamSidebar(props: SidebarProps) {
     onOpenSettings,
   } = props;
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<"All" | "Agents" | "Hidden">("All");
-  const needle = query.trim().toLowerCase();
-  const contacts = useMemo(() => filterPeople(index.people, query, index.me), [index.people, index.me, query]);
-  const hiddenFromSidebar = useMemo(() => hiddenSidebarRooms(index.sidebar), [index.sidebar]);
-  const rooms = useMemo(() => {
-    const matching = new Set(contacts.map((person) => person.id));
-    return sortRooms(index.rooms).filter(
-      (room) =>
-        (room.kind === "group" ||
-          room.has_messages !== false ||
-          room.pinned ||
-          room.unread ||
-          hiddenFromSidebar.has(room.id)) &&
-        (!needle ||
-          roomDisplayName(room, index.people, index.me).toLowerCase().includes(needle) ||
-          room.preview.toLowerCase().includes(needle) ||
-          (room.kind === "direct" && room.members.some((id) => matching.has(id))))
-    );
-  }, [index, needle, contacts, hiddenFromSidebar]);
-  const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
-  const pins = new Set(index.sidebar?.pins);
-  const agents = contacts.filter((person) => person.automated);
-  const shownRooms = tab === "Hidden" ? rooms.filter((room) => hiddenFromSidebar.has(room.id)) : rooms;
-  const directByPerson = new Map(
-    index.rooms
-      .filter((room) => room.kind === "direct")
-      .map((room) => [room.members.find((id) => id !== index.me), room] as const)
-  );
-  const people = contacts.filter((person) => !inChats.has(person.id));
-  const projects = needle
-    ? index.projects.filter(
-        (project) =>
-          !rooms.some((room) => room.kind === "project" && room.project_id === project.id) &&
-          `${project.identifier} ${project.name}`.toLowerCase().includes(needle)
-      )
-    : [];
-  const requests = myOpenRequests(index).filter(
-    (row) =>
-      !needle ||
-      row.text.toLowerCase().includes(needle) ||
-      personName(index.people, row.author_id).toLowerCase().includes(needle)
-  );
-  const heading = "px-2 pt-3 pb-1 text-body-xs-semibold text-tertiary";
-  const rowStyle = "flex min-w-0 items-center gap-1 rounded-md pr-2 hover:bg-layer-1-hover";
-  const openStyle =
-    "flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent-strong";
+  const [tab, setTab] = useState<SidebarTab>("All");
+  const directory = useTeamSidebarDirectory(index, query, tab);
 
   return (
     <aside
@@ -135,131 +286,66 @@ export function TeamSidebar(props: SidebarProps) {
         ))}
       </div>
       <div key={tab} className="mt-2 min-h-0 flex-1 overflow-y-auto px-0.5 pb-5">
-        {tab === "Agents" && <AgentDirectory slug={workspaceSlug} agents={agents} onMessage={onSelectPerson} />}
-        {tab === "Hidden" && !shownRooms.length && (
+        {tab === "Agents" && (
+          <AgentDirectory slug={workspaceSlug} agents={directory.agents} onMessage={onSelectPerson} />
+        )}
+        {tab === "Hidden" && !directory.shownRooms.length && (
           <p className="py-10 text-center text-body-sm-regular text-tertiary">No hidden groups found.</p>
         )}
-        {tab === "All" && requests.length > 0 && (
+        {tab === "All" && directory.requests.length > 0 && (
           <section>
-            <h2 className={heading}>Requests</h2>
-            {requests.map((row) => (
-              <button
-                key={row.id}
-                type="button"
-                className="flex w-full flex-col rounded-md p-2 text-left hover:bg-layer-1-hover"
-                onClick={() => onOpenRequest(row.room_id, row.message_id)}
-              >
-                <span className="text-body-sm-medium text-primary">
-                  {row.kind} from {personName(index.people, row.author_id)}
-                </span>
-                <span className="w-full truncate text-body-xs-regular text-secondary">{row.text}</span>
-              </button>
+            <h2 className={sidebarHeading}>Requests</h2>
+            {directory.requests.map((row) => (
+              <SidebarRequestButton key={row.id} row={row} people={directory.byId} onOpenRequest={onOpenRequest} />
             ))}
           </section>
         )}
-        {tab !== "Agents" && shownRooms.length > 0 && (
+        {tab !== "Agents" && directory.shownRooms.length > 0 && (
           <section>
-            <h2 className={heading}>{tab === "Hidden" ? "Hidden from your sidebar" : "Conversations"}</h2>
-            {shownRooms.map((room) => {
-              const name = roomDisplayName(room, index.people, index.me);
-              const sidebarHidden = hiddenFromSidebar.has(room.id);
-              const other =
-                room.kind === "direct"
-                  ? index.people.find((person) => person.id !== index.me && room.members.includes(person.id))
-                  : null;
-              return (
-                <div key={room.id} className={rowStyle}>
-                  <button type="button" className={openStyle} onClick={() => onSelectRoom(room)}>
-                    <Avatar
-                      alt=""
-                      fallback={name.slice(0, 1).toUpperCase()}
-                      size="md"
-                      src={getFileURL(other?.avatar ?? "")}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-body-sm-medium text-primary">
-                        {name}
-                        {room.muted ? " · Muted" : ""}
-                        {sidebarHidden ? " · Hidden from sidebar" : ""}
-                      </span>
-                      <span className="block truncate text-body-xs-regular text-secondary">
-                        {room.preview || roomContextLabel(room, index.projects)}
-                      </span>
-                    </span>
-                    {room.unread > 0 && !room.muted && <Badge variant="brand" size="xs" label={String(room.unread)} />}
-                  </button>
-                  {sidebarHidden && room.kind !== "direct" ? (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      stretch="auto"
-                      label="Show in sidebar"
-                      aria-label={`Show ${name} in sidebar`}
-                      onClick={() => void saveSidebarHide(workspaceSlug, room.id, false)}
-                    />
-                  ) : (
-                    <PinButton slug={workspaceSlug} roomId={room.id} name={name} pinned={room.pinned} />
-                  )}
-                </div>
-              );
-            })}
-          </section>
-        )}
-        {tab === "All" && people.length > 0 && (
-          <section>
-            <h2 className={heading}>Contacts</h2>
-            {people.map((person) => {
-              const existing = directByPerson.get(person.id);
-              return (
-                <div key={person.id} className={rowStyle}>
-                  <button type="button" className={openStyle} onClick={() => onSelectPerson(person.id)}>
-                    <Avatar
-                      alt=""
-                      fallback={person.name.slice(0, 1).toUpperCase()}
-                      size="md"
-                      src={getFileURL(person.avatar ?? "")}
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-body-sm-medium text-primary">
-                        {person.name}
-                        {person.paused ? " · paused" : ""}
-                      </span>
-                      <span className="block truncate text-body-xs-regular text-secondary">
-                        {person.role || person.availability || person.team || "Member"}
-                      </span>
-                    </span>
-                  </button>
-                  <PinButton
-                    slug={workspaceSlug}
-                    roomId={existing?.id}
-                    personId={person.id}
-                    name={person.name}
-                    pinned={existing?.pinned ?? pins.has(person.id)}
-                  />
-                </div>
-              );
-            })}
-          </section>
-        )}
-        {tab === "All" && projects.length > 0 && (
-          <section>
-            <h2 className={heading}>Start a project discussion</h2>
-            {projects.map((project) => (
-              <button
-                key={project.id}
-                type="button"
-                className="flex w-full items-center justify-between rounded-md p-2 text-left hover:bg-layer-1-hover"
-                onClick={() => onSelectProject(project.id)}
-              >
-                <span className="truncate text-body-sm-medium text-primary">{project.name}</span>
-                <span className="text-caption-md-regular text-tertiary">{project.identifier}</span>
-              </button>
+            <h2 className={sidebarHeading}>{tab === "Hidden" ? "Hidden from your sidebar" : "Conversations"}</h2>
+            {directory.shownRooms.map((room) => (
+              <SidebarConversationRow
+                key={room.id}
+                workspaceSlug={workspaceSlug}
+                room={room}
+                index={index}
+                byId={directory.byId}
+                hiddenFromSidebar={directory.hiddenFromSidebar}
+                onSelectRoom={onSelectRoom}
+              />
             ))}
           </section>
         )}
-        {tab === "All" && !people.length && !projects.length && !rooms.length && !requests.length && (
-          <p className="py-10 text-center text-body-sm-regular text-tertiary">No people or conversations found.</p>
+        {tab === "All" && directory.people.length > 0 && (
+          <section>
+            <h2 className={sidebarHeading}>Contacts</h2>
+            {directory.people.map((person) => (
+              <SidebarContactRow
+                key={person.id}
+                workspaceSlug={workspaceSlug}
+                person={person}
+                existing={directory.directByPerson.get(person.id)}
+                pinned={directory.pins.has(person.id)}
+                onSelectPerson={onSelectPerson}
+              />
+            ))}
+          </section>
         )}
+        {tab === "All" && directory.projects.length > 0 && (
+          <section>
+            <h2 className={sidebarHeading}>Start a project discussion</h2>
+            {directory.projects.map((project) => (
+              <SidebarProjectRow key={project.id} project={project} onSelectProject={onSelectProject} />
+            ))}
+          </section>
+        )}
+        {tab === "All" &&
+          !directory.people.length &&
+          !directory.projects.length &&
+          !directory.rooms.length &&
+          !directory.requests.length && (
+            <p className="py-10 text-center text-body-sm-regular text-tertiary">No people or conversations found.</p>
+          )}
       </div>
     </aside>
   );

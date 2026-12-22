@@ -146,7 +146,9 @@ def test_directory_and_dm_share_current_work_without_disclosing_private_chats(en
     message.save(update_fields=["text"])
     message.room.save(update_fields=["name"])
     context = reply_context(_job(env, message=message))
-    assert context["shared_project_summary"] == {"current_work": tasks}
+    assert context["shared_project_summary"]["agent_assignments"] == tasks
+    assert context["shared_project_summary"]["project_codes"] == ["TEAM"]
+    assert "requester_assignments" not in context["shared_project_summary"]
     assert PRIVATE not in str(context)
     _job(env, status="running", due=now() + timedelta(minutes=2))
     assert directory()[0]["work"][0]["status"] == "running"

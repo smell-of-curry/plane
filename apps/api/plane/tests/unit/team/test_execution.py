@@ -15,6 +15,7 @@ from django.utils import timezone
 from plane.db.models import (
     DEFAULT_STATES,
     Issue,
+    IssueAssignee,
     Project,
     ProjectMember,
     State,
@@ -238,6 +239,128 @@ def decide(monkeypatch):
     monkeypatch.setattr("plane.team.inference.decide", mock)
     monkeypatch.setattr("plane.team.runtime.inference.decide", mock)
     return mock
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Are you doing anything?",
+        "What are you working on right now?",
+        "What work are you assigned in Exec right now? Include the item ID and distinguish assigned from running.",
+    ],
+)
+def test_work_status_uses_agent_ownership_without_model_guessing(env, decide, question):
+    agent = env["chat"]
+    issue = env["issue"]
+    IssueAssignee.objects.create(
+        issue=issue, assignee=agent.profile.user, project=env["project"], workspace=env["workspace"]
+    )
+    Message.objects.create(room=env["room"], author=agent.profile.user, text="I have no current assignments.")
+    incoming = Message.objects.create(room=env["room"], author=env["human"], text=question)
+    job = _reply_job(env, incoming)
+    decide.return_value = {"text": "That's assigned to you. I have no assigned items."}
+    assert _run(job).status == "completed"
+    response = _replies(env["room"], agent.profile.user)[-1]
+    assert response.parent_id == incoming.id
+    assert f"EXE-{issue.sequence_id}" in response.text
+    assert "assigned to me" in response.text.lower()
+    assert "running" in response.text.lower()
+    assert "assigned to you" not in response.text.lower()
+    assert not decide.called
+
+
+def test_question_about_member_is_not_an_agent_status_request(env, decide):
+    incoming = Message.objects.create(room=env["room"], author=env["human"], text="What work am I assigned?")
+    assert _run(_reply_job(env, incoming)).status == "completed"
+    decide.assert_called_once()
+
+
+def test_named_project_question_cannot_reuse_the_last_projects_card(env, decide):
+    Message.objects.create(
+        room=env["room"], author=env["chat"].profile.user, text="I looked at OTHER-12 and an older estimate."
+    )
+    incoming = Message.objects.create(
+        room=env["room"], author=env["human"], text="How many open items in Exec? What should the lead clarify?"
+    )
+    job = _reply_job(env, incoming)
+    decide.return_value = {"text": "Record your decision in Planning (OTHER-12)."}
+    assert _run(job).status == "completed"
+    response = _replies(env["room"], env["chat"].profile.user)[-1]
+    assert "OTHER-12" not in response.text
+    assert "OTHER-12" not in str(decide.call_args.args[1])
+    summary = decide.call_args.args[1]["shared_project_summary"]
+    assert summary["project_details"][0]["unassigned"] == 1
+    assert summary["project_details"][0]["inactive_only"] == 0
+
+
+def test_status_with_no_shared_assignment_is_honest(env, decide):
+    incoming = Message.objects.create(room=env["room"], author=env["human"], text="Are you working on anything?")
+    assert _run(_reply_job(env, incoming)).status == "completed"
+    response = _replies(env["room"], env["chat"].profile.user)[-1]
+    assert "no active assignments" in response.text.lower()
+    decide.assert_not_called()
+
+
+def test_direct_reply_dropped_after_losing_one_of_two_shared_projects(env, decide):
+    agent, room = env["chat"], env["room"]
+    for person in (agent.profile.user, env["human"]):
+        _member(env["workspace"], env["hidden"], person)
+    agent.projects.add(env["hidden"])
+    room.project = None
+    room.save(update_fields=["project"])
+    incoming = Message.objects.create(room=room, author=env["human"], text="What should we clarify in Exec?")
+    job = _job(agent, f"message:{incoming.pk}:{agent.pk}", "reply", message=incoming, context={"version": None})
+
+    def revoke(job, data, turn):
+        assert data["shared_project_summary"]["project_codes"] == ["EXE"]
+        ProjectMember.objects.filter(project=env["project"], member=env["human"]).update(is_active=False)
+        return {"text": "The planning discussion is private to Exec."}
+
+    decide.side_effect = revoke
+    assert _run(job).status == "cancelled"
+    decide.assert_called_once()
+    assert not _replies(room, agent.profile.user)
+
+
+def test_manager_distinguishes_former_owners_from_no_assignment(env, decide):
+    IssueAssignee.objects.create(
+        issue=env["issue"], assignee=env["peer"], project=env["project"], workspace=env["workspace"]
+    )
+    ProjectMember.objects.filter(project=env["project"], member=env["peer"]).update(is_active=False)
+    incoming = Message.objects.create(room=env["room"], author=env["human"], text="Who needs owners in Exec?")
+    assert _run(_reply_job(env, incoming)).status == "completed"
+    project = decide.call_args.args[1]["shared_project_summary"]["project_details"][0]
+    assert project["missing_owners"] == project["inactive_only"] == 1
+    assert not project["unassigned"]
+
+
+def test_mixed_request_and_other_languages_continue_to_the_model(env, decide):
+    for query in ("What are you doing? How can I help?", "¿En qué estás trabajando?"):
+        incoming = Message.objects.create(room=env["room"], author=env["human"], text=query)
+        assert _run(_reply_job(env, incoming)).status == "completed"
+    assert decide.call_count == 2
+
+
+def test_status_lists_running_and_does_not_duplicate_sensitive_data(env, decide):
+    agent = env["chat"]
+    issue = env["issue"]
+    Issue.objects.filter(pk=issue.id).update(name="Check https://files.example/x?sig=never-repeat")
+    _job(
+        agent,
+        "work:active",
+        "work",
+        project=env["project"],
+        issue=issue,
+        status="running",
+        due=timezone.now() + timedelta(minutes=2),
+    )
+    incoming = Message.objects.create(room=env["room"], author=env["human"], text="What's on your plate?")
+    assert _run(_reply_job(env, incoming)).status == "completed"
+    response = _replies(env["room"], agent.profile.user)[-1]
+    assert "I’m working on" in response.text
+    assert f"EXE-{issue.sequence_id}" in response.text
+    assert "never-repeat" not in response.text
+    decide.assert_not_called()
 
 
 def test_direct_reply_uses_real_job_agent_room_and_owner(env, decide):

@@ -122,7 +122,12 @@ describe("rooms and people", () => {
   const people = [person("me", "Ada"), person("u2", "Lin")];
 
   it("names a direct room after the other member", () => {
-    expect(roomDisplayName(room({ id: "r1", kind: "direct", members: ["me", "u2"] }), people, "me")).toBe("Lin");
+    const dm = room({ id: "r1", kind: "direct", members: ["me", "u2"] });
+    expect(roomDisplayName(dm, people, "me")).toBe("Lin");
+    const directory = new Map(people.map((entry) => [entry.id, entry] as const));
+    expect(roomDisplayName(dm, directory, "me")).toBe("Lin");
+    directory.delete("u2");
+    expect(roomDisplayName(dm, directory, "me")).toBe("Direct message");
   });
 
   it("sorts pinned rooms first", () => {

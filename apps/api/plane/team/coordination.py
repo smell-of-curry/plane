@@ -131,11 +131,11 @@ def _named_projects(available, query):
             if label:
                 aliases.setdefault(label, set()).add(project.id)
     if not aliases or not query:
-        return available
+        return available, False
     options = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
     matches = re.finditer(r"(?<!\w)(?:" + options + r")(?!\w)", " ".join(query.casefold().split()))
     selected = {pid for match in matches for pid in aliases[match[0]]}
-    return [project for project in available if project.id in selected] if selected else available
+    return ([project for project in available if project.id in selected], True) if selected else (available, False)
 
 
 def shared_summary(workspace_id, agent_id, member_id, project_id=None, *, query="", assignments_only=False):
@@ -171,23 +171,42 @@ def shared_summary(workspace_id, agent_id, member_id, project_id=None, *, query=
             pk__in=overlap, workspace_id=workspace_id, deleted_at__isnull=True, archived_at__isnull=True
         ).order_by("pk")
     )
-    selected = _named_projects(available, query)
+    selected, named = _named_projects(available, query)
     current = shared_work(workspace_id, {agent_id: {project.id for project in selected}}).get(agent_id, [])
+    scope = {
+        "current_work": current,
+        "projects": [str(project.id) for project in selected],
+        "project_names": [project.name for project in selected],
+        "project_codes": [project.identifier for project in selected],
+        "explicit_project": named,
+    }
     if assignments_only:
-        return {"current_work": current}
+        return scope
     details, work, requests, updates = [], [], [], []
     for project in selected:
         pid = project.id
         opened = _issues(project).exclude(state__group__in=CLOSED)
         ids = list(opened.values_list("id", flat=True))
         owners = _owners(project, ids)
+        missing = {key for key in ids if not owners[key]}
+        inactive = (
+            IssueAssignee.objects.filter(
+                issue_id__in=missing, workspace_id=workspace_id, project_id=pid, deleted_at__isnull=True
+            )
+            .order_by()
+            .values("issue_id")
+            .distinct()
+            .count()
+        )
         details.append(
             {
                 "id": str(pid),
                 "name": project.name,
                 "identifier": project.identifier,
                 "open": len(ids),
-                "missing_owners": sum(1 for key in ids if not owners[key]),
+                "missing_owners": len(missing),
+                "unassigned": len(missing) - inactive,
+                "inactive_only": inactive,
             }
         )
         assigned = [key for key, rows in owners.items() if any(row["id"] == str(member_id) for row in rows)]
@@ -210,9 +229,8 @@ def shared_summary(workspace_id, agent_id, member_id, project_id=None, *, query=
         "workspace_id": str(workspace_id),
         "agent_id": str(agent_id),
         "member_id": str(member_id),
-        "projects": [str(project.id) for project in selected],
+        **scope,
         "project_details": details,
-        "current_work": current,
         "work": work,
         "requests": requests,
         "updates": updates,
