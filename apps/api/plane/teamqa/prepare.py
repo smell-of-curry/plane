@@ -18,6 +18,21 @@ from .service import still_current
 from .validation import Checklist
 
 
+def _preview_context(review, evidence):
+    # Everything here comes from the checked manager/Forgejo report. Omit URLs,
+    # attachment metadata, private identities and unrelated repository settings.
+    fields = ("server", "beh", "res", "deployed", "game_version", "installed_res", "resource_source")
+    pins = evidence.get("pins") or {}
+    run = evidence.get("run") or {}
+    return {
+        **{key: evidence.get(key) for key in fields},
+        "checked_at": review.checked_at.isoformat() if review.checked_at else None,
+        "join": clean(evidence.get("join")),
+        "pins": {k: clean(pins[k]) for k in ("data", "sdk", "showdown") if pins.get(k)},
+        "run": {k: run[k] for k in ("id", "status", "coverage", "counts", "gaps", "sha", "pin") if k in run},
+    }
+
+
 def _context(review, build):
     issue = review.issue
     ids = scope(issue)
@@ -77,7 +92,10 @@ def _context(review, build):
         "qa": clean(instructions, 800),
         "decisions": [{"message_id": msg.id, "text": clean(msg.text, 500)} for msg in messages],
         "changes": [
-            {"repo": item["repo"], "head": item["head"], "files": item["files"][:30], "ci": item["ci"]}
+            {
+                **{k: item.get(k) for k in ("role", "repo", "number", "branch", "head", "state", "ci", "review")},
+                "files": item["files"][:30],
+            }
             for item in build.evidence.get("prs", [])
         ],
         "assets": [clean(asset.attributes.get("name"), 120) for asset in files],
@@ -87,7 +105,7 @@ def _context(review, build):
             if row.test_case
         ],
         "previous_checks": list(build.checks.filter(revised_at=None).values_list("spec", flat=True)[:30]),
-        "build": {k: build.evidence.get(k) for k in ("server", "beh", "res", "deployed", "run")},
+        "build": _preview_context(review, build.evidence),
     }
 
 

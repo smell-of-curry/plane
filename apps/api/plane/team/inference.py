@@ -51,7 +51,7 @@ Do not imply that a request for a human decision is approved. Do not infer conte
 """,
     "qa": """
 Prepare manual QA for this build using the supplied evidence. Return
-{"change":"player-facing change","risks":"remaining risks","questions":"unknowns","checks":[
+{"change":"player-facing change","risks":"remaining risks","questions":"","checks":[
 {"action":"one reproducible player action","setup":"fixture and location","expected":"observable result",
 "platform":"Any","players":1,"pack":"either","save":"either","target":"coding"}]}.
 Use plain text without links, markup, or angle brackets. Choose 1 to 30 meaningful checks.
@@ -59,6 +59,13 @@ platform is PC, Mobile, Xbox, PlayStation, Nintendo Switch or Any. players is 1 
 pack is fresh, cached or either. save is fresh, isolated copy or either. Never touch real saves.
 target is coding, assets, res-integration, modeling, planning or investigation.
 Keep automated results separate from retail testing. Include relevant previous failures and regression risks.
+Plane supplies the last verified running server, join path, installed revisions and dependency pins in build.
+Use the linked PRs in changes. A blank run means no linked result. Time-only coverage cannot certify revisions.
+Test the retail client's loaded pack separately from the server's installed pack. A release pack does not prove
+a new branch asset works. Plane displays live preview status, revisions and automated results beside your checklist.
+Use risks for known limitations and test coverage gaps. Only put a concrete decision needed from a lead in
+questions, since it pauses invitations to testers. Leave questions empty if the team can proceed. Do not repeat
+deployment status there or ask a lead to confirm information already present in build or changes.
 """,
     "work": """
 Take exactly one action each turn. Continue from observations and checkpoint, do not repeat an action.

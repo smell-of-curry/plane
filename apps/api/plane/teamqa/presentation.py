@@ -35,9 +35,12 @@ def list_data(reviews, user):
             ),
             open_checks=Count(
                 "checks",
-                filter=Q(checks__revised_at=None, checks__status__in=[Check.Status.UNTESTED, Check.Status.RETEST]),
+                filter=Q(questions="", checks__revised_at=None)
+                & Q(checks__status__in=[Check.Status.UNTESTED, Check.Status.RETEST]),
             ),
         )
+        # Keep claims a tester already owns if preparation added a question in the meantime.
+        .filter(Q(questions="") | Q(mine__gt=0))
         .values("review_id", "pending", "mine", "open_checks")
     )
     counts = {row["review_id"]: {key: row[key] for key in ("pending", "mine", "open_checks")} for row in active}
@@ -215,7 +218,13 @@ def review_data(issue, user, requested=None):
         raise NotFound("Build not found.")
     if current:
         result["build"] = _build_data(review, current, allowed.release)
-        result["summary"] = dict(Counter(row["status"] for row in result["build"]["checks"]))
+        checks = result["build"]["checks"]
+        result["summary"] = dict(Counter(row["status"] for row in checks))
+        # Leads retain their controls for answering, editing and rechecking the preview.
+        if current.questions and not allowed.manage and not current.superseded_at and not current.approved_at:
+            result["can_test"] = allowed.test and any(
+                row["status"] == Check.Status.CLAIMED and row["tester_id"] == user.pk for row in checks
+            )
     if allowed.manage:
         targets = Issue.issue_objects.filter(
             id__in=scope(issue), project=issue.project, workspace_id=issue.workspace_id

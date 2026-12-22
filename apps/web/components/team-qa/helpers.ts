@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import type { QueueItem, TestCase, TestStatus } from "./types";
+import type { Entry, QueueItem, TestCase, TestStatus } from "./types";
 
 export const stateLabels: Record<TestStatus, string> = {
   untested: "Untested",
@@ -42,6 +42,15 @@ export function queue(items: QueueItem[]) {
 
 export function selectable(status: TestStatus) {
   return status === "untested" || status === "blocked" || status === "retest";
+}
+
+/** The API returns decisions newest first, scoped to the selected build. */
+export function answerForTesters(records: Entry[]) {
+  const decision = records.find((row) => row.action === "clarify");
+  const answer = decision?.details.answer;
+  return decision && typeof answer === "string" && answer.trim()
+    ? { answer: answer.trim(), actor: decision.actor, at: decision.at }
+    : null;
 }
 
 export function compact(value: string) {
