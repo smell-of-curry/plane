@@ -14,6 +14,7 @@ test("workspace URLs round-trip, with project IDs and message anchors preserved"
   for (const suffix of [
     "/projects/p/issues/i/",
     "/people/d/?message=42#thread",
+    "/mobile-apps/",
     "/browse/ABC-7/",
     "/settings/members/",
     "/projects/p/boards/?board=b",

@@ -74,7 +74,9 @@ export const IssueDetailWidgetCollapsibles = observer(function IssueDetailWidget
               disabled={disabled}
             />
           )}
-          <TeamDiscussion issueId={issueId} projectId={projectId} workspaceSlug={workspaceSlug} />
+          {!props.reviewAbove && issue.name.trim().toLowerCase() !== "review" && (
+            <TeamDiscussion issueId={issueId} projectId={projectId} workspaceSlug={workspaceSlug} />
+          )}
         </div>
       )}
       {shouldRenderSubIssues && (

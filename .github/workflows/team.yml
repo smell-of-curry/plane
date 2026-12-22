@@ -60,11 +60,13 @@ jobs:
       - run: >-
           uv run --no-sync pytest -q --tb=short
           plane/tests/unit/team
+          plane/tests/unit/teamqa
           plane/tests/unit/bg_tasks/test_team_delivery.py
           plane/tests/unit/bg_tasks/test_email_notification_delivery.py
           plane/tests/contract/app/test_teamflow.py
           plane/tests/unit/utils/test_teamflow.py
           plane/tests/contract/app/test_teamqa.py
+          plane/tests/contract/app/test_teamqa_requests.py
           plane/tests/unit/utils/test_teamqa_provenance.py
           plane/tests/unit/utils/test_workspace_links.py
           plane/tests/contract/app/test_page_folders.py

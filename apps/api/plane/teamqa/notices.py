@@ -325,8 +325,11 @@ def coordinate(build_id):
         return
     _report_failures(review, build, active, qa)
     if build.questions:
-        for uid in _lead_ids(review, None, active):
-            _once(build, "questions", f"{feature(review.issue)} has a QA question. Review the checklist.", uid)
+        from .lead_request import ask_lead
+
+        if not ask_lead(review, build, active):
+            for uid in _lead_ids(review, None, active):
+                _once(build, "questions", f"{feature(review.issue)} has a QA question. Review the checklist.", uid)
         return
     remaining = list(
         build.checks.filter(revised_at=None).exclude(status__in=[Check.Status.PASSED, Check.Status.EXCEPTION])

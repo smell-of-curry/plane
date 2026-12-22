@@ -11,7 +11,7 @@ import type { IWorkspaceMember, TProjectMembership } from "@plane/types";
 import { renderFormattedDate } from "@plane/utils";
 // components
 import { MemberHeaderColumn } from "@/components/project/member-header-column";
-import { AccountTypeColumn, NameColumn } from "@/components/project/settings/member-columns";
+import { AccountTypeColumn, ActionsColumn, NameColumn } from "@/components/project/settings/member-columns";
 // hooks
 import { MemberTeamRole, useMemberTeamRoles } from "@/components/team/member-role";
 import { useMember } from "@/hooks/store/use-member";
@@ -50,6 +50,11 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
   );
   const currentProjectRole =
     getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug.toString(), projectId.toString()) ?? EUserPermissions.GUEST;
+  const canManageTeamProfile = allowPermissions(
+    [EUserPermissions.ADMIN],
+    EUserPermissionsLevel.WORKSPACE,
+    workspaceSlug
+  );
 
   const displayFilters = getFilters(projectId);
 
@@ -75,34 +80,11 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
+          canManageTeamProfile={canManageTeamProfile && teamRoles.get(rowData.member.id)?.human === true}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
         />
       ),
-    },
-    {
-      key: "Display Name",
-      content: "Display name",
-      thRender: () => (
-        <MemberHeaderColumn
-          property="display_name"
-          displayFilters={displayFilters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
-        />
-      ),
-      tdRender: (rowData: RowData) => <div className="w-32">{rowData.member.display_name}</div>,
-    },
-    {
-      key: "Email",
-      content: "Email",
-      thRender: () => (
-        <MemberHeaderColumn
-          property="email"
-          displayFilters={displayFilters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
-        />
-      ),
-      tdRender: (rowData: RowData) => <div className="w-48 text-secondary">{rowData.member.email}</div>,
     },
     {
       key: "Account Type",
@@ -122,7 +104,50 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
             projectId={projectId}
             workspaceSlug={workspaceSlug}
           />
-          <MemberTeamRole label={teamRoles.get(rowData.member.id)} />
+        </div>
+      ),
+    },
+    {
+      key: "Team role",
+      content: "Team role",
+      tdRender: (rowData: RowData) => (
+        <MemberTeamRole
+          label={teamRoles.get(rowData.member.id)?.label}
+          slug={workspaceSlug.toString()}
+          userId={rowData.member.id}
+          editable={canManageTeamProfile && teamRoles.get(rowData.member.id)?.human === true}
+        />
+      ),
+    },
+    {
+      key: "Display Name",
+      content: "Display name",
+      thRender: () => (
+        <MemberHeaderColumn
+          property="display_name"
+          displayFilters={displayFilters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.display_name} className="w-28 truncate">
+          {rowData.member.display_name}
+        </div>
+      ),
+    },
+    {
+      key: "Email",
+      content: "Email",
+      thRender: () => (
+        <MemberHeaderColumn
+          property="email"
+          displayFilters={displayFilters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.email} className="w-40 truncate">
+          {rowData.member.email}
         </div>
       ),
     },
@@ -137,6 +162,21 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
         />
       ),
       tdRender: (rowData: RowData) => <div>{renderFormattedDate(rowData?.member?.joining_date)}</div>,
+    },
+    {
+      key: "More Actions",
+      pinned: "end" as const,
+      content: "",
+      tdRender: (rowData: RowData) => (
+        <ActionsColumn
+          rowData={rowData}
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          canManageTeamProfile={canManageTeamProfile && teamRoles.get(rowData.member.id)?.human === true}
+          currentUser={currentUser}
+          setRemoveMemberModal={setRemoveMemberModal}
+        />
+      ),
     },
   ];
   return {

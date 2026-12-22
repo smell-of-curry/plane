@@ -8,7 +8,7 @@ import Link from "next/link";
 import { YourQAChecks } from "@/components/team-qa/your-checks";
 import { useUser } from "@/hooks/store/user";
 import { teamNavService } from "./api";
-import { outstandingRequests, personName, requestAnswerHref } from "./helpers";
+import { alertHref, outstandingRequests, personName, requestAnswerHref } from "./helpers";
 import { useTeamIndex } from "./use-team-index";
 
 type Props = {
@@ -54,7 +54,11 @@ export function TeamOutstandingRequests({ workspaceSlug, userId }: Props) {
                 <div className="flex shrink-0 items-center gap-3">
                   {alert.project_id && alert.issue_id && (
                     <Link
-                      href={`/${workspaceSlug}/projects/${alert.project_id}/issues/${alert.issue_id}/`}
+                      href={
+                        alert.kind === "qa"
+                          ? alertHref(workspaceSlug, alert)
+                          : `/${workspaceSlug}/projects/${alert.project_id}/issues/${alert.issue_id}/`
+                      }
                       className="text-body-sm-medium text-accent-primary"
                     >
                       Open

@@ -13,7 +13,8 @@ from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
-from django.db import connections
+from django.db import connection, connections
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -189,6 +190,10 @@ def test_unresolved_questions_hold_new_claims_until_the_answer_is_recorded(qa):
     assert pending["build"]["available"] is True
     assert not pending["can_test"]
     assert not pending["can_manage"]
+    lead = qa.client.get(qa.base).data
+    assert len(lead) == 1 and lead[0]["needs_answer"] is True
+    assert lead[0]["open_checks"] == 0 and "questions" not in lead[0]
+    assert "Which route should we test?" not in json.dumps(lead, default=str)
     admin = qa.client.get(qa.path).data
     assert admin["can_manage"] and admin["can_test"]
     post(qa, "claim", fields, 409)
@@ -213,6 +218,7 @@ def test_question_does_not_hide_or_duplicate_a_check_already_claimed(qa):
     assert Record.objects.filter(action="claim").count() == 1
     row = client.get(qa.base).data[0]
     assert row["mine"] == 1 and row["open_checks"] == 0
+    assert row["needs_answer"] is False and "questions" not in row
     assert client.get(qa.path).data["can_test"]
     post(qa, "release", fields, client=client)
     assert client.get(qa.base).data == []
@@ -753,3 +759,65 @@ def test_only_finished_code_review_yields_to_missing_preview(qa):
         reconcile_state(qa.issue.pk)
         qa.issue.refresh_from_db()
         assert qa.issue.state.group == "started"
+
+
+def _queue_build(qa, issue):
+    enroll(issue, explicit=True)
+    build = refresh(issue.pk)
+    path = f"{qa.base}{issue.pk}/"
+    response = qa.client.post(path, {"action": "add", "build_id": str(build.pk), "spec": SPEC}, format="json")
+    assert response.status_code == 200, response.data
+    return build
+
+
+def _build_queries(ctx):
+    return [query["sql"] for query in ctx.captured_queries if "teamqa_build" in query["sql"]]
+
+
+def test_held_questions_reach_only_leads_and_keep_paused_stale_and_query_bounds(qa):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    held = "Which route should we test?"
+    post(qa, "claim", fields)
+    Build.objects.filter(pk=fields["build_id"]).update(questions=held)
+    assert client.get(qa.base).data == []
+    post(qa, "claim", fields, 409, client)
+    lead = qa.client.get(qa.base).data[0]
+    assert lead["needs_answer"] is True and lead["available"] is True and lead["paused"] is False
+    assert lead["mine"] == 1 and lead["open_checks"] == 0
+    assert "questions" not in lead and held not in json.dumps(lead, default=str)
+    Review.objects.filter(pk=qa.issue.pk).update(paused=True)
+    paused = qa.client.get(qa.base).data[0]
+    assert paused["available"] is False and paused["paused"] is True and paused["needs_answer"] is False
+    assert paused["open_checks"] == 0
+    Review.objects.filter(pk=qa.issue.pk).update(paused=False, checked_at=timezone.now() - timedelta(minutes=10))
+    stale = qa.client.get(qa.base).data[0]
+    assert stale["available"] is False and stale["paused"] is False and stale["needs_answer"] is False
+    Review.objects.filter(pk=qa.issue.pk).update(checked_at=timezone.now())
+    other = Issue.objects.create(project=qa.project, name="Review", state=qa.issue.state)
+    ModuleIssue.objects.create(project=qa.project, issue=other, module=qa.module)
+    second = _queue_build(qa, other)
+    Build.objects.filter(pk=second.pk).update(questions=held)
+    with CaptureQueriesContext(connection) as first:
+        one = qa.client.get(qa.base).data
+    third = Issue.objects.create(project=qa.project, name="Review", state=qa.issue.state)
+    ModuleIssue.objects.create(project=qa.project, issue=third, module=qa.module)
+    extra = _queue_build(qa, third)
+    Build.objects.filter(pk=extra.pk).update(questions=held)
+    with CaptureQueriesContext(connection) as grown:
+        many = qa.client.get(qa.base).data
+    assert {row["id"] for row in one} == {qa.issue.pk, other.pk}
+    assert {row["id"] for row in many} == {qa.issue.pk, other.pk, third.pk}
+    assert all(row["needs_answer"] and "questions" not in row for row in many)
+    assert held not in json.dumps(many, default=str)
+    assert all(row["open_checks"] == 0 for row in many)
+    assert len(_build_queries(grown)) == len(_build_queries(first))
+    post(qa, "release", fields)
+    post(qa, "clarify", {**fields, "answer": "Use the north route."})
+    opened = next(row for row in qa.client.get(qa.base).data if row["id"] == qa.issue.pk)
+    assert opened["needs_answer"] is False and opened["open_checks"] == 1
+    tester_row = client.get(qa.base).data[0]
+    assert tester_row["id"] == qa.issue.pk and tester_row["needs_answer"] is False
+    assert tester_row["open_checks"] == 1

@@ -194,6 +194,9 @@ def perform(issue, actor, data):
             answer = clean(data.get("answer"), 2000)
             if not answer or not build.questions:
                 raise ValidationError("Answer the open question.")
+            from .lead_request import close_request
+
+            close_request(build, answer)
             Record.objects.create(
                 actor=actor, build=build, action=action, details={"questions": build.questions, "answer": answer}
             )

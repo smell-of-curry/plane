@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { useState } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { Controller, useForm } from "react-hook-form";
@@ -22,6 +23,7 @@ import { getFileURL } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
+import { MemberProfileDialog } from "@/components/team/member-profile-dialog";
 
 export interface RowData extends Pick<TProjectMembership, "original_role"> {
   member: IWorkspaceMember;
@@ -33,6 +35,7 @@ type NameProps = {
   isAdmin: boolean;
   currentUser: IUser | undefined;
   setRemoveMemberModal: (rowData: RowData) => void;
+  canManageTeamProfile?: boolean;
 };
 
 type TRoleOption = {
@@ -48,48 +51,66 @@ type AccountTypeProps = {
 };
 
 export function NameColumn(props: NameProps) {
-  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal } = props;
-  // plane hooks
-  const { t } = useTranslation();
+  const { rowData, workspaceSlug } = props;
   // derived values
   const { avatar_url, display_name, email, first_name, id, last_name } = rowData.member;
 
   return (
     <div className="group relative">
-      <div className="flex w-72 items-center gap-2">
+      <div className="flex w-40 items-center gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-2 overflow-hidden">
           <Link href={`/${workspaceSlug}/profile/${id}`} className="flex shrink-0">
             <Avatar size="sm" src={getFileURL(avatar_url ?? "")} alt={display_name || email} />
           </Link>
-          <span className="truncate">
-            {first_name} {last_name}
+          <span className="truncate" title={[first_name, last_name].filter(Boolean).join(" ") || display_name}>
+            {[first_name, last_name].filter(Boolean).join(" ") || display_name}
           </span>
         </div>
-        {(isAdmin || id === currentUser?.id) && (
-          <Menu>
-            <div className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100">
-              <MenuTrigger
-                render={
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t("aria_labels.common.more_actions")}
-                    icon={<Icon icon={MoreHorizontalOutline} />}
-                  />
-                }
+      </div>
+    </div>
+  );
+}
+
+export function ActionsColumn(props: NameProps) {
+  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal, canManageTeamProfile = false } = props;
+  const [editingProfile, setEditingProfile] = useState(false);
+  const { t } = useTranslation();
+  const id = rowData.member.id;
+  return (
+    <div className="flex w-8 justify-end">
+      {!(isAdmin || id === currentUser?.id || canManageTeamProfile) ? null : (
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label={t("aria_labels.common.more_actions")}
+                icon={<Icon icon={MoreHorizontalOutline} />}
               />
-            </div>
-            <MenuContent side="bottom" align="end">
+            }
+          />
+          <MenuContent side="bottom" align="end">
+            {canManageTeamProfile && <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />}
+            {(isAdmin || id === currentUser?.id) && (
               <MenuItem
                 variant="danger"
                 icon={<Icon icon={UserMinusOutline} />}
-                label={rowData.member?.id === currentUser?.id ? t("leave") : t("remove")}
+                label={id === currentUser?.id ? t("leave") : t("remove")}
                 onClick={() => setRemoveMemberModal(rowData)}
               />
-            </MenuContent>
-          </Menu>
-        )}
-      </div>
+            )}
+          </MenuContent>
+        </Menu>
+      )}
+      {editingProfile && (
+        <MemberProfileDialog
+          slug={workspaceSlug.toString()}
+          userId={id}
+          open
+          onClose={() => setEditingProfile(false)}
+        />
+      )}
     </div>
   );
 }
@@ -114,17 +135,17 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
   const roleLabel = ROLE[rowData.original_role ?? EUserPermissions.GUEST];
   const isCurrentUser = currentUser?.id === rowData.member.id;
   const isRowDataWorkspaceAdmin = [EUserPermissions.ADMIN].includes(
-    Number(getWorkspaceMemberDetails(rowData.member.id)?.role) ?? EUserPermissions.GUEST
+    Number(getWorkspaceMemberDetails(rowData.member.id)?.role ?? EUserPermissions.GUEST)
   );
   const isCurrentUserWorkspaceAdmin = currentUser
     ? [EUserPermissions.ADMIN].includes(
-        Number(getWorkspaceMemberDetails(currentUser.id)?.role) ?? EUserPermissions.GUEST
+        Number(getWorkspaceMemberDetails(currentUser.id)?.role ?? EUserPermissions.GUEST)
       )
     : false;
   const currentProjectRole = getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug, projectId);
 
   const isCurrentUserProjectAdmin = currentProjectRole
-    ? ![EUserPermissions.MEMBER, EUserPermissions.GUEST].includes(Number(currentProjectRole) ?? EUserPermissions.GUEST)
+    ? ![EUserPermissions.MEMBER, EUserPermissions.GUEST].includes(Number(currentProjectRole))
     : false;
 
   // logic
@@ -156,7 +177,7 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
               ([key, label]) => ({ key, label })
             );
             return (
-              <div className="w-32">
+              <div className="w-24">
                 <Select<TRoleOption>
                   getValues={() => roleOptions}
                   value={roleOptions.find((option) => option.key === String(rowData.original_role)) ?? null}
@@ -196,7 +217,7 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
           }}
         />
       ) : (
-        <div className="flex w-32">
+        <div className="flex w-24">
           <span>{roleLabel}</span>
         </div>
       )}

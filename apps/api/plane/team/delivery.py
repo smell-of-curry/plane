@@ -72,7 +72,7 @@ EMAIL_BUTTON = {
     "direct": "Open message",
     "mention": "Open Team",
     "assignment": "Open work item",
-    "qa": "Open work item",
+    "qa": "Open checklist",
     "review": "Open work item",
     "question": "View question",
     "asset": "View request",
@@ -357,7 +357,7 @@ def _deliver_digests():
             logger.warning("team digest lock unavailable")
             continue
         alerts = list(
-            Alert.objects.select_related("workspace", "message", "message__room")
+            Alert.objects.select_related("workspace", "message", "message__room", "project", "issue")
             .filter(
                 workspace_id=workspace_id,
                 recipient_id=recipient_id,
@@ -451,6 +451,8 @@ def _snapshot(alert, profile):
     if alert.issue_id:
         data["issue_id"] = str(alert.issue_id)
     kind = alert.kind
+    if kind == "qa":
+        data["kind"] = "qa"
     workspace_name = alert.workspace.name if alert.workspace_id else ""
     return {
         "id": alert.id,
@@ -468,10 +470,32 @@ def _snapshot(alert, profile):
     }
 
 
+def _cached_related(alert, name):
+    cache = getattr(alert._state, "fields_cache", None) or {}
+    if name in cache:
+        return cache[name]
+    return None
+
+
+def _qa_checklist_path(alert):
+    if alert.kind != "qa" or not alert.project_id or not alert.issue_id:
+        return None
+    project = _cached_related(alert, "project")
+    issue = _cached_related(alert, "issue")
+    identifier = getattr(project, "identifier", None) if project is not None else None
+    sequence_id = getattr(issue, "sequence_id", None) if issue is not None else None
+    if not identifier or not sequence_id:
+        return None
+    return f"/browse/{identifier}-{sequence_id}/#qa"
+
+
 def _url(alert, origin):
     slug = alert.workspace.slug
     path = "/people/"
-    if alert.kind in ISSUE_KINDS and alert.project_id and alert.issue_id:
+    qa_path = _qa_checklist_path(alert)
+    if qa_path:
+        path = qa_path
+    elif alert.kind in ISSUE_KINDS and alert.project_id and alert.issue_id:
         path = f"/projects/{alert.project_id}/issues/{alert.issue_id}/"
     elif alert.message_id and alert.message and alert.message.room_id:
         path = f"/people/{alert.message.room_id}/?message={alert.message_id}"

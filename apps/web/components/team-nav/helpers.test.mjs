@@ -13,6 +13,7 @@ import {
   hiddenSidebarRooms,
   moveRow,
   sidebarRows,
+  sidebarReorder,
   sidebarSectionUnread,
   outstandingRequests,
   peopleHref,
@@ -130,6 +131,55 @@ test("hidden sidebar rooms stay out of rows while visible order is preserved", (
   };
   assert.equal(sidebarSectionUnread(withHiddenUnread, "groups"), 4);
   assert.deepEqual([...hiddenSidebarRooms(sample.sidebar)], ["g1"]);
+});
+
+test("single-workspace People shows pinned group conversations without changing Groups directory filtering", () => {
+  const index = {
+    me: "me",
+    people: [],
+    sidebar: { hidden: [], groups: [], people: [], pins: [] },
+    rooms: [
+      { ...rooms[0], id: "group-pinned", pinned: true },
+      { ...rooms[0], id: "group-unpinned", pinned: false },
+    ],
+  };
+  assert.deepEqual(
+    sidebarRows(index, "people", true).map((row) => row.id),
+    ["group-pinned"]
+  );
+  assert.deepEqual(sidebarRows(index, "people", false), []);
+  assert.deepEqual(
+    directoryRooms(index.rooms, new Set(), "Groups", true).map((room) => room.id),
+    ["group-pinned", "group-unpinned"]
+  );
+});
+
+test("pinned groups precede people without taking recent slots or mixing saved orders", () => {
+  const index = {
+    me: "me",
+    people: Array.from({ length: 8 }, (_, i) => ({ id: "person" + i, name: "Person " + i, automated: false })),
+    sidebar: {
+      hidden: ["hidden"],
+      groups: ["b", "hidden", "a"],
+      people: ["person7", "person6"],
+      pins: ["person6"],
+    },
+    rooms: ["a", "b", "hidden"].map((id) => ({ kind: "group", members: [], name: id, id, pinned: true })),
+  };
+  const rows = sidebarRows(index, "people", true);
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    ["b", "a", "person6", "person7", "person0", "person1", "person2"]
+  );
+  const reordered = sidebarReorder(moveRow(rows, 1, 0), index.sidebar, "people", true);
+  assert.deepEqual(reordered, {
+    groups: ["a", "b", "hidden"],
+    people: ["person6", "person7", "person0", "person1", "person2"],
+  });
+  assert.deepEqual(
+    sidebarRows({ ...index, sidebar: { ...index.sidebar, ...reordered } }, "people", true).map((row) => row.id),
+    ["a", "b", "person6", "person7", "person0", "person1", "person2"]
+  );
 });
 
 test("sidebar splits people and groups and keeps unread rooms", () => {

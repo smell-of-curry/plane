@@ -25,6 +25,8 @@ import {
   moveRow,
   peopleHref,
   peopleUserHref,
+  sidebarReorder,
+  sidebarRowIsGroup,
   sidebarRows,
   sidebarSectionUnread,
   visibleSections,
@@ -46,6 +48,7 @@ type SidebarContactRowProps = {
   kind: "people" | "groups";
   item: SidebarRow;
   person?: TTeamIndex["people"][number];
+  faces: TTeamIndex["people"];
   index: number;
   rows: SidebarRow[];
   path: string;
@@ -58,6 +61,7 @@ function SidebarContactRow({
   kind,
   item,
   person,
+  faces,
   index: i,
   rows,
   path,
@@ -101,19 +105,42 @@ function SidebarContactRow({
           if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
           event.preventDefault();
           const to = i + (event.key === "ArrowDown" ? 1 : -1);
-          if (rows[to]?.pinned === pinned) reorder(moveRow(rows, i, to));
+          if (rows[to]?.pinned === pinned && sidebarRowIsGroup(rows[to]) === sidebarRowIsGroup(item))
+            reorder(moveRow(rows, i, to));
         }}
       >
-        {people ? (
+        {people && !showRoomOptions ? (
           <Avatar size="sm" src={getFileURL(avatar ?? "")} alt="" fallback={label[0]?.toUpperCase()} />
+        ) : faces.length === 2 ? (
+          <span aria-hidden className="relative size-6 shrink-0">
+            {faces.map((face, position) => (
+              <span
+                key={face.id}
+                className={cn("absolute rounded-full bg-layer-1 p-px", position ? "right-0 bottom-0" : "left-0 top-0")}
+              >
+                <Avatar
+                  size="xs"
+                  src={getFileURL(face.avatar ?? "")}
+                  alt=""
+                  fallback={face.name.slice(0, 1).toUpperCase()}
+                />
+              </span>
+            ))}
+          </span>
         ) : (
-          <ChatOutline className="size-4 shrink-0 group-focus-within/contact:opacity-0 group-hover/contact:opacity-0 [@media(pointer:coarse)]:opacity-0" />
+          <ChatOutline className="size-4 shrink-0" />
         )}
         <span className="min-w-0 flex-1 truncate">{label}</span>
         {person?.automated && <AgentStatus person={person} compact />}
         <UnreadBadge count={room && !room.muted ? room.unread : 0} />
       </Link>
-      <PinButton slug={slug} name={label} roomId={room?.id} personId={people ? id : undefined} pinned={pinned} />
+      <PinButton
+        slug={slug}
+        name={label}
+        roomId={room?.id}
+        personId={people && !room ? id : undefined}
+        pinned={pinned}
+      />
       {showRoomOptions && <RoomOptions slug={slug} name={label} room={room} parentRef={rowRef} />}
     </div>
   );
@@ -123,18 +150,14 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
   const path = usePathname();
   const { storedValue: open, setValue: setOpen } = useLocalStorage<boolean>(`is_team_${kind}_open`, true);
   const people = kind === "people";
-  const rows = sidebarRows(index, kind);
+  const rows = sidebarRows(index, kind, !!singleWorkspaceSlug);
   const groupUnread = people && singleWorkspaceSlug ? sidebarSectionUnread(index, "groups") : 0;
   const count = sidebarSectionUnread(index, kind) + groupUnread;
   const contacts = people ? new Map(index.people.map((person) => [person.id, person])) : null;
   const directory = peopleHref(slug);
   const reorder = (items: SidebarRow[]) => {
     if (items === rows) return;
-    const next = items.map((item) => item.id);
-    const saved = index.sidebar?.[kind] ?? [];
-    const visible = new Set(next);
-    const retained = saved.filter((id) => !visible.has(id));
-    void saveOrder(slug, { [kind]: [...next, ...retained].slice(0, 500) });
+    void saveOrder(slug, sidebarReorder(items, index.sidebar, kind, !!singleWorkspaceSlug));
   };
   return (
     <Collapsible
@@ -159,6 +182,14 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
               kind={kind}
               item={item}
               person={contacts?.get(item.id)}
+              faces={
+                sidebarRowIsGroup(item) && contacts
+                  ? (item.room?.members ?? [])
+                      .filter((id) => id !== index.me && contacts.has(id))
+                      .slice(0, 2)
+                      .flatMap((id) => contacts.get(id) ?? [])
+                  : []
+              }
               index={i}
               rows={rows}
               path={path}
@@ -174,6 +205,26 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
             className="px-3 py-1.5 text-body-xs-regular text-tertiary hover:text-primary"
           >
             {people ? "Find a teammate" : "Find a group"}
+          </Link>
+        )}
+        {people && index.people.some((person) => person.automated) && (
+          <Link
+            href={directory + "?directory=agents"}
+            onClick={onNavigate}
+            className="flex h-8 items-center gap-2 rounded-md px-3 text-body-sm-medium text-secondary hover:bg-layer-1-hover"
+          >
+            <span aria-hidden className="grid size-4 shrink-0 place-items-center">
+              <span className="size-2 rounded-full border-2 border-current" />
+            </span>
+            Agent activity
+            <UnreadBadge
+              count={
+                index.people.filter(
+                  (person) =>
+                    person.automated && !person.paused && person.work?.some((task) => task.status === "running")
+                ).length
+              }
+            />
           </Link>
         )}
         {people && (

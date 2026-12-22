@@ -36,8 +36,17 @@ export function progress(checks: Pick<TestCase, "status">[]) {
 }
 
 export function queue(items: QueueItem[]) {
-  const claimed = items.filter((row) => row.available && row.mine);
-  return claimed.concat(items.filter((row) => row.available && !row.mine && row.open_checks));
+  const answer = items.filter((row) => row.available && row.needs_answer);
+  const claimed = items.filter((row) => row.available && !row.needs_answer && row.mine);
+  const open = items.filter((row) => row.available && !row.needs_answer && !row.mine && row.open_checks);
+  return answer.concat(claimed, open);
+}
+
+export function queueAction(row: QueueItem) {
+  if (!row.available) return row.paused ? "Paused" : "Preview is not ready";
+  if (row.needs_answer) return "Answer a question";
+  if (row.mine) return `${row.mine} in progress`;
+  return `${row.open_checks} available`;
 }
 
 export function selectable(status: TestStatus) {

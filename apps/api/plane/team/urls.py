@@ -5,8 +5,11 @@
 from django.urls import path
 from . import feed, messages, rooms
 from .inspection import AgentActivityView
+from .mobile import MobileAndroidView, MobileAppsView
 
 urlpatterns = [
+    path("mobile/", MobileAppsView.as_view()),
+    path("mobile/android/", MobileAndroidView.as_view()),
     path("index/", rooms.IndexView.as_view()),
     path("stream/", rooms.StreamView.as_view()),
     path("profile/", feed.ProfileView.as_view()),

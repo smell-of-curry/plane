@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { useState } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { Controller, useForm } from "react-hook-form";
@@ -25,6 +26,7 @@ import { getFileURL } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
+import { MemberProfileDialog } from "@/components/team/member-profile-dialog";
 
 export interface RowData {
   member: IWorkspaceMember;
@@ -38,6 +40,7 @@ type NameProps = {
   isAdmin: boolean;
   currentUser: IUser | undefined;
   setRemoveMemberModal: (rowData: RowData) => void;
+  canManageTeamProfile?: boolean;
 };
 
 type TRoleOption = { key: EUserPermissions; label: string };
@@ -53,16 +56,14 @@ type AccountTypeProps = {
 };
 
 export function NameColumn(props: NameProps) {
-  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal } = props;
-  // plane hooks
-  const { t } = useTranslation();
+  const { rowData, workspaceSlug } = props;
   // derived values
   const { avatar_url, display_name, email, first_name, id, last_name } = rowData.member;
   const isSuspended = rowData.is_active === false;
 
   return (
     <div className="group relative">
-      <div className="flex w-72 items-center justify-between gap-x-4 gap-y-2">
+      <div className="flex w-40 items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-2 overflow-hidden">
           {isSuspended ? (
             <span className="flex shrink-0 rounded-full bg-layer-1">
@@ -73,35 +74,54 @@ export function NameColumn(props: NameProps) {
               <Avatar size="sm" src={getFileURL(avatar_url ?? "")} alt={display_name || email} />
             </Link>
           )}
-          <span className="truncate">
-            {first_name} {last_name}
+          <span className="truncate" title={[first_name, last_name].filter(Boolean).join(" ") || display_name}>
+            {[first_name, last_name].filter(Boolean).join(" ") || display_name}
           </span>
         </div>
-
-        {!isSuspended && (isAdmin || id === currentUser?.id) && (
-          <div className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100">
-            <Menu>
-              <MenuTrigger
-                render={
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t("aria_labels.common.more_actions")}
-                    icon={<Icon icon={MoreHorizontalOutline} />}
-                  />
-                }
-              />
-              <MenuContent side="bottom" align="end">
-                <MenuItem
-                  icon={<Icon icon={DeleteOutline} />}
-                  label={id === currentUser?.id ? t("leave") : t("remove")}
-                  onClick={() => setRemoveMemberModal(rowData)}
-                />
-              </MenuContent>
-            </Menu>
-          </div>
-        )}
       </div>
+    </div>
+  );
+}
+
+export function ActionsColumn(props: NameProps) {
+  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal, canManageTeamProfile = false } = props;
+  const [editingProfile, setEditingProfile] = useState(false);
+  const { t } = useTranslation();
+  const id = rowData.member.id;
+  return (
+    <div className="flex w-8 justify-end">
+      {!rowData.is_active || (!(isAdmin || id === currentUser?.id) && !canManageTeamProfile) ? null : (
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label={t("aria_labels.common.more_actions")}
+                icon={<Icon icon={MoreHorizontalOutline} />}
+              />
+            }
+          />
+          <MenuContent side="bottom" align="end">
+            {canManageTeamProfile && <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />}
+            {(isAdmin || id === currentUser?.id) && (
+              <MenuItem
+                icon={<Icon icon={DeleteOutline} />}
+                label={id === currentUser?.id ? t("leave") : t("remove")}
+                onClick={() => setRemoveMemberModal(rowData)}
+              />
+            )}
+          </MenuContent>
+        </Menu>
+      )}
+      {editingProfile && (
+        <MemberProfileDialog
+          slug={workspaceSlug.toString()}
+          userId={id}
+          open
+          onClose={() => setEditingProfile(false)}
+        />
+      )}
     </div>
   );
 }
@@ -127,11 +147,11 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
   return (
     <>
       {isSuspended ? (
-        <div className="flex w-32">
+        <div className="flex w-24">
           <Badge variant="neutral" size="sm" label="Suspended" />
         </div>
       ) : isRoleNonEditable ? (
-        <div className="flex w-32">
+        <div className="flex w-24">
           <span>{ROLE[rowData.role]}</span>
         </div>
       ) : (
@@ -140,7 +160,7 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
           control={control}
           rules={{ required: "Role is required." }}
           render={() => (
-            <div className="w-32">
+            <div className="w-24">
               <Select<TRoleOption>
                 value={ROLE_OPTIONS.find((role) => role.key === rowData.role) ?? null}
                 onChange={(val) => {

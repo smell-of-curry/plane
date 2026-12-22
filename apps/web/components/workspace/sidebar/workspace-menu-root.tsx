@@ -8,14 +8,13 @@ import { useState, useEffect } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 // icons
-import { ChevronDownOutline, LogOutOutline, MailsOutline, PlusCircleOutline } from "@makeplane/propel/icons";
+import { ChevronDownOutline, MailsOutline, PlusCircleOutline } from "@makeplane/propel/icons";
 // plane imports
 import { Icon } from "@makeplane/propel/components/icon";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@makeplane/propel/components/menu";
 import { ScrollArea } from "@makeplane/propel/components/scroll-area";
 import { WorkspaceAvatar } from "@makeplane/propel/components/workspace-avatar";
 import { useTranslation } from "@plane/i18n";
-import { setToast } from "@plane/blocks/toast";
 import type { IWorkspace } from "@plane/types";
 import { Loader } from "@plane/blocks/skeleton";
 import { orderWorkspacesList, getFileURL, singleWorkspaceSlug } from "@plane/utils";
@@ -24,7 +23,7 @@ import { Tooltip } from "@makeplane/propel/components/tooltip";
 // hooks
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { useWorkspace } from "@/hooks/store/use-workspace";
-import { useUser, useUserProfile } from "@/hooks/store/user";
+import { useUserProfile } from "@/hooks/store/user";
 import { useInstance } from "@/hooks/store/use-instance";
 // components
 import SidebarDropdownItem from "./dropdown-item";
@@ -33,7 +32,6 @@ export const WorkspaceMenuRoot = observer(function WorkspaceMenuRoot() {
   // store hooks
   const { toggleSidebar, toggleAnySidebarDropdown } = useAppTheme();
   const { config } = useInstance();
-  const { signOut } = useUser();
   const { updateUserProfile } = useUserProfile();
   const { currentWorkspace: activeWorkspace, workspaces } = useWorkspace();
   // derived values
@@ -44,16 +42,6 @@ export const WorkspaceMenuRoot = observer(function WorkspaceMenuRoot() {
   const [isWorkspaceMenuOpen, setIsWorkspaceMenuOpen] = useState(false);
 
   const handleWorkspaceNavigation = (workspace: IWorkspace) => updateUserProfile({ last_workspace_id: workspace?.id });
-
-  const handleSignOut = async () => {
-    await signOut().catch(() =>
-      setToast({
-        type: "error",
-        title: t("auth.sign_out.toast.error.title"),
-        message: t("auth.sign_out.toast.error.message"),
-      })
-    );
-  };
 
   const handleClose = () => setIsWorkspaceMenuOpen(false);
 
@@ -137,13 +125,6 @@ export const WorkspaceMenuRoot = observer(function WorkspaceMenuRoot() {
                 <MenuSeparator />
               </>
             )}
-            <MenuItem
-              variant="danger"
-              render={<div className="min-h-8" />}
-              icon={<Icon icon={LogOutOutline} />}
-              label={t("sign_out")}
-              onClick={() => void handleSignOut()}
-            />
           </div>
         </MenuContent>
       </Menu>

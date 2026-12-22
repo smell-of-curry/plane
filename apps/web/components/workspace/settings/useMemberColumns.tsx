@@ -11,7 +11,7 @@ import { useTranslation } from "@plane/i18n";
 import { renderFormattedDate } from "@plane/utils";
 import { MemberHeaderColumn } from "@/components/project/member-header-column";
 import type { RowData } from "@/components/workspace/settings/member-columns";
-import { AccountTypeColumn, NameColumn } from "@/components/workspace/settings/member-columns";
+import { AccountTypeColumn, ActionsColumn, NameColumn } from "@/components/workspace/settings/member-columns";
 import { MemberTeamRole, useMemberTeamRoles } from "@/components/team/member-role";
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
@@ -61,34 +61,9 @@ export const useMemberColumns = () => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
+          canManageTeamProfile={isAdmin && teamRoles.get(rowData.member.id)?.human === true}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
-        />
-      ),
-    },
-
-    {
-      key: "Display name",
-      content: t("workspace_settings.settings.members.details.display_name"),
-      tdRender: (rowData: RowData) => <div className="w-32 truncate">{rowData.member.display_name}</div>,
-      thRender: () => (
-        <MemberHeaderColumn
-          property="display_name"
-          displayFilters={filters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
-        />
-      ),
-    },
-
-    {
-      key: "Email address",
-      content: t("workspace_settings.settings.members.details.email_address"),
-      tdRender: (rowData: RowData) => <div className="w-48 truncate">{rowData.member.email}</div>,
-      thRender: () => (
-        <MemberHeaderColumn
-          property="email"
-          displayFilters={filters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
         />
       ),
     },
@@ -106,8 +81,54 @@ export const useMemberColumns = () => {
       tdRender: (rowData: RowData) => (
         <div>
           <AccountTypeColumn rowData={rowData} workspaceSlug={workspaceSlug} />
-          {!isSuspended(rowData) && <MemberTeamRole label={teamRoles.get(rowData.member.id)} />}
         </div>
+      ),
+    },
+    {
+      key: "Team role",
+      content: "Team role",
+      tdRender: (rowData: RowData) =>
+        !isSuspended(rowData) && (
+          <MemberTeamRole
+            label={teamRoles.get(rowData.member.id)?.label}
+            slug={workspaceSlug.toString()}
+            userId={rowData.member.id}
+            editable={isAdmin && teamRoles.get(rowData.member.id)?.human === true}
+          />
+        ),
+    },
+
+    {
+      key: "Display name",
+      content: t("workspace_settings.settings.members.details.display_name"),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.display_name} className="w-28 truncate">
+          {rowData.member.display_name}
+        </div>
+      ),
+      thRender: () => (
+        <MemberHeaderColumn
+          property="display_name"
+          displayFilters={filters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+    },
+
+    {
+      key: "Email address",
+      content: t("workspace_settings.settings.members.details.email_address"),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.email} className="w-40 truncate">
+          {rowData.member.email}
+        </div>
+      ),
+      thRender: () => (
+        <MemberHeaderColumn
+          property="email"
+          displayFilters={filters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
       ),
     },
 
@@ -132,6 +153,21 @@ export const useMemberColumns = () => {
           property="joining_date"
           displayFilters={filters}
           handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+    },
+    {
+      key: "More actions",
+      pinned: "end" as const,
+      content: "",
+      tdRender: (rowData: RowData) => (
+        <ActionsColumn
+          rowData={rowData}
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          canManageTeamProfile={isAdmin && teamRoles.get(rowData.member.id)?.human === true}
+          currentUser={currentUser}
+          setRemoveMemberModal={setRemoveMemberModal}
         />
       ),
     },

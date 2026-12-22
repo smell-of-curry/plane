@@ -21,6 +21,7 @@ import { filterPeople, myOpenRequests, personName, roomContextLabel, roomDisplay
 import type { TeamIndex, TeamPerson, TeamProject, TeamRoom } from "./types";
 
 type SidebarProps = {
+  initialTab?: SidebarTab;
   workspaceSlug: string;
   index: TeamIndex;
   onSelectRoom: (room: TeamRoom) => void;
@@ -34,7 +35,7 @@ type SidebarProps = {
 type SidebarTab = "All" | "Groups" | "Agents" | "Hidden";
 
 const sidebarHeading = "px-2 pt-3 pb-1 text-body-xs-semibold text-tertiary";
-const sidebarRow = "flex min-w-0 items-center gap-1 rounded-md pr-2 hover:bg-layer-1-hover";
+const sidebarRow = "group/contact flex min-w-0 items-center gap-1 rounded-md pr-2 hover:bg-layer-1-hover";
 const sidebarOpenRow =
   "flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent-strong";
 
@@ -262,6 +263,7 @@ function SidebarProjectRow(props: SidebarProjectRowProps) {
 export function TeamSidebar(props: SidebarProps) {
   const {
     workspaceSlug,
+    initialTab = "All",
     index,
     onSelectRoom,
     onSelectPerson,
@@ -271,7 +273,7 @@ export function TeamSidebar(props: SidebarProps) {
     onOpenSettings,
   } = props;
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<SidebarTab>("All");
+  const [tab, setTab] = useState<SidebarTab>(initialTab);
   const directory = useTeamSidebarDirectory(index, query, tab);
 
   return (
