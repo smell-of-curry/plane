@@ -95,13 +95,30 @@ def test_planner_routing_is_idempotent_and_explicit_answer_closes_request(qa, mo
     qa.module.save()
     coordinate(build.pk)
     assert Request.objects.filter(issue=qa.issue).count() == 1
-    assert build.records.filter(action="Asked project lead").count() == 1
+    record = build.records.get(action="Asked project lead")
+    shown = client.get(qa.path).data["build"]
+    assert shown["lead_asked_at"] == record.at
+    sent = next(row for row in shown["records"] if row["action"] == "Asked project lead")
+    assert not {"request_id", "question_digest"}.intersection(sent["details"])
+    assert str(question.id) not in str(shown) and "I need more time." not in str(shown)
     build.refresh_from_db()
     assert build.questions
     post(qa, "clarify", {"build_id": str(build.pk), "answer": "Use retail."}, client=client)
     question.refresh_from_db()
     assert question.resolved_at
     assert question.answer == ("I need more time." if responded else "Use retail.")
+    assert client.get(qa.path).data["build"]["lead_asked_at"] is None
+
+
+def test_replacing_the_question_removes_an_earlier_contact_time(qa, monkeypatch):
+    build = _question_build(qa, monkeypatch)
+    _coordinator(qa, build, monkeypatch)
+    qa.module.lead = qa.actor
+    qa.module.save()
+    coordinate(build.pk)
+    assert qa.client.get(qa.path).data["build"]["lead_asked_at"]
+    Build.objects.filter(pk=build.pk).update(questions="Which devices should QA use?")
+    assert qa.client.get(qa.path).data["build"]["lead_asked_at"] is None
 
 
 def test_paused_module_and_revoked_permissions_do_not_start_requests(qa, monkeypatch):
