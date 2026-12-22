@@ -20,6 +20,7 @@ type Props = {
   renderWidgetModals?: boolean;
   issueServiceType: TIssueServiceType;
   hideWidgets?: TWorkItemWidgets[];
+  reviewAbove?: boolean;
 };
 
 export function IssueDetailWidgets(props: Props) {
@@ -45,6 +46,7 @@ export function IssueDetailWidgets(props: Props) {
           hideWidgets={hideWidgets}
         />
         <IssueDetailWidgetCollapsibles
+          reviewAbove={props.reviewAbove}
           workspaceSlug={workspaceSlug}
           projectId={projectId}
           issueId={issueId}

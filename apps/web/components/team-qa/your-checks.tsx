@@ -24,18 +24,18 @@ export const YourQAChecks = observer(function YourQAChecks({ workspaceSlug }: { 
   const reviews = queue(data);
   if (!reviews.length) return null;
   return (
-    <section aria-label="Retail testing" className="space-y-2">
-      <h3 className="text-body-md-medium text-primary">Retail testing</h3>
+    <section aria-label="Game testing" className="space-y-2">
+      <h3 className="text-body-md-medium text-primary">Game testing</h3>
       <ul className="divide-y divide-subtle overflow-hidden rounded-lg border border-subtle bg-surface-1">
         {reviews.map((review) => (
           <li key={review.id}>
             <Link
               className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 hover:bg-surface-2"
-              to={itemPath(workspaceSlug, review.identifier)}
+              to={itemPath(workspaceSlug, review.identifier) + "#qa"}
             >
               <span className="min-w-0 text-body-sm-medium break-words text-primary">{review.name}</span>
               <span className="text-body-xs-regular text-secondary">
-                {review.mine ? `${review.mine} claimed by you` : `${review.open_checks} available`}
+                {review.mine ? `${review.mine} in progress` : `${review.open_checks} available`}
               </span>
             </Link>
           </li>

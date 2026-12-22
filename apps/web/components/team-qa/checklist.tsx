@@ -4,354 +4,271 @@
  * See the LICENSE file for details.
  */
 
-import { useState } from "react";
-import type { FormEvent } from "react";
+import { useId, useState } from "react";
+import { ChevronRightOutline, TickOutline } from "@makeplane/propel/icons";
+import { cn } from "@plane/utils";
 import { Link } from "@/app/compat/workspace-router";
 import { itemPath } from "@/components/team/helpers";
+import { CheckActions, EditCheck } from "./check-actions";
 import { History } from "./evidence";
-import {
-  ActionButton,
-  Choices,
-  EvidenceField,
-  Field,
-  formClass,
-  gridClass,
-  inputClass,
-  lineClass,
-  linkClass,
-} from "./fields";
-import { fileField, formFields, progress, selectable, stateLabels } from "./helpers";
-import type { Panel, TestCase } from "./types";
+import { ActionButton, lineClass, linkClass } from "./fields";
+import { canStart, checkDevices, expectedSteps, matchesCheck, ownsCheck, progress, stateLabels } from "./helpers";
+import type { Panel, TestCase, TestStatus } from "./types";
 
-type Mode = "passed" | "failed" | "blocked" | "exception" | "retest" | "late report";
-const titles: Record<Mode, string> = {
-  passed: "Record pass",
-  failed: "Record failure",
-  blocked: "Mark blocked",
-  exception: "Accept exception",
-  retest: "Request retest",
-  "late report": "Add historical evidence",
+type RowProps = {
+  panel: Panel;
+  item: TestCase;
+  number: number;
+  onStart?: () => void;
 };
 
-function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase; mode: Mode; close: () => void }) {
-  const { review, send, files, busy } = panel;
-  const client = mode === "passed" || mode === "failed";
-  const outcome = client || mode === "late report" || mode === "blocked";
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const fields = { ...formFields(form), check_id: item.id };
-    if (await send(mode, fields, fileField(form, "evidence_id"))) close();
-  };
+const statusColors: Record<TestStatus, string> = {
+  untested: "text-secondary",
+  retest: "text-warning-primary",
+  claimed: "text-accent-primary",
+  passed: "text-success-primary",
+  failed: "text-danger-primary",
+  blocked: "text-warning-primary",
+  exception: "text-secondary",
+};
+
+function CheckSteps({ panel, item }: Pick<RowProps, "panel" | "item">) {
+  const { expectation, evidence } = expectedSteps(item.expected);
+  const reason = ["failed", "blocked", "exception"].includes(item.status)
+    ? item.records.find((entry) => entry.action === item.status)?.details.actual
+    : null;
+  const requirements = [
+    item.pack === "fresh" && "Download a fresh resource pack.",
+    item.pack === "cached" && "Keep the resource pack you already have.",
+    item.save === "fresh" && "Start with a fresh save.",
+    item.save === "isolated copy" && "Use a separate copy of a save.",
+  ]
+    .filter(Boolean)
+    .join(" ");
   return (
-    <form onSubmit={submit} className={formClass}>
-      <h5 className="text-body-sm-medium text-primary">
-        {titles[mode]} · {panel.build.server}
-      </h5>
-      {outcome && (
-        <div className={gridClass}>
-          <Field title="Device">
-            <input className={inputClass} name="device" required={client} maxLength={150} placeholder={item.platform} />
-          </Field>
-          <Field title="Minecraft version">
-            <input className={inputClass} name="client_version" required={client} maxLength={60} />
-          </Field>
+    <dl className="max-w-prose space-y-3 whitespace-pre-wrap text-secondary">
+      {(requirements || item.setup) && (
+        <div>
+          <dt className="text-body-sm-medium text-primary">Before you start</dt>
+          <dd>{[requirements, item.setup].filter(Boolean).join(" ")}</dd>
         </div>
       )}
-      <Field title={outcome ? (mode === "passed" ? "Notes (optional)" : "What happened?") : "Reason for this decision"}>
-        <textarea className={inputClass} name="actual" required={mode !== "passed"} maxLength={3000} rows={3} />
-      </Field>
-      {outcome && (
-        <>
-          <Field title="Context (optional)">
-            <input
-              className={inputClass}
-              name="context"
-              placeholder="When it happened, steps to reproduce, other players"
-              maxLength={500}
-            />
-          </Field>
-          <EvidenceField files={files} />
-          <p className="text-body-xs-regular text-secondary">
-            Hide personal details in clips and screenshots. Uploaded files appear on this Review.
-          </p>
-        </>
-      )}
-      {mode === "failed" && (
-        <div className={gridClass}>
-          <Field title="Existing bug (optional)">
-            <input
-              className={inputClass}
-              name="bug_identifier"
-              placeholder={item.bug?.name ?? "Leave blank to create a bug"}
-              maxLength={80}
-            />
-          </Field>
-          {review.can_manage && !!review.targets.length && (
-            <Field title="Reopen work item">
-              <select className={inputClass} name="target_id">
-                <option value="">Match {item.target} automatically</option>
-                {review.targets.map((row) => (
-                  <option value={row.id} key={row.id}>
-                    {row.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          )}
+      <div>
+        <dt className="text-body-sm-medium text-primary">What to do</dt>
+        <dd>{item.action}</dd>
+      </div>
+      <div>
+        <dt className="text-body-sm-medium text-primary">What you should see</dt>
+        <dd>{expectation}</dd>
+      </div>
+      {evidence && (
+        <div>
+          <dt className="text-body-sm-medium text-primary">If it goes wrong</dt>
+          <dd>{evidence}</dd>
         </div>
       )}
-      {mode === "late report" && <p>Evidence stays with this build. Current coverage will stay unchanged.</p>}
-      <div className={lineClass}>
-        <ActionButton submit primary disabled={busy} label={titles[mode]} />
-        <ActionButton label="Cancel" disabled={busy} onClick={close} />
-      </div>
-    </form>
-  );
-}
-
-function EditCheck({ panel, item, close }: { panel: Panel; item?: TestCase; close: () => void }) {
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const spec = formFields(event.currentTarget);
-    if (await panel.send(item ? "revise" : "add", { check_id: item?.id, spec })) close();
-  };
-  return (
-    <form className={formClass} onSubmit={submit}>
-      <Field title="What to do">
-        <textarea name="action" className={inputClass} maxLength={1200} rows={2} defaultValue={item?.action} required />
-      </Field>
-      <Field title="Setup">
-        <textarea name="setup" className={inputClass} maxLength={1000} rows={2} defaultValue={item?.setup} />
-      </Field>
-      <Field title="Expected result">
-        <textarea
-          name="expected"
-          className={inputClass}
-          maxLength={1200}
-          rows={2}
-          defaultValue={item?.expected}
-          required
-        />
-      </Field>
-      <div className={gridClass}>
-        <Choices
-          label="Device"
-          name="platform"
-          options={["Any", "PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch"]}
-          value={item?.platform}
-        />
-        <Field title="Players needed">
-          <input
-            type="number"
-            className={inputClass}
-            name="players"
-            min={1}
-            max={8}
-            required
-            defaultValue={item?.players ?? 1}
-          />
-        </Field>
-        <Choices label="Resource pack" name="pack" options={["either", "fresh", "cached"]} value={item?.pack} />
-        <Choices label="Save" name="save" options={["either", "fresh", "isolated copy"]} value={item?.save} />
-        <Choices
-          label="Responsible step"
-          name="target"
-          options={["coding", "assets", "modeling", "res-integration", "planning", "investigation"]}
-          value={item?.target}
-        />
-      </div>
-      {item && <p>Editing creates a new check that requires retesting. Earlier results remain in history.</p>}
-      <div className={lineClass}>
-        <ActionButton label={item ? "Save revision" : "Add check"} primary submit disabled={panel.busy} />
-        <ActionButton label="Cancel" onClick={close} disabled={panel.busy} />
-      </div>
-    </form>
-  );
-}
-
-function CheckRow({ panel, item, retired = false }: { panel: Panel; item: TestCase; retired?: boolean }) {
-  const { build, review, send, busy } = panel;
-  const [mode, setMode] = useState<Mode | "edit" | null>(null);
-  const mine = item.status === "claimed" && item.tester_id === review.me;
-  const editable = !retired && !build.approved_at && !build.superseded_at;
-  const open = editable && build.available && review.can_test;
-  const claimable = !build.questions && selectable(item.status);
-  const claim = () => void send("claim", { check_id: item.id });
-  const toggle = (choice: Mode | "edit") => setMode(mode === choice ? null : choice);
-  const close = () => setMode(null);
-  const late = !retired && review.can_test && !!(build.superseded_at || build.approved_at);
-  const reason =
-    item.status === "failed" || item.status === "blocked" || item.status === "exception"
-      ? item.records.find((entry) => entry.action === item.status)?.details.actual
-      : null;
-  return (
-    <li className="space-y-2 py-3">
-      <div className="flex items-start gap-3">
-        <input
-          type="checkbox"
-          className="mt-0.5 size-4 shrink-0 cursor-pointer accent-current disabled:cursor-default"
-          checked={item.status === "passed"}
-          disabled={busy || !open || (!mine && !claimable)}
-          aria-label={`${mine ? "Record pass for" : claimable ? "Claim" : stateLabels[item.status]} ${item.action}`}
-          onChange={() => (mine ? toggle("passed") : claim())}
-        />
-        <div className="min-w-0 flex-1 space-y-1">
-          <div className={lineClass}>
-            <span className="text-body-xs-medium text-primary">{stateLabels[item.status]}</span>
-            {item.tester && <span className="text-body-xs-regular text-secondary">{item.tester}</span>}
-            {!item.tester && item.requested_tester && <span>Requested from {item.requested_tester}</span>}
-            {item.bug && (
+      {(typeof reason === "string" || item.bug) && (
+        <div>
+          <dt className="text-body-sm-medium text-primary">Last result</dt>
+          {typeof reason === "string" && <dd>{reason}</dd>}
+          {item.bug && (
+            <dd>
               <Link className={linkClass} to={itemPath(panel.workspaceSlug, item.bug.name)}>
                 {item.bug.name}
               </Link>
-            )}
-          </div>
-          <p className="text-body-sm-medium whitespace-pre-wrap text-primary">{item.action}</p>
-          <p className="text-body-xs-regular text-secondary">
-            {item.platform === "Any" ? "Any device" : item.platform} · {item.players}{" "}
-            {item.players === 1 ? "player" : "players"}
-            {item.pack !== "either" && ` · ${item.pack} pack`}
-            {item.save !== "either" && ` · ${item.save} save`}
-          </p>
-          {item.setup && (
-            <p className="whitespace-pre-wrap text-secondary">
-              <strong>Setup </strong>
-              {item.setup}
-            </p>
+            </dd>
           )}
-          <p className="whitespace-pre-wrap text-secondary">
-            <strong>Expect </strong>
-            {item.expected}
-          </p>
-          {typeof reason === "string" && <p className="whitespace-pre-wrap text-primary">{reason}</p>}
-          <History entries={item.records} />
         </div>
-      </div>
-      <div className={lineClass}>
-        {open && claimable && <ActionButton label="Claim" onClick={claim} primary disabled={busy} />}
-        {open && mine && (
-          <>
-            <ActionButton label="Pass" primary onClick={() => toggle("passed")} disabled={busy} />
-            <ActionButton label="Fail" onClick={() => toggle("failed")} disabled={busy} />
-            <ActionButton label="Blocked" onClick={() => toggle("blocked")} disabled={busy} />
-          </>
-        )}
-        {editable && item.status === "claimed" && (mine || review.can_manage) && review.can_test && (
-          <ActionButton
-            label="Release claim"
-            onClick={() => void send("release", { check_id: item.id })}
-            disabled={busy}
-          />
-        )}
-        {open && review.can_manage && (
-          <>
-            {!["claimed", "failed"].includes(item.status) && (
-              <ActionButton label="Edit" onClick={() => toggle("edit")} disabled={busy} />
-            )}
-            {!["passed", "exception"].includes(item.status) && (
-              <ActionButton label="Accept exception" onClick={() => toggle("exception")} disabled={busy} />
-            )}
-            {["passed", "blocked", "exception"].includes(item.status) && (
-              <ActionButton label="Retest" onClick={() => toggle("retest")} disabled={busy} />
-            )}
-          </>
-        )}
-        {late && <ActionButton label="Add historical evidence" onClick={() => toggle("late report")} disabled={busy} />}
-      </div>
-      {open && mode === "edit" && review.can_manage && <EditCheck panel={panel} item={item} close={close} />}
-      {mode && mode !== "edit" && (mode === "late report" ? late : open) && (
-        <ResultForm key={mode} panel={panel} item={item} mode={mode} close={close} />
       )}
+    </dl>
+  );
+}
+
+function CheckRow({ panel, item, number, onStart }: RowProps) {
+  const mine = ownsCheck(item, panel.review.me) && !!onStart && !panel.build.superseded_at && !panel.build.approved_at;
+  const [expanded, setExpanded] = useState(mine);
+  const id = useId();
+  const assignee =
+    (!mine && item.tester) || (!item.tester && item.requested_tester && `Requested from ${item.requested_tester}`);
+  return (
+    <li className="min-w-0">
+      <button
+        type="button"
+        aria-expanded={expanded}
+        aria-controls={id}
+        onClick={() => setExpanded((open) => !open)}
+        className={cn(
+          "flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left hover:bg-surface-2 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent-strong",
+          expanded && "bg-surface-2"
+        )}
+      >
+        <span
+          aria-hidden
+          className={cn(
+            "grid size-6 shrink-0 place-items-center rounded-full bg-layer-2 text-body-xs-medium tabular-nums text-secondary",
+            item.status === "passed" && "bg-success-subtle text-success-primary",
+            mine && "bg-accent-primary/10 text-accent-primary"
+          )}
+        >
+          {item.status === "passed" ? <TickOutline className="size-4" /> : number}
+        </span>
+        <span className="min-w-0 flex-1 space-y-1 wrap-anywhere">
+          <span className="block text-body-sm-medium whitespace-pre-wrap text-primary">{item.action}</span>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body-xs-regular text-secondary">
+            <span>
+              {item.platform === "Any" ? "Any device" : item.platform} · {item.players}{" "}
+              {item.players === 1 ? "player" : "players"}
+            </span>
+            <span className={cn("text-body-xs-medium", statusColors[item.status])}>
+              {mine ? "Yours" : stateLabels[item.status]}
+            </span>
+            {assignee && <span>{assignee}</span>}
+          </span>
+        </span>
+        <ChevronRightOutline aria-hidden className={cn("size-4 shrink-0 text-secondary", expanded && "rotate-90")} />
+      </button>
+      <div id={id} hidden={!expanded} className="min-w-0 space-y-3 p-3 wrap-anywhere sm:pl-12">
+        <CheckSteps item={item} panel={panel} />
+        {onStart && <CheckActions panel={panel} item={item} onStart={onStart} />}
+        <History entries={item.records} />
+      </div>
     </li>
   );
 }
 
-export function Checklist({ panel }: { panel: Panel }) {
-  const { build, review, busy, send } = panel;
+const filterClass =
+  "min-w-0 max-w-full cursor-pointer rounded-md border border-subtle bg-surface-1 px-2 py-1.5 text-body-xs-medium text-primary";
+
+function ManageChecks({ panel, ready }: { panel: Panel; ready: boolean }) {
+  const { review, build, busy, send } = panel;
   const [adding, setAdding] = useState(false);
-  const [filter, setFilter] = useState("all");
-  const { passed, excepted, ready } = progress(build.checks);
+  if (
+    !review.can_manage ||
+    !review.can_test ||
+    !review.tracking ||
+    review.paused ||
+    !build.available ||
+    build.approved_at ||
+    build.superseded_at
+  )
+    return null;
+  if (adding) return <EditCheck panel={panel} close={() => setAdding(false)} />;
   const resPending = build.prs.some((pr) => pr.role === "res" && pr.ci !== "success");
-  const canManage = review.can_manage && build.available && !build.approved_at && !build.superseded_at;
-  const rows = build.checks.filter(
-    (row) =>
-      filter === "all" ||
-      (filter === "mine" && row.status === "claimed" && row.tester_id === review.me) ||
-      (filter === "available" && selectable(row.status)) ||
-      (filter === "attention" && ["failed", "blocked", "retest"].includes(row.status))
-  );
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-body-sm-medium text-primary">
-          Retail clients · {passed} of {build.checks.length} passed{excepted > 0 && ` · ${excepted} exceptions`}
-        </p>
-        {!!build.checks.length && (
-          <select
-            aria-label="Filter retail checks"
-            className="rounded-md border border-subtle bg-surface-1 p-1"
-            value={filter}
-            onChange={(event) => setFilter(event.target.value)}
-          >
-            <option value="all">All checks</option>
-            <option value="mine">Claimed by me</option>
-            <option value="available">Available</option>
-            <option value="attention">Needs attention</option>
-          </select>
-        )}
-      </div>
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-body-xs-regular text-secondary">
-        {Object.entries(stateLabels).map(([status, label]) => {
-          const count = review.summary[status as TestCase["status"]];
-          return count ? (
-            <span key={status}>
-              {label} {count}
-            </span>
-          ) : null;
-        })}
-      </div>
-      {!build.checks.length && (
-        <p className="py-2 text-secondary">
-          {build.prepared_at
-            ? "A lead needs to add the missing checks."
-            : "Waiting for the QA checklist. A lead can add checks manually."}
-        </p>
+    <div className={lineClass}>
+      <ActionButton label="Add check" onClick={() => setAdding(true)} disabled={busy} />
+      {ready && !build.questions && (
+        <ActionButton
+          label="Approve testing"
+          primary
+          onClick={() => void send("approve")}
+          disabled={busy || resPending}
+        />
       )}
-      {!!build.checks.length && !rows.length && <p className="py-2 text-secondary">No checks match this filter.</p>}
-      <ul className="divide-y divide-subtle">
-        {rows.map((item) => (
-          <CheckRow panel={panel} item={item} key={`${item.id}:${item.status}:${item.tester_id}`} />
-        ))}
-      </ul>
-      {canManage && (
-        <div className="space-y-2">
-          {adding ? (
-            <EditCheck panel={panel} close={() => setAdding(false)} />
+      {ready && resPending && <p>Approval needs a successful resource pack build.</p>}
+    </div>
+  );
+}
+
+export function Checklist({ panel }: { panel: Panel }) {
+  const { build, review } = panel;
+  const [filter, setFilter] = useState("all");
+  const [device, setDevice] = useState("");
+  const { ready, passed } = progress(build.checks);
+  const devices = checkDevices(build.checks);
+  const selected = devices.includes(device) ? device : "";
+  const available = canStart(review, build);
+  const rows = build.checks
+    .map((item, index) => ({ item, number: index + 1 }))
+    .filter(({ item }) => matchesCheck(item, filter, selected, review.me, available));
+  const reset = () => {
+    setDevice("");
+    setFilter("all");
+  };
+  return (
+    <div className="min-w-0 space-y-3">
+      {build.checks.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h4 className="text-body-md-medium text-primary">What to test</h4>
+            <div className={lineClass}>
+              {devices.length > 0 && (
+                <select
+                  aria-label="Filter by device"
+                  className={filterClass}
+                  value={selected}
+                  disabled={panel.busy}
+                  onChange={(event) => setDevice(event.target.value)}
+                >
+                  <option value="">All devices</option>
+                  {devices.map((platform) => (
+                    <option key={platform} value={platform}>
+                      {platform}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <select
+                aria-label="Filter checks"
+                className={filterClass}
+                value={filter}
+                disabled={panel.busy}
+                onChange={(event) => setFilter(event.target.value)}
+              >
+                <option value="all">All checks</option>
+                <option value="mine">My checks</option>
+                <option value="available">Ready to start</option>
+                <option value="attention">Needs attention</option>
+                <option value="passed">Passed</option>
+              </select>
+            </div>
+          </div>
+          <div
+            className="h-1 overflow-hidden rounded-full bg-layer-2"
+            role="progressbar"
+            aria-label="Checks passed"
+            aria-valuenow={passed}
+            aria-valuemin={0}
+            aria-valuemax={build.checks.length}
+          >
+            <div
+              className="h-full rounded-full bg-success-primary"
+              style={{ width: `${(passed / build.checks.length) * 100}%` }}
+            />
+          </div>
+          {rows.length > 0 ? (
+            <ol className="divide-y divide-subtle overflow-hidden rounded-lg border border-subtle">
+              {rows.map(({ item, number }) => (
+                <CheckRow
+                  panel={panel}
+                  item={item}
+                  number={number}
+                  key={`${item.id}:${item.status}:${item.tester_id}`}
+                  onStart={() => {
+                    if (filter !== "all") setFilter("mine");
+                  }}
+                />
+              ))}
+            </ol>
           ) : (
             <div className={lineClass}>
-              <ActionButton label="Add check" onClick={() => setAdding(true)} disabled={busy} />
-              {ready && !build.questions && (
-                <ActionButton
-                  label="Approve retail QA"
-                  primary
-                  onClick={() => void send("approve")}
-                  disabled={busy || resPending}
-                />
-              )}
-              {ready && resPending && <p>Wait for the linked RES revision to pass CI.</p>}
+              <p role="status" className="text-secondary">
+                {filter === "mine" ? "You have no checks in progress here." : "No checks match these filters."}
+              </p>
+              <ActionButton label="Show all checks" onClick={reset} />
             </div>
           )}
-        </div>
+        </>
       )}
+      <ManageChecks panel={panel} ready={ready} />
       {!!build.retired.length && (
-        <details className="mt-3">
+        <details>
           <summary className="cursor-pointer text-secondary">Replaced checks ({build.retired.length})</summary>
-          <ul>
-            {build.retired.map((item) => (
-              <CheckRow panel={panel} item={item} key={item.id} retired />
+          <ol className="mt-2 divide-y divide-subtle rounded-lg border border-subtle">
+            {build.retired.map((item, index) => (
+              <CheckRow panel={panel} item={item} number={index + 1} key={item.id} />
             ))}
-          </ul>
+          </ol>
         </details>
       )}
     </div>

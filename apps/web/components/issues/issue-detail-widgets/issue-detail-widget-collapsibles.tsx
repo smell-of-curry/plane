@@ -4,8 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
-import { useUserPermissions } from "@/hooks/store/user";
+import { useTeamIssueAccess } from "@/components/team-qa/access";
 import React from "react";
 import { observer } from "mobx-react";
 // plane imports
@@ -32,16 +31,13 @@ type Props = {
   disabled: boolean;
   issueServiceType: TIssueServiceType;
   hideWidgets?: TWorkItemWidgets[];
+  reviewAbove?: boolean;
 };
 
 export const IssueDetailWidgetCollapsibles = observer(function IssueDetailWidgetCollapsibles(props: Props) {
   const { workspaceSlug, projectId, issueId, disabled, issueServiceType, hideWidgets } = props;
   // store hooks
-  const { allowPermissions } = useUserPermissions();
-  const staff = [EUserPermissions.ADMIN, EUserPermissions.MEMBER];
-  const canUseTeam =
-    allowPermissions(staff, EUserPermissionsLevel.WORKSPACE, workspaceSlug) &&
-    allowPermissions(staff, EUserPermissionsLevel.PROJECT, workspaceSlug, projectId);
+  const canUseTeam = useTeamIssueAccess(workspaceSlug, projectId);
   const { data: user } = useUser();
   const {
     issue: { getIssueById },
@@ -69,13 +65,15 @@ export const IssueDetailWidgetCollapsibles = observer(function IssueDetailWidget
       {canUseTeam && user && issue && !issue.archived_at && issueServiceType !== EIssueServiceType.EPICS && (
         <div className="flex min-w-0 flex-col gap-2" key={`${workspaceSlug}:${projectId}:${issueId}:${user.id}`}>
           <TeamFlowWidget workspaceSlug={workspaceSlug} projectId={projectId} issueId={issueId} disabled={disabled} />
-          <ReviewQA
-            workspaceSlug={workspaceSlug}
-            projectId={projectId}
-            issueId={issueId}
-            issueServiceType={issueServiceType}
-            disabled={disabled}
-          />
+          {!props.reviewAbove && (
+            <ReviewQA
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              issueId={issueId}
+              issueServiceType={issueServiceType}
+              disabled={disabled}
+            />
+          )}
           <TeamDiscussion issueId={issueId} projectId={projectId} workspaceSlug={workspaceSlug} />
         </div>
       )}
