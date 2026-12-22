@@ -19,7 +19,7 @@ permissions:
 jobs:
   simulator:
     name: iPhone navigation and messaging
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 85
     env:
       EXPO_NO_TELEMETRY: 1
@@ -37,7 +37,7 @@ jobs:
         timeout-minutes: 21
         run: |
           # Use the Xcode Simulator that supports per-device software keyboard preferences.
-          export DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
           echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           xcodebuild -version
           xcrun simctl list runtimes

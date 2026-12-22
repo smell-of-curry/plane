@@ -85,7 +85,7 @@ export function AppUpdate({ active, offline }: { active: boolean; offline: boole
           right: 16,
           bottom: insets.bottom + 16,
           zIndex: 40,
-          elevation: 10,
+          boxShadow: "0 4px 16px rgba(0, 0, 0, 0.16)",
           backgroundColor: c.surface,
           borderColor: c.line,
           padding: 12,

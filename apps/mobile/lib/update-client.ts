@@ -280,9 +280,11 @@ export async function startUpdate() {
       return;
     }
     setStatus({ kind: "verifying", release });
-    const current = await installedApp();
-    const sha256 = await PlaneUpdate.sha256(file.uri);
-    const apk = await PlaneUpdate.inspectApk(file.uri);
+    const [current, sha256, apk] = await Promise.all([
+      installedApp(),
+      PlaneUpdate.sha256(file.uri),
+      PlaneUpdate.inspectApk(file.uri),
+    ]);
     const verified = verifyApk({
       size: file.size || 0,
       sha256,

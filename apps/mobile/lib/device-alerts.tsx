@@ -26,79 +26,64 @@ function productionPhone() {
 }
 
 export function DeviceAlerts() {
-  const { team, active, offline, pushStatus, enablePush, demo } = useSession();
-  const me = team.me;
-  const [hiddenFor, setHiddenFor] = useState<string | null>(null);
-  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const { team, demo } = useSession();
+  if (demo || !team.me || !productionPhone()) return null;
+  return <DeviceAlertPrompt key={team.me} me={team.me} />;
+}
+
+function DeviceAlertPrompt({ me }: { me: string }) {
+  const { team, active, offline, pushStatus, enablePush } = useSession();
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
-  const current = useRef(me);
-  current.current = me;
+  const mounted = useRef(false);
 
   useEffect(() => {
-    if (demo || !productionPhone() || !me) return;
-    let live = true;
-    setReadyFor(null);
-    setHiddenFor(null);
-    setBusy(false);
-    locked.current = false;
+    let cancelled = false;
+    mounted.current = true;
     async function readDismissal() {
       const value = await SecureStore.getItemAsync(dismissKey(me)).catch(() => null);
-      if (!live || current.current !== me) return;
-      if (value === "1") setHiddenFor(me);
-      setReadyFor(me);
+      if (!cancelled && value !== "1") setVisible(true);
     }
     void readDismissal();
     return () => {
-      live = false;
+      cancelled = true;
+      mounted.current = false;
     };
-  }, [demo, me]);
+  }, [me]);
 
   const needs = pushStatus === ALLOW || pushStatus === SETTINGS;
-  if (
-    demo ||
-    !active ||
-    offline ||
-    !team.preferences.push ||
-    !productionPhone() ||
-    !needs ||
-    readyFor !== me ||
-    hiddenFor === me
-  )
-    return null;
+  if (!visible || !active || offline || !team.preferences.push || !needs) return null;
 
   const settings = pushStatus === SETTINGS;
   async function allow() {
     if (locked.current) return;
     locked.current = true;
     setBusy(true);
-    const owner = me;
     try {
       if (settings) await Linking.openSettings();
       else await enablePush();
     } catch {
+      if (!mounted.current) return;
       Alert.alert(
         "Couldn’t open notification settings",
         "Use your phone’s Settings app to allow notifications for Plane."
       );
     } finally {
-      if (current.current === owner) {
-        locked.current = false;
-        setBusy(false);
-      }
+      locked.current = false;
+      if (mounted.current) setBusy(false);
     }
   }
   async function later() {
     if (locked.current) return;
     locked.current = true;
-    const owner = me;
-    setHiddenFor(owner);
+    setVisible(false);
     try {
-      await SecureStore.setItemAsync(dismissKey(owner), "1", storeOptions);
+      await SecureStore.setItemAsync(dismissKey(me), "1", storeOptions);
     } catch {
       // Keep this session hidden even if the phone cannot persist the choice.
     } finally {
-      if (current.current === owner) locked.current = false;
+      locked.current = false;
     }
   }
 
