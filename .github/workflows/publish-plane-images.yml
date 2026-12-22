@@ -94,6 +94,7 @@ jobs:
           file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
             VITE_SINGLE_WORKSPACE_SLUG=${{ inputs.single_workspace_slug }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}

@@ -16,9 +16,9 @@ import { Tooltip } from "@makeplane/propel/components/tooltip";
 import { IconButton } from "@makeplane/propel/elements/icon-button";
 // components
 import { ProductUpdatesModal } from "@/components/global";
-import { PlaneVersionNumber } from "@/components/global/version-number";
 // hooks
 import { useAppTheme } from "@/hooks/store/use-app-theme";
+import { useInstanceVersionLabel } from "@/hooks/use-instance-version";
 import { usePowerK } from "@/hooks/store/use-power-k";
 
 export const HelpMenuRoot = observer(function HelpMenuRoot() {
@@ -26,6 +26,7 @@ export const HelpMenuRoot = observer(function HelpMenuRoot() {
   const { t } = useTranslation();
   const { toggleAnySidebarDropdown } = useAppTheme();
   const { toggleShortcutsListModal } = usePowerK();
+  const versionLabel = useInstanceVersionLabel();
   // states
   const [isProductUpdatesModalOpen, setProductUpdatesModalOpen] = useState(false);
 
@@ -52,9 +53,13 @@ export const HelpMenuRoot = observer(function HelpMenuRoot() {
           side="top"
           align="end"
           footer={
-            <MenuFooter>
-              <PlaneVersionNumber />
-            </MenuFooter>
+            versionLabel ? (
+              <MenuFooter>
+                <span className="min-w-0 truncate" title={versionLabel}>
+                  {versionLabel}
+                </span>
+              </MenuFooter>
+            ) : undefined
           }
         >
           <MenuItem
