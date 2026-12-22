@@ -127,6 +127,12 @@ def test_directory_and_dm_share_current_work_without_disclosing_private_chats(en
     _job(env, issue=env.hidden, status="running")
     _job(env, message=_room(env, env.member), status="running")
     assert directory()[0]["work"] == []
+    completed = _job(env, status="completed")
+    run = directory()[0]["runs"][0]
+    assert run["identifier"] == f"TEAM-{env.issue.sequence_id}"
+    assert run["status"] == "completed"
+    assert "context" not in run and "result" not in run and PRIVATE not in str(run)
+    assert run["updated_at"]
     issue = env.issue
     issue.name = "Coding"
     issue.save(update_fields=["name"])

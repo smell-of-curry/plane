@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import timedelta
 from uuid import UUID
 
-from django.db.models import F
+from django.db.models import F, Q
 from django.utils.timezone import now
 
 from plane.db.models import Issue, IssueAssignee, ModuleIssue
@@ -121,6 +121,41 @@ def shared_work(workspace_id, scopes):
         keys = (key for key in items if key in assigned)
         ordered = sorted(keys, key=lambda key: PRIORITY[assigned[key]])
         result[user] = [{**items[key], "status": assigned[key]} for key in ordered[:12]]
+    # Recent work/QA executions are batched across the directory and restricted
+    # to each agent's project intersection with the viewer. Never return context
+    # or result payloads, which can contain prompts and private conversation data.
+    visible = Q()
+    for user_id, project_ids in scopes.items():
+        if project_ids:
+            visible |= Q(agent__profile__user_id=user_id, project_id__in=project_ids)
+    recent = defaultdict(list)
+    for row in (
+        Job.objects.filter(
+            visible,
+            agent__profile__workspace_id=workspace_id,
+            kind__in=["work", "qa"],
+            message_id=None,
+            issue_id__in=opened.values("pk"),
+            status__in=["pending", "running", "completed", "failed", "cancelled"],
+        )
+        .select_related("agent__profile", "issue", "issue__project", "issue__state")
+        .only("agent__profile__user_id", "status", "updated_at", "issue__name", "issue__sequence_id", "issue__project_id", "issue__project__name", "issue__project__identifier", "issue__state__name")
+        .order_by("agent__profile__user_id", "-updated_at", "-id")[:300]
+    ):
+        user_id = row.agent.profile.user_id
+        if row.issue.project_id not in scopes.get(user_id, ()) or len(recent[user_id]) >= 3:
+            continue
+        recent[user_id].append({
+            "identifier": f"{row.issue.project.identifier}-{row.issue.sequence_id}",
+            "name": row.issue.name,
+            "project": row.issue.project.name,
+            "state": row.issue.state.name if row.issue.state else "",
+            "status": row.status,
+            "updated_at": row.updated_at,
+        })
+    for user_id in scopes:
+        result.setdefault(user_id, [])
+        result[user_id] = {"work": result[user_id], "runs": recent.get(user_id, [])}
     return result
 
 
@@ -129,4 +164,6 @@ def add_directory_work(workspace_id, directory):
     work = shared_work(workspace_id, scopes)
     for row in directory:
         if row["automated"]:
-            row["work"] = work.get(UUID(row["id"]), [])
+            summary = work.get(UUID(row["id"]), {"work": [], "runs": []})
+            row["work"] = summary["work"]
+            row["runs"] = summary["runs"]

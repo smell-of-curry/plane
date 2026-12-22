@@ -24,6 +24,13 @@ const stateLabels: Record<AgentTask["status"], string> = {
   manual: "Handed off",
   paused: "Paused",
 };
+const runLabels = {
+  pending: "Queued",
+  running: "Working",
+  completed: "Finished",
+  failed: "Failed",
+  cancelled: "Cancelled",
+};
 
 export function AgentStatus({ person, compact = false }: { person: TeamPerson; compact?: boolean }) {
   const task = person.work?.[0];
@@ -92,6 +99,31 @@ export function AgentWork({ slug, person }: { slug: string; person: TeamPerson }
         >
           {expanded ? "Show less" : `Show ${tasks.length - 3} more`}
         </button>
+      )}
+      {!!person.runs?.length && (
+        <details className="pt-1">
+          <summary className="cursor-pointer text-body-xs-medium text-secondary">
+            Recent runs · {person.runs.length}
+          </summary>
+          <ul className="mt-1 space-y-1">
+            {person.runs.map((run) => (
+              <li key={`${run.identifier}-${run.status}-${run.updated_at}`}>
+                <Link
+                  className="flex items-center justify-between gap-2 text-body-xs-regular hover:underline"
+                  href={itemPath(slug, run.identifier)}
+                >
+                  <span className="min-w-0 truncate text-accent-primary">
+                    {run.identifier} · {run.name}
+                  </span>
+                  <span className="shrink-0 text-secondary">
+                    {runLabels[run.status]}
+                    {run.updated_at ? ` · ${calculateTimeAgo(run.updated_at)}` : ""}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </section>
   );

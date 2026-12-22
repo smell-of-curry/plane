@@ -21,6 +21,7 @@ import { filterPeople, myOpenRequests, personName, roomContextLabel, roomDisplay
 import type { TeamIndex, TeamPerson, TeamProject, TeamRoom } from "./types";
 
 type SidebarProps = {
+  initialTab?: SidebarTab;
   workspaceSlug: string;
   index: TeamIndex;
   onSelectRoom: (room: TeamRoom) => void;
@@ -262,6 +263,7 @@ function SidebarProjectRow(props: SidebarProjectRowProps) {
 export function TeamSidebar(props: SidebarProps) {
   const {
     workspaceSlug,
+    initialTab = "All",
     index,
     onSelectRoom,
     onSelectPerson,
@@ -271,7 +273,7 @@ export function TeamSidebar(props: SidebarProps) {
     onOpenSettings,
   } = props;
   const [query, setQuery] = useState("");
-  const [tab, setTab] = useState<SidebarTab>("All");
+  const [tab, setTab] = useState<SidebarTab>(initialTab);
   const directory = useTeamSidebarDirectory(index, query, tab);
 
   return (

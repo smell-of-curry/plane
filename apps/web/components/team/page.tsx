@@ -159,6 +159,7 @@ export function TeamPage(props: TeamPageProps) {
         ) : !roomId ? (
           <TeamSidebar
             workspaceSlug={workspaceSlug}
+            initialTab={searchParams.get("directory") === "agents" ? "Agents" : "All"}
             index={index}
             onSelectRoom={(room) => {
               router.push(peoplePath(workspaceSlug, room.id));

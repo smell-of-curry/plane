@@ -9,6 +9,7 @@ export type TeamRoomKind = "direct" | "group" | "project" | "issue";
 export type TeamRequestKind = "question" | "asset" | "review" | string;
 
 export type TeamPerson = {
+  runs?: import("../team-nav/types").AgentRun[];
   work?: import("../team-nav/types").AgentTask[];
   id: string;
   name: string;

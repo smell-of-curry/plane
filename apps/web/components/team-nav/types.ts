@@ -20,8 +20,13 @@ export type AgentTask = TTeamItem & {
     | "manual";
 };
 
+export type AgentRun = Pick<AgentTask, "identifier" | "name" | "project" | "state" | "updated_at"> & {
+  status: "pending" | "running" | "completed" | "failed" | "cancelled";
+};
+
 export type TTeamPerson = {
   work?: AgentTask[];
+  runs?: AgentRun[];
   id: string;
   name: string;
   avatar: string | null;
