@@ -616,3 +616,32 @@ def test_profile_devices_and_backup(team_env):
         slug=team_env["workspace"].slug,
     )
     assert hidden_agent.status_code == 400
+
+
+@pytest.mark.django_db
+def test_workspace_admin_can_manage_member_profile_but_not_bot_or_other_roles(team_env):
+    workspace = team_env["workspace"]
+    teammate = team_env["teammate"]
+    saved = _call(
+        ProfileView, team_env["me"], "POST", f"/profile/{teammate.id}/", data={"role": "Senior Dev"},
+        slug=workspace.slug, user_id=str(teammate.id),
+    )
+    assert saved.status_code == 200
+    assert Profile.objects.get(workspace=workspace, user=teammate).role == "Senior Dev"
+
+    invalid = _call(
+        ProfileView, team_env["me"], "POST", f"/profile/{teammate.id}/", data={"role": "x" * 101},
+        slug=workspace.slug, user_id=str(teammate.id),
+    )
+    assert invalid.status_code == 400
+
+    denied = _call(
+        ProfileView, teammate, "POST", f"/profile/{team_env['outsider'].id}/", data={"role": "Lead"},
+        slug=workspace.slug, user_id=str(team_env["outsider"].id),
+    )
+    assert denied.status_code == 403
+    bot = _call(
+        ProfileView, team_env["me"], "POST", f"/profile/{team_env['bot'].id}/", data={"role": "Lead"},
+        slug=workspace.slug, user_id=str(team_env["bot"].id),
+    )
+    assert bot.status_code == 404

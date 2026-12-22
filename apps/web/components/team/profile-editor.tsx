@@ -24,12 +24,12 @@ export const profileFields = [
   { key: "timezone", label: "Timezone", limit: 64 },
 ] as const;
 
-type Props = { slug: string; person: TeamPerson; people: TeamPerson[]; wide?: boolean };
+type Props = { slug: string; person: TeamPerson; people: TeamPerson[]; wide?: boolean; canManage?: boolean };
 const control =
   "w-full min-w-0 rounded-md border border-strong bg-surface-1 px-3 py-2 text-body-sm-regular text-primary focus:border-accent-strong";
 const label = "flex min-w-0 flex-col gap-1 text-body-xs-medium text-secondary";
 
-export function TeamProfileEditor({ slug, person, people, wide = false }: Props) {
+export function TeamProfileEditor({ slug, person, people, wide = false, canManage = false }: Props) {
   // A live team refresh should not overwrite a draft or write stale, untouched fields back.
   const [draft, setDraft] = useState<Partial<TeamProfileFields>>({});
   const [saving, setSaving] = useState(false);
@@ -38,7 +38,7 @@ export function TeamProfileEditor({ slug, person, people, wide = false }: Props)
     if (saving || !Object.keys(draft).length) return;
     setSaving(true);
     try {
-      await teamClient.updateProfile(slug, draft);
+      await teamClient.updateProfile(slug, draft, canManage ? person.id : undefined);
       await Promise.all([refreshTeamProfile(slug, person.id), refreshTeamIndex(slug)]);
       setDraft({});
       setToast({ type: "success", title: "Profile saved", message: "Your team profile is up to date." });

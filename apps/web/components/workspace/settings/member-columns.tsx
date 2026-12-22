@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { useState } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { Controller, useForm } from "react-hook-form";
@@ -25,6 +26,7 @@ import { getFileURL } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
+import { MemberProfileDialog } from "@/components/team/member-profile-dialog";
 
 export interface RowData {
   member: IWorkspaceMember;
@@ -38,6 +40,7 @@ type NameProps = {
   isAdmin: boolean;
   currentUser: IUser | undefined;
   setRemoveMemberModal: (rowData: RowData) => void;
+  canManageTeamProfile?: boolean;
 };
 
 type TRoleOption = { key: EUserPermissions; label: string };
@@ -53,7 +56,8 @@ type AccountTypeProps = {
 };
 
 export function NameColumn(props: NameProps) {
-  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal } = props;
+  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal, canManageTeamProfile = false } = props;
+  const [editingProfile, setEditingProfile] = useState(false);
   // plane hooks
   const { t } = useTranslation();
   // derived values
@@ -92,6 +96,9 @@ export function NameColumn(props: NameProps) {
                 }
               />
               <MenuContent side="bottom" align="end">
+                {!rowData.member.is_bot && canManageTeamProfile && (
+                  <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />
+                )}
                 <MenuItem
                   icon={<Icon icon={DeleteOutline} />}
                   label={id === currentUser?.id ? t("leave") : t("remove")}
@@ -102,6 +109,14 @@ export function NameColumn(props: NameProps) {
           </div>
         )}
       </div>
+      {editingProfile && (
+        <MemberProfileDialog
+          slug={workspaceSlug.toString()}
+          userId={id}
+          open
+          onClose={() => setEditingProfile(false)}
+        />
+      )}
     </div>
   );
 }

@@ -61,6 +61,7 @@ export const useMemberColumns = () => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
+          canManageTeamProfile={isAdmin}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
         />
@@ -106,9 +107,14 @@ export const useMemberColumns = () => {
       tdRender: (rowData: RowData) => (
         <div>
           <AccountTypeColumn rowData={rowData} workspaceSlug={workspaceSlug} />
-          {!isSuspended(rowData) && <MemberTeamRole label={teamRoles.get(rowData.member.id)} />}
         </div>
       ),
+    },
+    {
+      key: "Team role",
+      content: t("Team role"),
+      tdRender: (rowData: RowData) =>
+        !isSuspended(rowData) && <MemberTeamRole label={teamRoles.get(rowData.member.id)} />,
     },
 
     {

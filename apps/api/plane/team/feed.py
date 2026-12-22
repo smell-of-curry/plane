@@ -16,8 +16,9 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, Project
+from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, Project, User, WorkspaceMember
 from plane.db.models.state import StateGroup
+from plane.db.models.project import ROLE
 
 from .access import TeamView, active, item, project_ids, projects, refresh, visible_rooms
 
@@ -637,7 +638,17 @@ class ProfileView(TeamView):
         )
 
     def post(self, request, slug, **kwargs):
-        profile = _profile(self.workspace, request.user)
+        target_id = kwargs.get("user_id")
+        target = request.user
+        if target_id is not None and str(target_id) != str(request.user.id):
+            if request.user.is_bot or self.membership.role != ROLE.ADMIN.value:
+                raise PermissionDenied("Workspace admin access required.")
+            target = User.objects.filter(id=target_id, is_bot=False, is_active=True).first()
+            if target is None or not WorkspaceMember.objects.filter(
+                workspace=self.workspace, member=target, is_active=True
+            ).exists():
+                raise NotFound("Profile unavailable.")
+        profile = _profile(self.workspace, target)
         updates = []
         for field, limit in PROFILE_FIELDS.items():
             if field not in request.data:
@@ -657,7 +668,7 @@ class ProfileView(TeamView):
                 except (ValueError, ZoneInfoNotFoundError):
                     raise ValidationError({"detail": "Invalid timezone."})
             if field == "backup":
-                value = _backup_id(self.workspace, request.user, value)
+                value = _backup_id(self.workspace, target, value)
             setattr(profile, field, value)
             updates.append(field)
         if "devices" in request.data:
@@ -665,9 +676,9 @@ class ProfileView(TeamView):
             updates.append("devices")
         if updates:
             profile.save(update_fields=updates)
-            refresh(self.workspace.id, [request.user.id])
+            refresh(self.workspace.id, [target.id])
         roster = {row["id"]: row for row in people(self.workspace.id, request.user.id)}
-        person = roster.get(str(request.user.id))
+        person = roster.get(str(target.id))
         if person is None:
             raise NotFound("Profile unavailable.")
         return Response(person)

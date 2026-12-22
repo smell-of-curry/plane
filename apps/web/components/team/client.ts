@@ -50,8 +50,10 @@ class TeamClient extends APIService {
     return this.unwrap<TeamProfile>(this.get(teamPath(workspaceSlug, `profile/${userId}/`)));
   }
 
-  updateProfile(workspaceSlug: string, fields: Partial<TeamProfileFields>) {
-    return this.unwrap<TeamPerson>(this.post(teamPath(workspaceSlug, "profile/"), fields));
+  updateProfile(workspaceSlug: string, fields: Partial<TeamProfileFields>, userId?: string) {
+    return this.unwrap<TeamPerson>(
+      this.post(teamPath(workspaceSlug, userId ? `profile/${userId}/` : "profile/"), fields)
+    );
   }
 
   updatePreferences(workspaceSlug: string, preferences: TeamPreferences) {

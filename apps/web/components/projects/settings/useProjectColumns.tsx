@@ -50,6 +50,11 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
   );
   const currentProjectRole =
     getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug.toString(), projectId.toString()) ?? EUserPermissions.GUEST;
+  const canManageTeamProfile = allowPermissions(
+    [EUserPermissions.ADMIN],
+    EUserPermissionsLevel.WORKSPACE,
+    workspaceSlug
+  );
 
   const displayFilters = getFilters(projectId);
 
@@ -75,6 +80,7 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
+          canManageTeamProfile={canManageTeamProfile}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
         />
@@ -122,9 +128,13 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
             projectId={projectId}
             workspaceSlug={workspaceSlug}
           />
-          <MemberTeamRole label={teamRoles.get(rowData.member.id)} />
         </div>
       ),
+    },
+    {
+      key: "Team role",
+      content: "Team role",
+      tdRender: (rowData: RowData) => <MemberTeamRole label={teamRoles.get(rowData.member.id)} />,
     },
     {
       key: "Joining Date",
