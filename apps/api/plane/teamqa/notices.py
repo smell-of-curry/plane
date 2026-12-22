@@ -19,6 +19,8 @@ from .models import Build, Check, Notice
 from .outcomes import release_stale_claims
 from .service import still_current
 
+OPEN = (Check.Status.RETEST, Check.Status.UNTESTED)
+
 
 def working_minutes(start, stop):
     """Weekdays 09–17 in the tester's local timezone, with no elapsed-time weekend reminders."""
@@ -54,6 +56,13 @@ def _available(profile):
 def _qualified(profile, checks):
     devices = {str(item).casefold() for item in ((profile and profile.devices) or [])}
     return any(c.spec["platform"] == "Any" or c.spec["platform"].casefold() in devices for c in checks)
+
+
+def _delay(config):
+    minutes = config.get("reminder_minutes", 120)
+    if isinstance(minutes, int) and not isinstance(minutes, bool) and 0 < minutes <= 1440:
+        return minutes
+    return None
 
 
 def _once(build, purpose, text, recipient=None):
@@ -103,43 +112,31 @@ def _lead_ids(review, role, active):
     return {item for item in ids if item in active and not active[item].is_bot}
 
 
+def _owners(review, row, active):
+    from plane.db.models import IssueAssignee
+
+    target = row.details.get("target_id")
+    if target:
+        owners = IssueAssignee.objects.filter(
+            project_id=review.project_id, workspace_id=review.workspace_id, issue_id=target
+        ).values_list("assignee_id", flat=True)
+        if assigned := set(owners).intersection(active):
+            return assigned
+    return _lead_ids(review, None, active)
+
+
 def _report_failures(review, build, active, qa):
     for row in build.records.filter(action__in=["failed", "blocked"], test_case__revised_at=None).select_related(
         "test_case"
     ):
         if row.action != row.test_case.status:
             continue
-        target = row.details.get("target_id")
-        owners = set()
-        if target:
-            from plane.db.models import IssueAssignee
-
-            owners.update(
-                IssueAssignee.objects.filter(
-                    project_id=review.project_id, workspace_id=review.workspace_id, issue_id=target
-                ).values_list("assignee_id", flat=True)
-            )
-        if not owners.intersection(active):
-            owners = _lead_ids(review, None, active)
         message = f"{feature(review.issue)} · {row.action}. Open the QA evidence for {row.test_case.spec['platform']}."
-        for recipient in owners.union(qa).intersection(active):
+        for recipient in _owners(review, row, active).union(qa):
             _once(build, f"failure-{row.pk}", message, recipient)
 
 
-def _invite(review, build, rows, testers, qa, profiles):
-    old = review.builds.exclude(pk=build.pk).filter(verified_at__lt=build.verified_at).first()
-    prior = list(old.checks.filter(revised_at=None)) if old else []
-    previous = {row.signature for row in prior}
-    platforms = {row.spec["platform"] for row in prior}
-    added = [c for c in rows if c.signature not in previous]
-    new_scope = (
-        not old or any(c.spec["platform"] not in platforms for c in added) or len(added) * 3 >= max(len(prior), 1)
-    )
-    if new_scope and testers:
-        text = staff_copy(review, build, rows)
-        _once(build, "initial", text)
-        for recipient in set(testers).union(qa):
-            _once(build, "initial", text, recipient)
+def _retests(rows, testers, profiles):
     retests = {}
     for row in rows:
         if row.status != Check.Status.RETEST:
@@ -159,16 +156,59 @@ def _invite(review, build, rows, testers, qa, profiles):
             recipient = candidates[0] if len(candidates) == 1 else None
         if recipient:
             retests.setdefault(recipient, set()).add(row.spec["platform"])
+    return retests
+
+
+def _invite(review, build, rows, testers, qa, profiles):
+    available = [row for row in rows if row.status in OPEN]
+    if not available or not testers:
+        return set()
+    old = review.builds.exclude(pk=build.pk).filter(verified_at__lt=build.verified_at).first()
+    prior = list(old.checks.filter(revised_at=None)) if old else []
+    previous = {row.signature for row in prior}
+    platforms = {row.spec["platform"] for row in prior}
+    added = [c for c in available if c.signature not in previous]
+    new_scope = (
+        not old or any(c.spec["platform"] not in platforms for c in added) or len(added) * 3 >= max(len(prior), 1)
+    )
+    retests = _retests(available, testers, profiles)
+    if new_scope:
+        text = staff_copy(review, build, available)
+        _once(build, "initial", text)
+        # A targeted retest replaces the generic invitation, even on later coordinator runs.
+        prior_retests = {
+            key.rsplit(":", 1)[-1]
+            for key in Notice.objects.filter(build=build, key__contains=":retest:").values_list("key", flat=True)
+        }
+        for recipient in set(testers).union(qa).difference(retests):
+            if str(recipient) not in prior_retests:
+                _once(build, "initial", text, recipient)
     for recipient, devices in retests.items():
         title = feature(review.issue)
         text = f"{title} is ready for your {', '.join(sorted(devices))} retest on {build.evidence['server']}."
         _once(build, "retest", text, recipient)
+    return set(testers) if new_scope else set(retests)
 
 
-def _remind(review, build, rows, active, testers, profiles, delay):
+def _invitation_times(build, testers, invited):
+    # A checklist can wait for a decision for days. Count from when a tester can act.
+    ready = build.prepared_at or build.verified_at
+    answer = build.records.filter(action="clarify").values_list("at", flat=True).first()
+    if answer:
+        ready = max(ready, answer)
+    # A missing receipt on a targeted invitation means it needs a retry before a reminder.
+    starts = {str(uid): ready for uid in testers if uid not in invited}
+    for key, sent_at in Notice.objects.filter(build=build).values_list("key", "created_at"):
+        _, purpose, destination = key.rsplit(":", 2)
+        if purpose in ("initial", "retest"):
+            starts[destination] = max(starts.get(destination, ready), sent_at)
+    return starts
+
+
+def _remind(review, build, rows, active, testers, profiles, delay, starts):
     current = timezone.now()
     assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
-    open_checks = [row for row in rows if row.status in (Check.Status.RETEST, Check.Status.UNTESTED)]
+    open_checks = [row for row in rows if row.status in OPEN]
     milestone = review.issue.target_date
     name = feature(review.issue)
     for uid, person in testers.items():
@@ -176,11 +216,16 @@ def _remind(review, build, rows, active, testers, profiles, delay):
         local = _local(person, profile, current)
         if not _available(profile) or local.weekday() >= 5 or not 9 <= local.hour < 17:
             continue
-        since = (build.prepared_at or build.verified_at).astimezone(local.tzinfo)
+        since = starts.get(str(uid))
         deadline = milestone and local.date() >= milestone - timedelta(days=1)
         if uid in assigned and deadline:
             _once(build, "due", f"Your checks for {name} are due {milestone}. Record the results or release them.", uid)
-        elif uid not in assigned and _qualified(profile, open_checks) and working_minutes(since, local) >= delay:
+        elif (
+            uid not in assigned
+            and since
+            and _qualified(profile, open_checks)
+            and working_minutes(since.astimezone(local.tzinfo), local) >= delay
+        ):
             _once(build, "unclaimed", f"{name} still needs a tester on your platform. Claim a check in Review.", uid)
     if not milestone or not rows:
         return
@@ -191,6 +236,72 @@ def _remind(review, build, rows, active, testers, profiles, delay):
                 continue
             if (role and local.date() >= milestone) or (not role and local.date() > milestone):
                 _once(build, "coverage", f"{name} has {len(rows)} unresolved checks for {milestone}.", uid)
+
+
+def still_needed(alert):
+    """Recheck the work and its audience after quiet hours, an email delay or a retry."""
+    notice = (
+        Notice.objects.select_related("build")
+        .filter(
+            key=alert.key,
+            build__review_id=alert.issue_id,
+            build__approved_at=None,
+            build__superseded_at=None,
+        )
+        .first()
+    )
+    if not notice:
+        return False
+    build = notice.build
+    uid = alert.recipient_id
+    purpose = alert.key.split(":")[2]
+    if alert.key != f"qa:{build.pk}:{purpose}:{uid}":
+        return False
+    review = scoped_reviews().filter(
+        pk=alert.issue_id, workspace_id=alert.workspace_id, project_id=alert.project_id
+    ).first()
+    if not review or unavailable(review) or not still_current(review, build):
+        return False
+    config = project_settings(review.project_id)
+    active = {item.member_id: item.member for item in active_members(review.project).select_related("member")}
+    qa = _lead_ids(review, "qa", active)
+    if config.get("notifications") is not True or not qa or uid not in active:
+        return False
+    if purpose.startswith("failure-"):
+        for row in build.records.filter(action__in=["failed", "blocked"], test_case__revised_at=None).select_related(
+            "test_case"
+        ):
+            if f"failure-{row.pk}" == purpose and row.test_case and row.action == row.test_case.status:
+                return uid in _owners(review, row, active).union(qa)
+        return False
+    if purpose == "questions":
+        return bool(build.questions) and uid in _lead_ids(review, None, active)
+    if build.questions:
+        return False
+    remaining = build.checks.filter(revised_at=None).exclude(status__in=[Check.Status.PASSED, Check.Status.EXCEPTION])
+    if purpose in {"due", "coverage", "unclaimed"} and not _delay(config):
+        return False
+    profile = Profile.objects.filter(workspace_id=review.workspace_id, user_id=uid).first()
+    today = _local(active[uid], profile, timezone.now()).date()
+    milestone = review.issue.target_date
+    if purpose == "coverage":
+        return bool(milestone and remaining.exists()) and (
+            (today >= milestone and uid in _lead_ids(review, "manager", active))
+            or (today > milestone and uid in _lead_ids(review, None, active))
+        )
+    testers = {item.member_id: item.member for item in roster(review.issue)}
+    if uid not in testers or not _available(profile):
+        return False
+    claimed = remaining.filter(status=Check.Status.CLAIMED, tester_id=uid).exists()
+    if purpose == "due":
+        return claimed and bool(milestone and today >= milestone - timedelta(days=1))
+    available = list(remaining.filter(status__in=OPEN))
+    if purpose == "retest":
+        profiles = {p.user_id: p for p in Profile.objects.filter(workspace_id=review.workspace_id, user_id__in=active)}
+        return uid in _retests(available, testers, profiles)
+    if purpose == "unclaimed":
+        return not claimed and _qualified(profile, available)
+    return purpose == "initial" and not claimed and bool(available)
 
 
 @transaction.atomic
@@ -222,7 +333,7 @@ def coordinate(build_id):
     )
     if not remaining:
         return
-    _invite(review, build, remaining, testers, qa, profiles)
-    delay = config.get("reminder_minutes", 120)
-    if isinstance(delay, int) and 0 < delay <= 1440:
-        _remind(review, build, remaining, active, testers, profiles, delay)
+    invited = _invite(review, build, remaining, testers, qa, profiles)
+    if delay := _delay(config):
+        starts = _invitation_times(build, testers, invited)
+        _remind(review, build, remaining, active, testers, profiles, delay, starts)

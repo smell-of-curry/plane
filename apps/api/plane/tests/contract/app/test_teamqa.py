@@ -30,7 +30,8 @@ from plane.db.models import (
     User,
     WorkspaceMember,
 )
-from plane.team.models import Message, Participant, Profile, Room
+from plane.team import delivery
+from plane.team.models import Alert, Message, Participant, Profile, Room
 from plane.teamflow.models import Brief, FlowStep, StepStatus
 from plane.teamqa.models import Build, Check, Notice, Record, Review
 from plane.teamqa.notices import coordinate
@@ -472,7 +473,7 @@ def test_enrolled_qa_and_qualified_reminders_only(qa, monkeypatch):
         patch("plane.team.agents.agent_for", return_value=qa.actor),
         patch("plane.team.agents.post_group", return_value=True) as group,
         patch("plane.team.delivery.notify", return_value=True) as notify,
-        patch("plane.teamqa.notices.timezone.now", return_value=now),
+        patch("plane.teamqa.notices.timezone.now", return_value=now) as clock,
     ):
         coordinate(build_id)
         coordinate(build_id)
@@ -486,6 +487,11 @@ def test_enrolled_qa_and_qualified_reminders_only(qa, monkeypatch):
         coordinate(build_id)
         assert notify.call_count == 2
         Review.objects.filter(pk=qa.issue.pk).update(paused=False)
+        clock.return_value = now + timedelta(minutes=119)
+        Review.objects.filter(pk=qa.issue.pk).update(checked_at=clock.return_value)
+        coordinate(build_id)
+        assert notify.call_count == 2
+        clock.return_value = now + timedelta(minutes=120)
         coordinate(build_id)
         coordinate(build_id)
         assert notify.call_count == 3
@@ -496,6 +502,101 @@ def test_enrolled_qa_and_qualified_reminders_only(qa, monkeypatch):
         coordinate(build_id)
         assert Check.objects.get().status == "untested"
         assert client.get(qa.base).data == []
+
+
+def test_pending_qa_retries_invitation_before_the_reminder_clock_starts(qa, monkeypatch):
+    fields = add_check(qa)
+    tester, _ = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    Profile.objects.create(workspace=qa.workspace, user=tester, timezone="UTC", devices=["PC"])
+    enabled = {"owner": "team", "repositories": {"beh": "engine", "res": "assets"}, "notifications": True}
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.pk): enabled}))
+    friday = datetime(2026, 12, 18, 16, tzinfo=tz.utc)
+    build_id = fields["build_id"]
+    Build.objects.filter(pk=build_id).update(prepared_at=friday - timedelta(days=1))
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.post_group", return_value=True),
+        patch("plane.team.delivery.notify", side_effect=lambda *args: args[2] != str(tester.pk)) as notify,
+        patch("plane.teamqa.notices.timezone.now", return_value=friday) as clock,
+    ):
+        def check_at(when):
+            clock.return_value = when
+            Review.objects.filter(pk=qa.issue.pk).update(checked_at=when)
+            coordinate(build_id)
+            return [call.args[6].split(":")[2] for call in notify.call_args_list if call.args[2] == str(tester.pk)]
+
+        assert check_at(friday) == ["initial"]
+        notify.side_effect = None
+        notify.return_value = True
+        assert check_at(friday + timedelta(minutes=30)) == ["initial", "initial"]
+        monday = friday.replace(day=21, hour=10, minute=29)
+        assert check_at(monday) == ["initial", "initial"]
+        assert check_at(monday + timedelta(minutes=1)) == ["initial", "initial", "unclaimed"]
+
+
+def test_pending_qa_rechecks_recipient_and_work_before_delivery(qa, monkeypatch):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    qa.project.project_lead = qa.actor
+    qa.project.save()
+    profile = Profile.objects.create(workspace=qa.workspace, user=tester, timezone="UTC", devices=["PC"])
+    enabled = {"owner": "team", "repositories": {"beh": "engine", "res": "assets"}, "notifications": True}
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.pk): enabled}))
+    now = datetime(2026, 12, 21, 14, tzinfo=tz.utc)
+    build_id = fields["build_id"]
+    builds = Build.objects.filter(pk=build_id)
+    reviews = Review.objects.filter(pk=qa.issue.pk)
+    builds.update(prepared_at=now - timedelta(days=3), questions="Where should we test?")
+    reviews.update(checked_at=now)
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.post_group", return_value=True),
+        patch("plane.team.delivery._gated", return_value=False) as gated,
+        patch("plane.teamqa.notices.timezone.now", return_value=now) as clock,
+    ):
+        coordinate(build_id)
+        question = Alert.objects.get(kind="qa")
+        assert question.recipient_id == qa.actor.id and delivery._suppress_reason(question) is None
+        post(qa, "clarify", {**fields, "answer": "Use the hub."})
+        assert delivery._suppress_reason(question) == "qa_closed"
+        coordinate(build_id)
+        coordinate(build_id)
+        alerts = Alert.objects.filter(recipient=tester, kind="qa")
+        initial = alerts.get()
+        assert ":initial:" in initial.key and delivery._suppress_reason(initial) is None
+        reviews.update(paused=True)
+        assert delivery._suppress_reason(initial) == "qa_closed"
+        reviews.update(paused=False)
+        builds.update(superseded_at=now)
+        assert delivery._suppress_reason(initial) == "qa_closed"
+        builds.update(superseded_at=None)
+        Participant.objects.filter(room=room, user=tester).delete()
+        assert delivery._suppress_reason(initial) == "qa_closed"
+        Participant.objects.create(room=room, user=tester)
+        clock.return_value += timedelta(hours=2)
+        reviews.update(checked_at=clock.return_value)
+        coordinate(build_id)
+        reminder = alerts.get(key__contains=":unclaimed:")
+        assert delivery._suppress_reason(reminder) is None
+        profile.devices = ["Xbox"]
+        profile.save()
+        assert delivery._suppress_reason(reminder) == "qa_closed"
+        profile.devices = ["PC"]
+        profile.save()
+        post(qa, "claim", fields, client=client)
+        gated.return_value = True
+        with patch("plane.team.delivery._send_email") as email, patch("plane.team.delivery._send_push") as push:
+            for alert in (initial, reminder):
+                assert delivery._deliver_alert(alert.pk)
+                alert.refresh_from_db()
+                assert alert.email_status == alert.push_status == "skipped"
+                assert alert.receipt["skipped"] == "qa_closed"
+            email.assert_not_called()
+            push.assert_not_called()
 
 
 def test_link_existing_bug_by_identifier_and_recheck_device(qa):

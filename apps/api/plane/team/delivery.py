@@ -509,6 +509,11 @@ def _suppress_reason(alert):
             return "gone"
         if alert.project_id and issue.project_id != alert.project_id:
             return "scope"
+    if alert.kind == "qa" and alert.key.startswith("qa:"):
+        from plane.teamqa.notices import still_needed
+
+        if not still_needed(alert):
+            return "qa_closed"
     return None
 
 
