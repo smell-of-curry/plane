@@ -111,10 +111,10 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   const config = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 350 });
   const reading = focused && active && !offline && !anchor && !query && !!latest && visible.includes(latest);
   useEffect(() => {
-    if (!reading || !room.unread || ack.current >= latest) return;
+    if (!reading || ack.current >= latest) return;
     ack.current = latest;
     void teamPost(path, { read: latest })
-      .then(refreshTeam)
+      .then(() => (room.unread > 0 ? refreshTeam() : undefined))
       .catch(() => {
         ack.current = 0;
       });
@@ -129,6 +129,14 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     }, 100);
     return () => clearTimeout(timer);
   }, [messages, anchor]);
+  useEffect(() => {
+    // A cached search or deep link can have the same content height as the live
+    // page, so returning to the conversation needs an explicit scroll as well.
+    if (!anchor && !query && following.current && latest) {
+      const frame = requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
+      return () => cancelAnimationFrame(frame);
+    }
+  }, [anchor, query, latest]);
   function trackPosition({ nativeEvent: event }: NativeSyntheticEvent<NativeScrollEvent>) {
     following.current = nearLatest(event.contentSize.height, event.layoutMeasurement.height, event.contentOffset.y);
   }
@@ -148,6 +156,13 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     // Append the server-confirmed message without blocking the composer on a
     // second request, or forcing a reload of every other tab.
     const key = ["messages", team.me, room.id, "", 0];
+    // Only the live timeline should receive a new message. Invalidate searches
+    // and historical views so they are fresh the next time they are opened.
+    void client.invalidateQueries({
+      queryKey: ["messages", team.me, room.id],
+      predicate: (cached) => !!cached.queryKey[3] || !!cached.queryKey[4],
+      refetchType: "none",
+    });
     client.setQueryData<InfiniteData<History>>(key, (previous) => {
       if (!previous?.pages.length) return previous;
       const [page, ...earlier] = previous.pages;
@@ -311,17 +326,17 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
               reply={() => setReplyTo(selected)}
             />
           ) : null}
-          <View style={{ paddingBottom: keyboard ? 6 : Math.max(6, insets.bottom) }}>
-            <Composer
-              room={room}
-              replies={messages}
-              replyTo={replyTo}
-              clearReply={() => setReplyTo(undefined)}
-              sent={sent}
-            />
-          </View>
         </>
       )}
+      <View style={{ paddingBottom: keyboard ? 6 : Math.max(6, insets.bottom) }}>
+        <Composer
+          room={room}
+          replies={messages}
+          replyTo={replyTo}
+          clearReply={() => setReplyTo(undefined)}
+          sent={sent}
+        />
+      </View>
     </KeyboardAvoidingView>
   );
 }

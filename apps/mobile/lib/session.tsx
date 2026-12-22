@@ -140,7 +140,12 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
     () => client.refetchQueries({ queryKey: INDEX, exact: true }, { cancelRefetch: false }),
     [client]
   );
-  const sync = useCallback(() => client.refetchQueries({ type: "active" }, { cancelRefetch: false }), [client]);
+  const sync = useCallback(() => {
+    // A room can change while the reader is viewing a profile or a search.
+    // Recheck it on return without downloading hidden conversations now.
+    void client.invalidateQueries({ queryKey: ["messages"], type: "inactive", refetchType: "none" });
+    return client.refetchQueries({ type: "active" }, { cancelRefetch: false });
+  }, [client]);
   const started = useRef(false);
   const lastResponse = Notifications.useLastNotificationResponse();
   const processed = useRef("");

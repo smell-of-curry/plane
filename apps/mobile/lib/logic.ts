@@ -4,7 +4,19 @@
  * See the LICENSE file for details.
  */
 
-import type { Check, Issue, Message, Module, Person, Project, ReviewRecord, Room, Team } from "./contracts";
+import type {
+  Check,
+  Issue,
+  LocalDraft,
+  Message,
+  Module,
+  Outgoing,
+  Person,
+  Project,
+  ReviewRecord,
+  Room,
+  Team,
+} from "./contracts";
 
 export type Deployment = { origin: string; slug: string };
 export const isId = (value: unknown): value is string =>
@@ -182,6 +194,22 @@ export function mentions(text: string, people: Person[]) {
     })
     .map((person) => person.id);
 }
+export function hasDraft(draft: Outgoing) {
+  return !!(draft.text || draft.files.length || draft.parent_id || draft.request);
+}
+
+export function beginSend(draft: LocalDraft, blank: Outgoing) {
+  const { unsent, ...editing } = draft;
+  // Retries send the original payload with its original client ID.
+  return unsent ? { ...editing, unsent } : { ...blank, unsent: editing };
+}
+
+export function finishSend(draft: LocalDraft, confirmed: boolean): LocalDraft {
+  const { unsent, ...editing } = draft;
+  if (confirmed || !unsent) return editing;
+  return hasDraft(editing) ? draft : unsent;
+}
+
 export function chronologicalMessages(pages: { messages: Message[] }[]) {
   const unique = new Map<number, Message>();
   for (const page of pages) for (const item of page.messages) if (!unique.has(item.id)) unique.set(item.id, item);

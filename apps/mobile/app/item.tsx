@@ -32,13 +32,13 @@ function Item({ project, issue }: { project: Project; issue: string }) {
     chat = useConversation();
   const prefix = projectRoot(project.id),
     base = itemRoot(project.id, issue),
-    filePath = attachments(project.id, issue);
+    files = attachments(project.id, issue);
   const { data, error } = useRead<Issue>(base);
   const states = useRead<State[]>(prefix + "states/");
   const modules = useRead<Module[]>(prefix + "modules/");
   const qa = useRead<Review>(teamRoot + "qa/" + issue + "/", !!data);
   const comments = useRead<Comment[]>(base + "history/?activity_type=issue-comment", !!data);
-  const media = useRead<IssueFile[]>(filePath, !!data);
+  const media = useRead<IssueFile[]>(files, !!data);
   const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState("");
   const [show, setShow] = useState(10);
@@ -106,7 +106,10 @@ function Item({ project, issue }: { project: Project; issue: string }) {
         />
       ))}
       <Workflow project={project.id} issue={issue} />
-      <Section title="Attachments" action={<PickFile compact disabled={!!file} add={(files) => setFile(files[0])} />} />
+      <Section
+        title="Attachments"
+        action={<PickFile compact disabled={!!file} add={(selected) => setFile(selected[0])} />}
+      />
       {file ? (
         <Card pad>
           <FileDraft file={file} remove={() => setFile(undefined)} disabled={attach.busy} />

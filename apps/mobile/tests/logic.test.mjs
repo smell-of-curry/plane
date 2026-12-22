@@ -7,6 +7,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  beginSend,
+  finishSend,
+  hasDraft,
   browseRoute,
   checkAction,
   latestAnswer,
@@ -149,6 +152,23 @@ test("only readers near the newest message follow the moving end of a chat", () 
   assert.equal(nearLatest(1900, 600, 1280), true);
   assert.equal(nearLatest(1900, 600, 950), false);
   assert.equal(nearLatest(1900, 600, 0), false);
+});
+test("slow sends keep the next message separate and original replies stay retryable", () => {
+  const original = { client_id: "a", text: "One", files: [{ uri: "file://image" }], parent_id: 3, mentions: [] };
+  const blank = { client_id: "b", text: "", files: [], mentions: [] };
+  const started = beginSend(original, blank);
+  assert.deepEqual(started.unsent, original);
+  assert.equal(hasDraft(started), false);
+  assert.deepEqual(finishSend(started, true), blank);
+  assert.deepEqual(finishSend(started, false), original);
+  const edited = { ...started, text: "Two" };
+  assert.deepEqual(finishSend(edited, true), { ...blank, text: "Two" });
+  const failed = finishSend(edited, false);
+  assert.deepEqual(failed, edited);
+  const restored = JSON.parse(JSON.stringify(failed));
+  const retried = beginSend(restored, { ...blank, client_id: "c" });
+  assert.deepEqual(retried.unsent, original);
+  assert.deepEqual(finishSend(retried, true), { ...blank, text: "Two" });
 });
 test("offline drafts and plain work item text do not introduce HTML", () => {
   const original = "One <two> & three\nFour";

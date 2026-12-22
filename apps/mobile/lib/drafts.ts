@@ -6,9 +6,9 @@
 
 import * as Crypto from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
-import type { Outgoing } from "./contracts";
+import type { LocalDraft, Outgoing } from "./contracts";
 import { slug } from "./deployment";
-import { isId } from "./logic";
+import { hasDraft, isId } from "./logic";
 
 // Keychain entries may be limited to 2 KB. Store a small index, then replace the pointer only
 // after writing a complete new version. Queue writes so a slow save can never restore a sent draft.
@@ -33,6 +33,8 @@ function readList() {
 }
 async function clearParts(ref?: Pointer) {
   if (!ref) return;
+  // Keep keychain access sequential, including for long drafts with many parts.
+  // eslint-disable-next-line no-await-in-loop
   for (let i = 0; i < ref.size; i++) await SecureStore.deleteItemAsync("plane.chunk." + ref.version + "." + i);
 }
 async function remove(id: string) {
@@ -48,11 +50,11 @@ export function forgetDrafts(me?: string, rooms?: string[]) {
     await SecureStore.setItemAsync(registry, saved.filter((id) => allowed.has(id)).join("|"), options);
   });
 }
-export function saveDraft(me: string, room: string, draft: Outgoing | null) {
+export function saveDraft(me: string, room: string, draft: LocalDraft | null) {
   return enqueue(async () => {
     const id = key(me, room);
     const list = await readList();
-    if (!draft || (!draft.text && !draft.files.length && !draft.parent_id && !draft.request)) {
+    if (!draft || (!draft.unsent && !hasDraft(draft))) {
       await remove(id);
       if (list.includes(id)) await SecureStore.setItemAsync(registry, list.filter((k) => k !== id).join("|"), options);
       return;
@@ -63,29 +65,30 @@ export function saveDraft(me: string, room: string, draft: Outgoing | null) {
     const chunks = JSON.stringify(draft).match(/[\s\S]{1,450}/gu) || [];
     if (chunks.length > 160) throw Error("Draft too large.");
     for (const [i, chunk] of chunks.entries())
+      // eslint-disable-next-line no-await-in-loop
       await SecureStore.setItemAsync("plane.chunk." + version + "." + i, chunk, options);
     await SecureStore.setItemAsync(id, JSON.stringify({ version, size: chunks.length }), options);
     await clearParts(old);
   });
 }
 export function loadDraft(me: string, room: string) {
-  return enqueue(async (): Promise<Outgoing | undefined> => {
+  return enqueue(async (): Promise<LocalDraft | undefined> => {
     const ref = await pointer(key(me, room));
     if (!ref) return;
     let raw = "";
     for (let i = 0; i < ref.size; i++) {
+      // eslint-disable-next-line no-await-in-loop
       const chunk = await SecureStore.getItemAsync("plane.chunk." + ref.version + "." + i);
       if (!chunk) return;
       raw += chunk;
     }
-    const result = JSON.parse(raw) as Outgoing;
-    if (
-      isId(result.client_id) &&
-      typeof result.text === "string" &&
-      Array.isArray(result.files) &&
-      result.files.every((f) => typeof f?.uri === "string" && f.uri.startsWith("file://"))
-    )
-      return result;
+    const result = JSON.parse(raw) as LocalDraft;
+    const valid = (item: Outgoing) =>
+      isId(item.client_id) &&
+      typeof item.text === "string" &&
+      Array.isArray(item.files) &&
+      item.files.every((f) => typeof f?.uri === "string" && f.uri.startsWith("file://"));
+    if (valid(result) && (!result.unsent || valid(result.unsent))) return result;
   });
 }
 export const emptyDraft = (): Outgoing => ({ client_id: Crypto.randomUUID(), text: "", files: [], mentions: [] });

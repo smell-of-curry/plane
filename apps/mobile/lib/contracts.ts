@@ -109,6 +109,8 @@ export type Outgoing = {
   request?: "question" | "asset" | "review" | "decision";
   recipient_id?: string;
 };
+// An interrupted send stays separate from the next draft until it is confirmed.
+export type LocalDraft = Outgoing & { unsent?: Outgoing };
 export type State = { id: string; name: string; sequence: number; color: string; group: string };
 export type Module = {
   id: string;

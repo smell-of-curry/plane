@@ -8,10 +8,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { Alert, Keyboard, ScrollView, TextInput, View } from "react-native";
 import { failure, sendMessage, sessionGeneration, teamPost } from "./api";
-import type { Message, Outgoing, Room } from "./contracts";
+import type { LocalDraft, Message, Outgoing, Room } from "./contracts";
 import { emptyDraft, loadDraft, saveDraft } from "./drafts";
 import { FileDraft, PickFile } from "./files";
-import { mentions } from "./logic";
+import { beginSend, finishSend, mentions } from "./logic";
 import { Picker } from "./picker";
 import { useAction, useSession } from "./session";
 import { Button, Caption, IconButton, ui, useColors } from "./ui";
@@ -31,13 +31,13 @@ export function Composer({
 }) {
   const c = useColors(),
     { team, offline } = useSession();
-  const [draft, setDraft] = useState<Outgoing>();
+  const [draft, setDraft] = useState<LocalDraft>();
   const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState("");
   const [options, setOptions] = useState(false);
   const lastTyped = useRef(0);
-  const revision = useRef(0);
-  const pending = useRef<Outgoing | undefined>(undefined);
+  const latest = useRef<LocalDraft | undefined>(undefined);
+  const pending = useRef<LocalDraft | undefined>(undefined);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const contacts = team.people.filter((p) => p.id !== team.me && room.members.includes(p.id));
   const typing = contacts.filter((p) => room.typing.includes(p.id)).map((p) => p.name);
@@ -53,16 +53,30 @@ export function Composer({
       .then(() => setSaving(""))
       .catch(() => setSaving("Couldn’t save this draft on your phone."));
   }, [team.me, room.id]);
+  const replace = useCallback(
+    (next: LocalDraft, immediate = false) => {
+      latest.current = next;
+      setDraft(next);
+      pending.current = next;
+      clearTimeout(timer.current);
+      if (immediate) flush();
+      else timer.current = setTimeout(flush, 300);
+    },
+    [flush]
+  );
   useEffect(() => {
     let mounted = true;
     void loadDraft(team.me, room.id)
       .then((stored) => {
-        if (mounted) return setDraft(stored || emptyDraft());
-        return undefined;
+        if (!mounted) return undefined;
+        const restored = stored || emptyDraft();
+        latest.current = restored;
+        return setDraft(restored);
       })
       .catch(() => {
         if (!mounted) return;
-        setDraft(emptyDraft());
+        latest.current = emptyDraft();
+        setDraft(latest.current);
         setSaving("An earlier draft could not be restored.");
       });
     return () => {
@@ -72,37 +86,38 @@ export function Composer({
   }, [team.me, room.id, flush]);
   const send = useAction(
     async () => {
-      if (!draft) return;
-      flush();
-      const submitted = revision.current;
-      const ids = mentions(draft.text, contacts);
-      const message = await sendMessage(room.id, { ...draft, mentions: ids });
-      if (current.current !== sessionGeneration()) return;
+      const snapshot = latest.current;
+      if (!snapshot) return;
+      const next = beginSend(snapshot, emptyDraft());
+      const outgoing = next.unsent;
+      // Keep the same focused text view. A slow upload must not consume the
+      // next message, retain the previous attachments or dismiss the keyboard.
+      replace(next, true);
+      setOptions(false);
       setProblem("");
-      if (revision.current === submitted) {
-        setDraft(emptyDraft());
-        setOptions(false);
-        pending.current = undefined;
-        void saveDraft(team.me, room.id, null).catch(() => Alert.alert("Sent", "Couldn’t remove the saved draft."));
-      }
+      const message = await sendMessage(room.id, { ...outgoing, mentions: mentions(outgoing.text, contacts) });
+      if (current.current !== sessionGeneration()) return;
+      if (latest.current?.unsent?.client_id === outgoing.client_id) replace(finishSend(latest.current, true), true);
       sent(message);
     },
-    { refresh: false, onError: (error) => setProblem(failure(error)) }
+    {
+      refresh: false,
+      onError: (error) => {
+        if (latest.current) replace(finishSend(latest.current, false), true);
+        setProblem(failure(error));
+      },
+    }
   );
   const update = useCallback(
     (changes: Partial<Outgoing>) => {
-      if (!draft) return;
-      const next = { ...draft, ...changes };
+      if (!latest.current) return;
+      const next = { ...latest.current, ...changes };
       // A retry without edits must reuse the same server idempotency key.
-      if (problem || send.busy) next.client_id = emptyDraft().client_id;
-      revision.current++;
+      if (problem && !next.unsent) next.client_id = emptyDraft().client_id;
       setProblem("");
-      setDraft(next);
-      pending.current = next;
-      clearTimeout(timer.current);
-      timer.current = setTimeout(flush, 300);
+      replace(next);
     },
-    [draft, flush, problem, send.busy]
+    [replace, problem]
   );
   useEffect(() => {
     if (!draft || !replyTo) return;
@@ -139,6 +154,31 @@ export function Composer({
         <Caption>{active.join(", ")} working…</Caption>
       ) : null}
       {problem || saving ? <Caption color={c.danger}>{problem || saving}</Caption> : null}
+      {draft.unsent && !send.busy ? (
+        <View style={ui.row}>
+          <View style={ui.flex}>
+            <Caption lines={2}>Delivery unconfirmed · {draft.unsent.text || "Attachment"}</Caption>
+          </View>
+          <Button label="Retry" small disabled={offline} onPress={() => send.run()} />
+          <IconButton
+            label="Discard unsent message"
+            icon="close"
+            onPress={() => {
+              Alert.alert("Discard this unsent message?", "Your new draft will be kept.", [
+                { text: "Cancel", style: "cancel" },
+                {
+                  text: "Discard",
+                  style: "destructive",
+                  onPress: () => {
+                    if (latest.current) replace(finishSend(latest.current, true), true);
+                    setProblem("");
+                  },
+                },
+              ]);
+            }}
+          />
+        </View>
+      ) : null}
       {draft.parent_id ? (
         <View style={ui.row}>
           <View style={ui.flex}>
@@ -277,9 +317,9 @@ export function Composer({
           }}
         />
         <IconButton
-          icon={problem ? "refresh-circle" : "arrow-up-circle"}
-          label={problem ? "Retry message" : "Send message"}
-          disabled={blocked}
+          icon={problem && !draft.unsent ? "refresh-circle" : "arrow-up-circle"}
+          label={problem && !draft.unsent ? "Retry message" : "Send message"}
+          disabled={blocked || !!draft.unsent}
           busy={send.busy}
           onPress={() => send.run()}
         />
