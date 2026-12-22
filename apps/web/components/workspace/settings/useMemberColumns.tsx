@@ -69,32 +69,6 @@ export const useMemberColumns = () => {
     },
 
     {
-      key: "Display name",
-      content: t("workspace_settings.settings.members.details.display_name"),
-      tdRender: (rowData: RowData) => <div className="w-32 truncate">{rowData.member.display_name}</div>,
-      thRender: () => (
-        <MemberHeaderColumn
-          property="display_name"
-          displayFilters={filters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
-        />
-      ),
-    },
-
-    {
-      key: "Email address",
-      content: t("workspace_settings.settings.members.details.email_address"),
-      tdRender: (rowData: RowData) => <div className="w-48 truncate">{rowData.member.email}</div>,
-      thRender: () => (
-        <MemberHeaderColumn
-          property="email"
-          displayFilters={filters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
-        />
-      ),
-    },
-
-    {
       key: "Account type",
       content: t("workspace_settings.settings.members.details.account_type"),
       thRender: () => (
@@ -125,6 +99,40 @@ export const useMemberColumns = () => {
     },
 
     {
+      key: "Display name",
+      content: t("workspace_settings.settings.members.details.display_name"),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.display_name} className="w-28 truncate">
+          {rowData.member.display_name}
+        </div>
+      ),
+      thRender: () => (
+        <MemberHeaderColumn
+          property="display_name"
+          displayFilters={filters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+    },
+
+    {
+      key: "Email address",
+      content: t("workspace_settings.settings.members.details.email_address"),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.email} className="w-40 truncate">
+          {rowData.member.email}
+        </div>
+      ),
+      thRender: () => (
+        <MemberHeaderColumn
+          property="email"
+          displayFilters={filters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+    },
+
+    {
       key: "Authentication",
       content: t("workspace_settings.settings.members.details.authentication"),
       tdRender: (rowData: RowData) => {
@@ -150,6 +158,7 @@ export const useMemberColumns = () => {
     },
     {
       key: "More actions",
+      pinned: "end" as const,
       content: "",
       tdRender: (rowData: RowData) => (
         <ActionsColumn

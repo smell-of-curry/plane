@@ -56,8 +56,12 @@ export function MobileAppsPage({ workspaceSlug }: { workspaceSlug: string }) {
                   >
                     TestFlight
                   </a>
-                  . Accept the invite below and tap Install. Open Plane in TestFlight to turn on Automatic Updates or
-                  tap Update when a build is ready.
+                  .{" "}
+                  {data.ios.invite_url
+                    ? "Accept the invite below and tap Install."
+                    : "You’ll need an invitation to install Plane."}{" "}
+                  Once installed, open Plane in TestFlight to turn on Automatic Updates or tap Update when a build is
+                  ready.
                 </p>
                 {data.ios.invite_url ? (
                   <a

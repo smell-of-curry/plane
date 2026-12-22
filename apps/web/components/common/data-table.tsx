@@ -7,12 +7,14 @@
 import { Fragment } from "react";
 import type { ReactNode } from "react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@makeplane/propel/components/table";
-import type { TableRowProps, TableVariant } from "@makeplane/propel/components/table";
+import type { TablePinned, TableRowProps, TableVariant } from "@makeplane/propel/components/table";
 import { TableHead as TableHeadElement } from "@makeplane/propel/elements/table";
 import { Loader } from "@plane/blocks/skeleton";
 
 export type DataTableColumn<T> = {
   key: string;
+  /** Keep actions reachable when the table is wider than its viewport. */
+  pinned?: TablePinned;
   /** Column title. The header label unless `thRender` supplies richer content. */
   content: string;
   /**
@@ -66,11 +68,11 @@ export function DataTable<T>(props: DataTableProps<T>) {
         <TableRow>
           {columns.map((column) =>
             column.thRender ? (
-              <TableHeadElement key={column.key} variant={variant} pinned="none">
+              <TableHeadElement key={column.key} variant={variant} pinned={column.pinned ?? "none"}>
                 {column.thRender()}
               </TableHeadElement>
             ) : (
-              <TableHead key={column.key} label={column.content} pinned="none" />
+              <TableHead key={column.key} label={column.content} pinned={column.pinned ?? "none"} />
             )
           )}
         </TableRow>
@@ -90,7 +92,11 @@ export function DataTable<T>(props: DataTableProps<T>) {
           data.map((rowData) => {
             const key = keyExtractor(rowData);
             const cells = columns.map((column) => (
-              <TableCell key={`${column.key}-${key}`} pinned="none" padding={column.padding ?? "cell"}>
+              <TableCell
+                key={`${column.key}-${key}`}
+                pinned={column.pinned ?? "none"}
+                padding={column.padding ?? "cell"}
+              >
                 {column.tdRender(rowData)}
               </TableCell>
             ));

@@ -57,13 +57,13 @@ export function NameColumn(props: NameProps) {
 
   return (
     <div className="group relative">
-      <div className="flex w-72 items-center gap-2">
+      <div className="flex w-40 items-center gap-2">
         <div className="flex min-w-0 flex-1 items-center gap-x-2 gap-y-2 overflow-hidden">
           <Link href={`/${workspaceSlug}/profile/${id}`} className="flex shrink-0">
             <Avatar size="sm" src={getFileURL(avatar_url ?? "")} alt={display_name || email} />
           </Link>
-          <span className="truncate">
-            {first_name} {last_name}
+          <span className="truncate" title={[first_name, last_name].filter(Boolean).join(" ") || display_name}>
+            {[first_name, last_name].filter(Boolean).join(" ") || display_name}
           </span>
         </div>
       </div>
@@ -77,7 +77,7 @@ export function ActionsColumn(props: NameProps) {
   const { t } = useTranslation();
   const id = rowData.member.id;
   return (
-    <div className="flex min-w-12 justify-end">
+    <div className="flex w-8 justify-end">
       {!(isAdmin || id === currentUser?.id || canManageTeamProfile) ? null : (
         <Menu>
           <MenuTrigger
@@ -177,7 +177,7 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
               ([key, label]) => ({ key, label })
             );
             return (
-              <div className="w-32">
+              <div className="w-24">
                 <Select<TRoleOption>
                   getValues={() => roleOptions}
                   value={roleOptions.find((option) => option.key === String(rowData.original_role)) ?? null}
@@ -217,7 +217,7 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
           }}
         />
       ) : (
-        <div className="flex w-32">
+        <div className="flex w-24">
           <span>{roleLabel}</span>
         </div>
       )}

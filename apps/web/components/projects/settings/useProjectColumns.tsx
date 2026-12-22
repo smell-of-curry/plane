@@ -87,30 +87,6 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
       ),
     },
     {
-      key: "Display Name",
-      content: "Display name",
-      thRender: () => (
-        <MemberHeaderColumn
-          property="display_name"
-          displayFilters={displayFilters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
-        />
-      ),
-      tdRender: (rowData: RowData) => <div className="w-32">{rowData.member.display_name}</div>,
-    },
-    {
-      key: "Email",
-      content: "Email",
-      thRender: () => (
-        <MemberHeaderColumn
-          property="email"
-          displayFilters={displayFilters}
-          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
-        />
-      ),
-      tdRender: (rowData: RowData) => <div className="w-48 text-secondary">{rowData.member.email}</div>,
-    },
-    {
       key: "Account Type",
       content: "Account type",
       thRender: () => (
@@ -144,6 +120,38 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
       ),
     },
     {
+      key: "Display Name",
+      content: "Display name",
+      thRender: () => (
+        <MemberHeaderColumn
+          property="display_name"
+          displayFilters={displayFilters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.display_name} className="w-28 truncate">
+          {rowData.member.display_name}
+        </div>
+      ),
+    },
+    {
+      key: "Email",
+      content: "Email",
+      thRender: () => (
+        <MemberHeaderColumn
+          property="email"
+          displayFilters={displayFilters}
+          handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+      tdRender: (rowData: RowData) => (
+        <div title={rowData.member.email} className="w-40 truncate">
+          {rowData.member.email}
+        </div>
+      ),
+    },
+    {
       key: "Joining Date",
       content: "Joining date",
       thRender: () => (
@@ -157,6 +165,7 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
     },
     {
       key: "More Actions",
+      pinned: "end" as const,
       content: "",
       tdRender: (rowData: RowData) => (
         <ActionsColumn
