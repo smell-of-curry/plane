@@ -12,6 +12,8 @@ tests.add_file_references([project.main_group.new_file(File.join(__dir__, 'Navig
 tests.build_configurations.each do |config|
   config.build_settings.merge!(
     'TEST_TARGET_NAME' => app.name,
+    'PRODUCT_NAME' => '$(TARGET_NAME)',
+    'ONLY_ACTIVE_ARCH' => 'YES',
     'SWIFT_VERSION' => '5.0',
     'GENERATE_INFOPLIST_FILE' => 'YES',
     'PRODUCT_BUNDLE_IDENTIFIER' => 'com.example.plane.navigation-tests',
