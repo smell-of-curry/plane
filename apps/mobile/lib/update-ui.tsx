@@ -128,13 +128,7 @@ export function UpdateSettings() {
               onPress={() => void checkForUpdates(true)}
             />
             {status.kind === "available" || (status.kind === "error" && status.release) ? (
-              <Button
-                label="Update"
-                variant="primary"
-                disabled={offline || busy}
-                busy={status.kind === "downloading" || status.kind === "verifying"}
-                onPress={() => void startUpdate()}
-              />
+              <Button label="Update" variant="primary" disabled={offline || busy} onPress={() => void startUpdate()} />
             ) : null}
           </View>
         ) : (
