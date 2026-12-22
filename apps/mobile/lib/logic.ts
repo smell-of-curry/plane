@@ -48,6 +48,8 @@ function workspaceWebPath(parts: string[], url: URL): string | null {
   }
   if (parts[0] === "projects" && isId(parts[1])) {
     if (parts[2] === "issues" && isId(parts[3])) return issueRoute(parts[1], parts[3]);
+    if (parts[2] === "issues") return "/board?project=" + parts[1];
+    if (parts[2] === "modules" && isId(parts[3])) return "/board?project=" + parts[1] + "&module=" + parts[3];
     return "/project?project=" + parts[1];
   }
   return null;
@@ -114,7 +116,7 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
   const contacts = new Set(members.map((p) => p.id));
   const pins = new Set(team.sidebar?.pins);
   const order = new Map<string, number>();
-  const first = team.sidebar?.sections?.filter((s) => s === "people" || s === "groups")[0];
+  const first = team.sidebar?.sections?.find((s) => s === "people" || s === "groups");
   const sections = first === "people" ? (["people", "groups"] as const) : (["groups", "people"] as const);
   for (const key of sections) for (const id of team.sidebar?.[key] ?? []) order.set(id, order.size);
   const rank = (id: string) => order.get(id) ?? Infinity;
@@ -126,7 +128,7 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
     chats: Row[] = [],
     directory: Row[] = [],
     projects: Row[] = [];
-  for (const room of [...team.rooms].sort(compareRooms)) {
+  for (const room of [...team.rooms].toSorted(compareRooms)) {
     const peer = room.kind === "direct" ? room.members.find((id) => id !== team.me) : undefined;
     if (peer) direct.set(peer, room);
     if (mode === "directory") continue;
@@ -154,7 +156,7 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
   function section(title: string, items: Row[]) {
     if (!items.length) return;
     rows.push({ kind: "heading", title });
-    for (const item of items.sort((a, b) => rank(a.id) - rank(b.id))) rows.push(item.entry);
+    for (const item of items.toSorted((a, b) => rank(a.id) - rank(b.id))) rows.push(item.entry);
   }
   section("Pinned", pinned);
   section("Conversations", chats);
@@ -180,10 +182,25 @@ export function mentions(text: string, people: Person[]) {
     })
     .map((person) => person.id);
 }
-export function newestFirst(pages: { messages: Message[] }[]) {
+export function chronologicalMessages(pages: { messages: Message[] }[]) {
   const unique = new Map<number, Message>();
   for (const page of pages) for (const item of page.messages) if (!unique.has(item.id)) unique.set(item.id, item);
-  return [...unique.values()].sort((a, b) => b.id - a.id);
+  return [...unique.values()].toSorted((a, b) => a.id - b.id);
+}
+
+// Follow a live conversation until the reader scrolls back into history.
+export function nearLatest(content: number, viewport: number, offset: number) {
+  return content - (offset + viewport) <= 44;
+}
+
+export function moduleSummary(module: Module) {
+  const status = module.status.charAt(0).toUpperCase() + module.status.slice(1).replaceAll("-", " ");
+  const total = module.total_issues;
+  if (total === undefined) return status;
+  if (!total) return status + " · No work items";
+  if (module.completed_issues === undefined)
+    return status + " · " + total + (total === 1 ? " work item" : " work items");
+  return status + " · " + module.completed_issues + " of " + total + " complete";
 }
 
 export function itemTitle(issue: Pick<Issue, "module_ids" | "name">, modules: Module[]) {

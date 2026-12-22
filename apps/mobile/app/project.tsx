@@ -4,275 +4,107 @@
  * See the LICENSE file for details.
  */
 
-import { useInfiniteQuery } from "@tanstack/react-query";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
-import { FlatList, Modal, Pressable, useWindowDimensions, View } from "react-native";
+import { useState } from "react";
+import { FlatList, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
-import { denied, request } from "../lib/api";
-import type { Issue, IssuePage, Module, Project, State } from "../lib/contracts";
-import { itemRoot, projectRoot } from "../lib/deployment";
-import { issueRoute, itemTitle } from "../lib/logic";
-import { Picker } from "../lib/picker";
-import { useAction, useRead, useSession } from "../lib/session";
-import {
-  Avatar,
-  Body,
-  Button,
-  Caption,
-  Card,
-  Empty,
-  Field,
-  Heading,
-  Icon,
-  IconButton,
-  Load,
-  Row,
-  ui,
-  useColors,
-} from "../lib/ui";
+import type { Module, Project } from "../lib/contracts";
+import { projectRoot } from "../lib/deployment";
+import { moduleSummary } from "../lib/logic";
+import { useRead, useSession } from "../lib/session";
+import { Button, Empty, Field, Icon, IconButton, Load, Row, Section, ui, useColors, usePullRefresh } from "../lib/ui";
 
-export default function Board() {
+export default function ProjectHome() {
   const { project } = useLocalSearchParams<{ project: string }>();
   const { team } = useSession();
   const info = team.projects.find((p) => p.id === project);
-  if (!info) return <Empty title="Project unavailable" />;
-  return <Kanban key={info.id} project={info} />;
+  return info ? <Modules key={info.id} project={info} /> : <Empty title="Project unavailable" />;
 }
-function Kanban({ project }: { project: Project }) {
-  const c = useColors(),
-    { refresh, offline } = useSession(),
-    router = useRouter();
-  const width = Math.min(useWindowDimensions().width - 36, 385);
-  const [selected, setSelected] = useState<Issue>(),
-    [search, setSearch] = useState(""),
-    [query, setQuery] = useState("");
-  const [filter, setFilter] = useState(false),
-    [module, setModule] = useState<string[]>([]);
-  const states = useRead<State[]>(projectRoot(project.id) + "states/");
-  const modules = useRead<Module[]>(projectRoot(project.id) + "modules/");
-  const board = useRef<FlatList<State>>(null);
-  const columns = states.data?.filter((state) => state.group !== "triage").sort((a, b) => a.sequence - b.sequence);
-  const move = useAction<State>(async (state) => {
-    if (!selected) return;
-    await request(itemRoot(project.id, selected.id), { method: "PATCH", body: { state_id: state.id } });
-    const destination = columns?.findIndex((column) => column.id === state.id) ?? -1;
-    if (destination >= 0) board.current?.scrollToOffset({ offset: destination * width, animated: false });
-    setSelected(undefined);
-  });
-  useEffect(() => {
-    const timer = setTimeout(() => setQuery(search.trim()), 360);
-    return () => clearTimeout(timer);
-  }, [search]);
-  const add = (state?: string) => router.push("/create?project=" + project.id + (state ? "&state=" + state : ""));
+
+function Modules({ project }: { project: Project }) {
+  const router = useRouter();
+  const c = useColors();
+  const { refresh } = useSession();
+  const pull = usePullRefresh(refresh);
+  const [search, setSearch] = useState("");
+  const { data, error } = useRead<Module[]>(projectRoot(project.id) + "modules/");
+  const needle = search.toLowerCase().trim();
+  const matches = data?.filter((m) => m.name.toLowerCase().includes(needle));
+  const board = "/board?project=" + project.id;
   return (
-    <SafeAreaView edges={["bottom", "left", "right"]} style={ui.flex}>
+    <SafeAreaView edges={["left", "right", "bottom"]} style={ui.flex}>
       <Stack.Screen
         options={{
           title: project.name,
-          headerRight: () => <IconButton label="Add work item" icon="add" onPress={() => add()} />,
+          headerRight: () => (
+            <IconButton label="Add work item" icon="add" onPress={() => router.push("/create?project=" + project.id)} />
+          ),
         }}
       />
-      <View style={{ padding: 12, gap: 8 }}>
-        <View style={ui.row}>
-          <View style={ui.flex}>
-            <Field
-              placeholder="Find work by title"
-              value={search}
-              onChangeText={setSearch}
-              clearButtonMode="while-editing"
+      <FlatList
+        {...pull}
+        data={matches ?? []}
+        keyExtractor={(item) => item.id}
+        contentInsetAdjustmentBehavior="never"
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ padding: 16, width: "100%", maxWidth: 760, alignSelf: "center" }}
+        ListHeaderComponent={
+          <View style={[ui.stack, { paddingBottom: 14 }]}>
+            <Section
+              title="Modules"
+              action={<Button label="All work items" icon="albums-outline" small onPress={() => router.push(board)} />}
             />
-          </View>
-          <IconButton
-            icon="filter-outline"
-            label="Filter by module"
-            active={filter || !!module[0]}
-            onPress={() => setFilter(!filter)}
-          />
-        </View>
-        {filter ? (
-          <Card>
-            <Picker
-              label="Module"
-              placeholder="All modules"
-              selected={module}
-              choices={[{ id: "", name: "All modules" }, ...(modules.data || [])]}
-              change={setModule}
-            />
-          </Card>
-        ) : null}
-        {module[0] && !filter ? (
-          <Button
-            small
-            label={modules.data?.find((m) => m.id === module[0])?.name || "Module filter"}
-            icon="close"
-            onPress={() => setModule([])}
-          />
-        ) : null}
-      </View>
-      {!columns ? (
-        <Load error={states.error} retry={refresh} />
-      ) : !columns.length ? (
-        <Empty title="No board columns" />
-      ) : (
-        <FlatList
-          ref={board}
-          horizontal
-          data={columns}
-          keyExtractor={(s) => s.id}
-          snapToInterval={width}
-          decelerationRate="fast"
-          contentContainerStyle={{ paddingHorizontal: 9 }}
-          initialNumToRender={2}
-          windowSize={4}
-          showsHorizontalScrollIndicator={false}
-          renderItem={({ item }) => (
-            <Column
-              project={project}
-              modules={modules.data || []}
-              filter={module[0] || ""}
-              state={item}
-              width={width}
-              query={query}
-              move={setSelected}
-              add={() => add(item.id)}
-            />
-          )}
-        />
-      )}
-      <Modal
-        visible={!!selected}
-        animationType="slide"
-        presentationStyle="pageSheet"
-        onRequestClose={() => setSelected(undefined)}
-      >
-        <SafeAreaView style={{ flex: 1, backgroundColor: c.background }}>
-          <View style={[ui.inset, ui.stack]}>
-            <Heading title="Move to" right={<Button label="Cancel" small onPress={() => setSelected(undefined)} />} />
-            <Body lines={2}>{selected?.name}</Body>
-          </View>
-          <FlatList
-            data={columns || []}
-            keyExtractor={(s) => s.id}
-            renderItem={({ item }) => (
-              <Row
-                title={item.name}
-                left={<Icon name="ellipse" color={item.color} size={14} />}
-                selected={item.id === selected?.state_id}
-                disabled={offline || move.busy || item.id === selected?.state_id}
-                onPress={() => move.run(item)}
+            {data?.length ? (
+              <Field
+                placeholder="Find a module"
+                value={search}
+                onChangeText={setSearch}
+                clearButtonMode="while-editing"
               />
-            )}
-          />
-        </SafeAreaView>
-      </Modal>
+            ) : null}
+          </View>
+        }
+        ListEmptyComponent={
+          !data ? (
+            <Load error={error} retry={refresh} />
+          ) : needle ? (
+            <Empty title="No matching modules" action={<Button label="Clear search" onPress={() => setSearch("")} />} />
+          ) : (
+            <Empty
+              title="No modules yet"
+              hint="Open All work items to see this project’s board."
+              icon="layers-outline"
+            />
+          )
+        }
+        renderItem={({ item, index }) => (
+          <View
+            style={{
+              overflow: "hidden",
+              borderTopLeftRadius: index === 0 ? 14 : 0,
+              borderTopRightRadius: index === 0 ? 14 : 0,
+              borderBottomLeftRadius: index === (matches?.length ?? 0) - 1 ? 14 : 0,
+              borderBottomRightRadius: index === (matches?.length ?? 0) - 1 ? 14 : 0,
+            }}
+          >
+            <Row
+              title={item.name}
+              subtitle={moduleSummary(item)}
+              left={
+                item.status === "completed" ? (
+                  <Icon name="checkmark-circle" color={c.positive} />
+                ) : item.status === "in-progress" ? (
+                  <Icon name="time-outline" />
+                ) : (
+                  <Icon name="layers-outline" color={c.secondary} />
+                )
+              }
+              onPress={() => router.push(board + "&module=" + item.id)}
+            />
+          </View>
+        )}
+      />
     </SafeAreaView>
-  );
-}
-
-function Column({
-  project,
-  state,
-  modules,
-  width,
-  query,
-  filter,
-  move,
-  add,
-}: {
-  project: Project;
-  state: State;
-  modules: Module[];
-  width: number;
-  query: string;
-  filter: string;
-  move: (issue: Issue) => void;
-  add: () => void;
-}) {
-  const { team, refresh } = useSession(),
-    router = useRouter(),
-    c = useColors();
-  const rows = useInfiniteQuery({
-    queryKey: ["board", team.me, project.id, state.id, query, filter],
-    initialPageParam: "",
-    queryFn: ({ signal, pageParam }) => {
-      const params = new URLSearchParams({ per_page: "40", order_by: "-updated_at", state: state.id });
-      if (pageParam) params.set("cursor", pageParam);
-      if (query) params.set("name", query);
-      if (filter) params.set("module", filter);
-      return request<IssuePage>(projectRoot(project.id) + "issues/?" + params.toString(), { signal });
-    },
-    getNextPageParam: (page) => (page.next_page_results ? page.next_cursor : undefined),
-  });
-  const issues =
-    rows.data && !denied(rows.error)
-      ? [...new Map(rows.data.pages.flatMap((page) => page.results).map((item) => [item.id, item])).values()]
-      : undefined;
-  return (
-    <View style={{ width, paddingHorizontal: 5, gap: 7 }}>
-      <View style={ui.row}>
-        <Icon name="ellipse" color={state.color} size={13} />
-        <View style={ui.flex}>
-          <Body strong lines={1}>
-            {state.name}
-          </Body>
-        </View>
-        {issues ? (
-          <Caption>
-            {issues.length}
-            {rows.hasNextPage ? "+" : ""}
-          </Caption>
-        ) : null}
-        <IconButton label={"Add to " + state.name} icon="add" onPress={add} />
-      </View>
-      {!issues ? (
-        <Load error={rows.error} retry={refresh} />
-      ) : (
-        <FlatList
-          data={issues}
-          keyExtractor={(issue) => issue.id}
-          onRefresh={refresh}
-          refreshing={rows.isRefetching}
-          contentContainerStyle={{ gap: 10, paddingBottom: 32 }}
-          ListEmptyComponent={<Empty title="No items" icon="albums-outline" />}
-          ListFooterComponent={
-            rows.hasNextPage ? (
-              <Button label="Load more" busy={rows.isFetchingNextPage} onPress={() => void rows.fetchNextPage()} />
-            ) : undefined
-          }
-          renderItem={({ item }) => {
-            const owners = team.people.filter((p) => item.assignee_ids?.includes(p.id));
-            return (
-              <Card>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityHint="Hold to move this item"
-                  onLongPress={() => move(item)}
-                  onPress={() => router.push(issueRoute(project.id, item.id))}
-                  style={({ pressed }) => [ui.inset, ui.compact, { backgroundColor: pressed ? c.tint : c.surface }]}
-                >
-                  <Caption>
-                    {project.identifier}-{item.sequence_id}
-                    {item.priority !== "none" ? " · " + item.priority : ""}
-                  </Caption>
-                  <Body strong lines={3}>
-                    {itemTitle(item, modules)}
-                  </Body>
-                  <View style={ui.row}>
-                    {owners.slice(0, 3).map((p) => (
-                      <Avatar key={p.id} size={24} person={p} />
-                    ))}
-                    <View style={ui.flex}>
-                      <Caption lines={1}>{owners.length ? owners.map((p) => p.name).join(", ") : "Unassigned"}</Caption>
-                    </View>
-                    <IconButton icon="arrow-forward-circle-outline" label="Move work item" onPress={() => move(item)} />
-                  </View>
-                </Pressable>
-              </Card>
-            );
-          }}
-        />
-      )}
-    </View>
   );
 }

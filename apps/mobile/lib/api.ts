@@ -192,7 +192,7 @@ export async function sendMessage(room: string, draft: Outgoing) {
   return teamPost<Message>(path, data);
 }
 
-export async function listen(signal: AbortSignal, change: () => void) {
+export async function listen(signal: AbortSignal, change: () => void, heartbeat: () => void) {
   const response = await streamFetch(origin + "/live/team/" + slug + "/events", {
     credentials: "include",
     headers: { Accept: "text/event-stream" },
@@ -201,14 +201,17 @@ export async function listen(signal: AbortSignal, change: () => void) {
   if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
     throw new PlaneError(response.status, "Live connection unavailable.");
   }
-  change();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
   try {
     while (!signal.aborted) {
+      // Each partial event depends on the previous chunk.
+      // eslint-disable-next-line no-await-in-loop
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || signal.aborted) break;
+      // The service sends a comment every 15s, including on a quiet workspace.
+      heartbeat();
       const result = lineEvent(pending + decoder.decode(value, { stream: true }));
       pending = result.rest;
       if (result.refresh && !signal.aborted) change();

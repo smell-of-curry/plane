@@ -28,11 +28,11 @@ export default function Tabs() {
   `}</style>
       ) : null}
       <NativeTabs tintColor={c.primary}>
-        <NativeTabs.Trigger name="index">
+        <NativeTabs.Trigger disableAutomaticContentInsets={Platform.OS === "ios"} name="index">
           <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon sf={{ default: "house", selected: "house.fill" }} md="home" />
         </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="work">
+        <NativeTabs.Trigger disableAutomaticContentInsets={Platform.OS === "ios"} name="work">
           <NativeTabs.Trigger.Label>Your work</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon
             sf={{ default: "checkmark.circle", selected: "checkmark.circle.fill" }}
@@ -40,14 +40,14 @@ export default function Tabs() {
           />
           {needsYou > 0 ? <NativeTabs.Trigger.Badge>{String(needsYou)}</NativeTabs.Trigger.Badge> : null}
         </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="projects">
+        <NativeTabs.Trigger disableAutomaticContentInsets={Platform.OS === "ios"} name="projects">
           <NativeTabs.Trigger.Label>Projects</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon
             sf={{ default: "rectangle.split.3x1", selected: "rectangle.split.3x1.fill" }}
             md="view_kanban"
           />
         </NativeTabs.Trigger>
-        <NativeTabs.Trigger name="people">
+        <NativeTabs.Trigger disableAutomaticContentInsets={Platform.OS === "ios"} name="people">
           <NativeTabs.Trigger.Label>People</NativeTabs.Trigger.Label>
           <NativeTabs.Trigger.Icon sf={{ default: "person.2", selected: "person.2.fill" }} md="people" />
           {messages > 0 ? (

@@ -8,7 +8,7 @@ import { useNetInfo } from "@react-native-community/netinfo";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
-import { useGlobalSearchParams, useRouter } from "expo-router";
+import { useGlobalSearchParams, useIsFocused, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
@@ -41,7 +41,8 @@ type SessionContext = {
   offline: boolean;
   pushStatus: string;
   enablePush: () => Promise<void>;
-  refresh: () => void;
+  refresh: () => Promise<void>;
+  refreshTeam: () => Promise<void>;
   logout: () => Promise<void>;
 };
 const Session = createContext<SessionContext | null>(null);
@@ -58,8 +59,8 @@ Notifications.setNotificationHandler({
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 20_000,
-      gcTime: 120_000,
+      staleTime: 60_000,
+      gcTime: 300_000,
       networkMode: "always",
       retry: (attempt, error) => attempt < 1 && !denied(error),
     },
@@ -73,10 +74,11 @@ export function useSession() {
 }
 export function useRead<T>(path: string, enabled = true) {
   const { team } = useSession();
+  const focused = useIsFocused();
   const result = useQuery<T>({
     queryKey: ["read", team.me, path],
     queryFn: ({ signal }) => request<T>(path, { signal }),
-    enabled,
+    enabled: enabled && focused,
   });
   return { ...result, data: denied(result.error) ? undefined : result.data };
 }
@@ -128,56 +130,76 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
   const { isConnected, isInternetReachable } = useNetInfo();
   const offline = isConnected === false || isInternetReachable === false;
   const [pushStatus, setPushStatus] = useState("Not connected");
-  const refresh = useCallback(() => {
-    void client.invalidateQueries({ refetchType: "active" }, { cancelRefetch: false });
-  }, [client]);
+  // Writes invalidate dependent data, including screens deeper in the stack.
+  // A live signal only needs to fetch what the user can currently see.
+  const refresh = useCallback(
+    () => client.invalidateQueries({ refetchType: "active" }, { cancelRefetch: false }),
+    [client]
+  );
+  const refreshTeam = useCallback(
+    () => client.refetchQueries({ queryKey: INDEX, exact: true }, { cancelRefetch: false }),
+    [client]
+  );
+  const sync = useCallback(() => client.refetchQueries({ type: "active" }, { cancelRefetch: false }), [client]);
+  const started = useRef(false);
   const lastResponse = Notifications.useLastNotificationResponse();
   const processed = useRef("");
   useEffect(() => {
-    const request = lastResponse?.notification.request;
-    if (!request || processed.current === request.identifier) return;
-    processed.current = request.identifier;
-    const route = pushRoute(request.content.data || {}, slug);
+    const notification = lastResponse?.notification.request;
+    if (!notification || processed.current === notification.identifier) return;
+    processed.current = notification.identifier;
+    const route = pushRoute(notification.content.data || {}, slug);
     if (route) router.push(route);
     Notifications.clearLastNotificationResponse();
   }, [lastResponse, router]);
   useEffect(() => {
     const update = AppState.addEventListener("change", (state) => setActive(state === "active"));
-    const receipt = Notifications.addNotificationReceivedListener(refresh);
+    const receipt = Notifications.addNotificationReceivedListener(() => void sync());
     return () => {
       update.remove();
       receipt.remove();
     };
-  }, [refresh]);
+  }, [sync]);
 
   useEffect(() => {
     if (!active || offline) return;
-    refresh();
+    if (started.current) void sync();
+    started.current = true;
     // A non-streaming proxy or an expired SSE connection should never leave the foreground stale.
     let lastSignal = Date.now();
+    let reconnecting = false;
     const resync = setInterval(() => {
-      if (Date.now() - lastSignal > 35_000) refresh();
+      if (Date.now() - lastSignal > 35_000) void sync();
     }, 40_000);
     let retry: ReturnType<typeof setTimeout> | undefined;
     let batch: ReturnType<typeof setTimeout> | undefined;
     const ctrl = new AbortController();
     let delay = 1_000;
-    function changed() {
+    function heartbeat() {
       lastSignal = Date.now();
       delay = 1_000;
+    }
+    function changed() {
       if (!batch)
         batch = setTimeout(() => {
           batch = undefined;
-          refresh();
+          void sync();
         }, 230);
     }
     async function start() {
       try {
-        await listen(ctrl.signal, changed);
+        await listen(ctrl.signal, changed, () => {
+          heartbeat();
+          if (reconnecting) {
+            reconnecting = false;
+            changed();
+          }
+        });
       } catch (error) {
-        if (denied(error)) refresh();
+        if (denied(error) && !ctrl.signal.aborted) void refreshTeam();
       }
       if (!ctrl.signal.aborted) {
+        reconnecting = true;
         retry = setTimeout(start, delay);
         delay = Math.min(45_000, delay * 2);
       }
@@ -189,7 +211,7 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
       clearTimeout(batch);
       clearInterval(resync);
     };
-  }, [active, offline, refresh]);
+  }, [active, offline, refreshTeam, sync]);
 
   const register = useCallback(async (prompt: boolean) => {
     const version = sessionGeneration();
@@ -245,7 +267,7 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
   }, [unread]);
   const allowed = team.rooms
     .map((room) => room.id)
-    .sort()
+    .toSorted()
     .join(",");
   useEffect(() => {
     void forgetDrafts(team.me, allowed.split(",")).catch(() =>
@@ -253,8 +275,17 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
     );
   }, [team.me, allowed]);
   const context = useMemo(
-    () => ({ team, active, offline, pushStatus, enablePush: () => register(true), refresh, logout: onLogout }),
-    [active, offline, pushStatus, team, refresh, onLogout, register]
+    () => ({
+      team,
+      active,
+      offline,
+      pushStatus,
+      enablePush: () => register(true),
+      refresh,
+      refreshTeam,
+      logout: onLogout,
+    }),
+    [active, offline, pushStatus, team, refresh, refreshTeam, onLogout, register]
   );
   return (
     <Session.Provider value={context}>

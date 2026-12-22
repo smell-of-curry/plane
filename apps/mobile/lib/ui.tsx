@@ -6,12 +6,11 @@
 
 import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ComponentProps, ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Image,
-  KeyboardAvoidingView,
   Platform,
   Pressable,
   RefreshControl,
@@ -100,38 +99,55 @@ export function Body({ children, lines, strong = false }: { children: ReactNode;
   );
 }
 
+// iOS changes the scroll offset when a refresh starts. Background updates must
+// never start a pull gesture, including when a suspended tab becomes visible.
+export function usePullRefresh(refresh?: () => Promise<void>) {
+  const [refreshing, setRefreshing] = useState(false);
+  const pulling = useRef(false);
+  async function onRefresh() {
+    if (!refresh || pulling.current) return;
+    pulling.current = true;
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      pulling.current = false;
+      setRefreshing(false);
+    }
+  }
+  return { refreshing, onRefresh };
+}
+
 export function Screen({
   children,
   refresh,
-  busy = false,
   keyboard = false,
   tab = false,
 }: {
   children: ReactNode;
-  refresh?: () => void;
-  busy?: boolean;
+  refresh?: () => Promise<void>;
   keyboard?: boolean;
   tab?: boolean;
 }) {
   const c = useColors(),
-    insets = useSafeAreaInsets();
+    insets = useSafeAreaInsets(),
+    pull = usePullRefresh(refresh);
   return (
-    <KeyboardAvoidingView
+    <View
       style={{
         flex: 1,
         backgroundColor: c.background,
-        paddingTop: tab && Platform.OS === "android" ? insets.top : 0,
+        paddingTop: tab ? insets.top : 0,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}
-      behavior={keyboard && Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={tab ? 0 : insets.top + 44}
     >
       <ScrollView
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustKeyboardInsets={keyboard}
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: tab ? 6 : 16,
@@ -141,13 +157,11 @@ export function Screen({
           alignSelf: "center",
           gap: 14,
         }}
-        refreshControl={
-          refresh ? <RefreshControl refreshing={busy} onRefresh={refresh} tintColor={c.primary} /> : undefined
-        }
+        refreshControl={refresh ? <RefreshControl {...pull} tintColor={c.primary} /> : undefined}
       >
         {children}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

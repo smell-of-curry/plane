@@ -20,7 +20,9 @@ import {
   lineEvent,
   localUrl,
   mentions,
-  newestFirst,
+  chronologicalMessages,
+  nearLatest,
+  moduleSummary,
   parseWorkItemRef,
   plainText,
   pushRoute,
@@ -60,6 +62,25 @@ test("short pinned-host links omit the workspace slug", () => {
   assert.equal(route(deploy.origin + "/projects/" + project + "/issues/" + issue), issueRoute(project, issue));
   assert.equal(route(deploy.origin + "/projects/" + project), "/project?project=" + project);
   assert.equal(route(deploy.origin + "/people?user=" + me), "/profile?user=" + me);
+});
+test("projects open Modules but explicit board, module and item links retain their destination", () => {
+  for (const root of ["/team/projects/", "/projects/"]) {
+    const base = root + project;
+    assert.equal(route(base + "/modules/"), "/project?project=" + project);
+    assert.equal(route(base + "/issues/"), "/board?project=" + project);
+    assert.equal(route(base + "/modules/" + issue + "/"), "/board?project=" + project + "&module=" + issue);
+    assert.equal(route(base + "/modules/not-an-id"), "/project?project=" + project);
+    assert.equal(route(base + "/issues/" + issue), issueRoute(project, issue));
+  }
+});
+test("module rows use the complete project counts without loading the board", () => {
+  assert.equal(
+    moduleSummary({ status: "in-progress", total_issues: 90, completed_issues: 7 }),
+    "In progress · 7 of 90 complete"
+  );
+  assert.equal(moduleSummary({ status: "planned", total_issues: 0 }), "Planned · No work items");
+  assert.equal(moduleSummary({ status: "planned", total_issues: 1 }), "Planned · 1 work item");
+  assert.equal(moduleSummary({ status: "backlog" }), "Backlog");
 });
 test("custom scheme links still require the configured workspace slug", () => {
   assert.equal(route("plane-workspace://people/" + room), "/");
@@ -109,19 +130,25 @@ test("room ordering keeps pins, then non-muted unread, then recency", () => {
   const older = { ...direct, updated_at: "2025-02-02" };
   const pin = { ...older, pinned: true, unread: 0 };
   const muted = { ...direct, muted: true };
-  assert.deepEqual([muted, older, pin].sort(compareRooms), [pin, older, muted]);
+  assert.deepEqual([muted, older, pin].toSorted(compareRooms), [pin, older, muted]);
   assert.equal(visibleName(direct, first), "Dee Lin");
 });
 test("mention matching handles spaces and punctuation without tagging similar names", () => {
   assert.deepEqual(mentions("Thanks @Dee Lin! @Pat?", people), [me, issue]);
   assert.deepEqual(mentions("no@pat.io, @Patricia or @Dee", people), []);
 });
-test("overlapping history pages keep refreshed messages and omit duplicates", () => {
+test("chat reads downwards and keeps the new copy when history pages overlap", () => {
   const latest = { id: 42, text: "edited" };
   assert.deepEqual(
-    newestFirst([{ messages: [{ id: 41 }, latest] }, { messages: [{ id: 40 }, { id: 42, text: "old" }] }]),
-    [latest, { id: 41 }, { id: 40 }]
+    chronologicalMessages([{ messages: [{ id: 41 }, latest] }, { messages: [{ id: 40 }, { id: 42, text: "old" }] }]),
+    [{ id: 40 }, { id: 41 }, latest]
   );
+});
+test("only readers near the newest message follow the moving end of a chat", () => {
+  assert.equal(nearLatest(310, 640, 0), true);
+  assert.equal(nearLatest(1900, 600, 1280), true);
+  assert.equal(nearLatest(1900, 600, 950), false);
+  assert.equal(nearLatest(1900, 600, 0), false);
 });
 test("offline drafts and plain work item text do not introduce HTML", () => {
   const original = "One <two> & three\nFour";
@@ -163,9 +190,9 @@ test("only eligible testers can claim a live check", () => {
   assert.equal(checkAction({ status: "untested" }, me, true, false), null);
 });
 test("a split server event refreshes only after receiving the complete frame", () => {
-  const first = lineEvent("event: message\r\ndata: team:re");
-  assert.equal(first.refresh, false);
-  const second = lineEvent(first.rest + "fresh\r\n\r\n: ping\r\n\r\n");
+  const fragment = lineEvent("event: message\r\ndata: team:re");
+  assert.equal(fragment.refresh, false);
+  const second = lineEvent(fragment.rest + "fresh\r\n\r\n: ping\r\n\r\n");
   assert.equal(second.refresh, true);
   assert.equal(second.rest, "");
   assert.equal(lineEvent(": heartbeat\n\n").refresh, false);
@@ -225,18 +252,18 @@ test("explicit room order beats recency, unused project shortcuts only appear in
     unread: 0,
     updated_at: "2025-01-02",
   };
-  const project = { id: "active", name: "Server Updates", identifier: "ADDON" };
+  const activeProject = { id: "active", name: "Server Updates", identifier: "ADDON" };
   const empty = {
     ...group,
     kind: "project",
-    project_id: project.id,
+    project_id: activeProject.id,
     id: "empty",
-    name: project.name,
+    name: activeProject.name,
     has_messages: false,
   };
   const team = {
     ...first,
-    projects: [project],
+    projects: [activeProject],
     rooms: [{ ...direct, preview: "" }, group, empty],
     sidebar: { groups: ["design"] },
   };

@@ -8,8 +8,15 @@ final class NavigationTests: XCTestCase {
 
     override func setUpWithError() throws {
         continueAfterFailure = false
+        app.terminate()
+        _ = try fixture("reset")
         app.launch()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+    }
+
+    func fixture(_ path: String) throws -> [String: Int] {
+        let address = URL(string: "http://127.0.0.1:8765/" + path)!
+        return try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: address))
     }
 
     func capture(_ name: String) {
@@ -31,9 +38,73 @@ final class NavigationTests: XCTestCase {
         return item
     }
 
+    func visible(_ item: XCUIElement) {
+        let displayed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: item)
+        XCTAssertEqual(XCTWaiter.wait(for: [displayed], timeout: 8), .completed, app.debugDescription)
+    }
+
+    func belowHeader(_ control: XCUIElement) {
+        visible(control)
+        let bottom = app.navigationBars.firstMatch.frame.maxY
+        XCTAssertGreaterThan(bottom, 0)
+        XCTAssertGreaterThanOrEqual(control.frame.minY, bottom - 1, "\(control.label) intersects the navigation bar")
+    }
+
+    func testRepeatedTabSwitches() throws {
+        tab("Your work")
+        let heading = find("Assigned to you")
+        visible(find("Check the preview"))
+        let original = heading.frame.minY
+        XCTAssertLessThan(original, app.frame.height / 3)
+        let initial = try fixture("counts")
+        for _ in 0..<3 {
+            tab("Projects")
+            tab("People")
+            tab("Home")
+            tab("Your work")
+            XCTAssertEqual(heading.frame.minY, original, accuracy: 2)
+            visible(find("Check the preview"))
+        }
+        let repeated = try fixture("counts")
+        print("Tab requests \(initial) -> \(repeated)")
+        XCTAssertEqual(initial, repeated, "Returning to a fresh tab caused network traffic")
+        _ = try fixture("publish")
+        visible(find("Revised preview"))
+        XCTAssertEqual(heading.frame.minY, original, accuracy: 2)
+        capture("your-work")
+    }
+
+    func testProjectNavigation() throws {
+        tab("Projects")
+        find("Server Updates").tap()
+        let search = find("Find a module")
+        belowHeader(search)
+        XCTAssertTrue(find("1 of 3 complete").isHittable)
+        XCTAssertFalse(try fixture("counts").keys.contains { $0.hasSuffix("/issues/") || $0.hasSuffix("/states/") })
+        capture("modules")
+        search.tap()
+        search.typeText("Invent")
+        find("Inventory").tap()
+        belowHeader(find("Find work by title"))
+        visible(find("Filtered task"))
+        capture("board")
+        find("Filter by module").tap()
+        visible(find("Module", type: .button))
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        visible(find("All work items"))
+        find("All work items").tap()
+        visible(find("Open task"))
+    }
+
     func testChat() throws {
         tab("People")
         find("All set for the demo").tap()
+        let first = find("Morning team")
+        let second = find("All set for the demo")
+        belowHeader(first)
+        XCTAssertLessThan(first.frame.minY - app.navigationBars.firstMatch.frame.maxY, 110)
+        XCTAssertGreaterThan(second.frame.minY, first.frame.maxY)
+        capture("short-chat")
         let input = find("Message", type: .textView)
         input.tap()
         let keyboard = app.keyboards.firstMatch
@@ -43,5 +114,47 @@ final class NavigationTests: XCTestCase {
         let gap = keyboard.frame.minY - input.frame.maxY
         print("Keyboard gap \(gap), input \(input.frame), keyboard \(keyboard.frame)")
         XCTAssertTrue((-2...20).contains(gap))
+        belowHeader(first)
+        find("Send message").tap()
+        let sent = find("Sent from the simulator", type: .staticText)
+        visible(sent)
+        XCTAssertGreaterThan(sent.frame.minY, second.frame.maxY)
+        XCTAssertLessThan(sent.frame.maxY, input.frame.minY)
+        XCTAssertTrue(keyboard.exists)
+        find("Conversation options").tap()
+        let search = find("Search this conversation")
+        belowHeader(search)
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        visible(find("Mute"))
+        visible(find("Profile"))
+        capture("chat-options")
+        search.tap()
+        search.typeText("Morning\n")
+        visible(find("Back to latest messages"))
+        visible(find("Morning team"))
+        find("Back to latest messages").tap()
+        visible(find("Sent from the simulator"))
+        find("Conversation options").tap()
+        belowHeader(find("Search this conversation"))
+        find("Conversation options").tap()
+        visible(input)
+        XCTAssertGreaterThan(input.frame.maxY, app.frame.height - 90)
+    }
+
+    func testReadingEarlierHistory() throws {
+        tab("People")
+        find("Release room").tap()
+        visible(find("Progress report 45"))
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        let bottom = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+        top.press(forDuration: 0.1, thenDragTo: bottom)
+        _ = try fixture("publish?group")
+        let jump = find("unread")
+        visible(jump)
+        XCTAssertNil(try fixture("counts")["read:66"])
+        jump.tap()
+        visible(find("New group message"))
+        XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(try fixture("counts")["read:66"], 1)
     }
 }

@@ -64,7 +64,22 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(value));
   };
   if (path === "/counts") return send(counts);
+  if (path === "/reset") {
+    thread.length = 2;
+    archive.length = 45;
+    direct.preview = thread[1].text;
+    group.unread = 0;
+    item.name = "Check the preview";
+    for (const key of Object.keys(counts)) delete counts[key];
+    return send({});
+  }
   if (path === "/publish") {
+    if (url.searchParams.has("group")) {
+      archive.push(message(66, "New group message", peer, group.id));
+      group.unread = 1;
+    } else {
+      item.name = "Revised preview";
+    }
     for (const stream of streams) stream.write("data: team:refresh\n\n");
     return send({});
   }
@@ -86,7 +101,10 @@ const server = createServer(async (req, res) => {
   if (path === "team/index/") return send(team);
   if (path === "team/feed/") return send({ posts: [], last_visit: date });
   if (path === "team/qa/") return send([]);
-  if (path === "team/profile/" + me + "/") return send({ person: team.people[0], work: [item], activity: [] });
+  if (path === "team/profile/" + me + "/") {
+    if (counts[key] > 1) await new Promise((done) => setTimeout(done, 550));
+    return send({ person: team.people[0], work: [item], activity: [] });
+  }
   if (path === "projects/" + project + "/modules/")
     return send([
       { id: moduleId, name: "Inventory", status: "in-progress", total_issues: 3, completed_issues: 1 },
@@ -116,6 +134,10 @@ const server = createServer(async (req, res) => {
       for await (const chunk of req) raw += chunk;
       const body = raw ? JSON.parse(raw) : {};
       if (!path.endsWith("/messages/")) {
+        if (body.read) {
+          target.unread = 0;
+          counts["read:" + body.read] = (counts["read:" + body.read] || 0) + 1;
+        }
         if (typeof body.pinned === "boolean") target.pinned = body.pinned;
         if (typeof body.muted === "boolean") target.muted = body.muted;
         return send(target);

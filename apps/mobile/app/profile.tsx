@@ -20,14 +20,14 @@ export default function Person() {
     router = useRouter();
   const chat = useConversation();
   const person = team.people.find((p) => p.id === user);
-  const { data, error, isRefetching } = useRead<Profile>(teamRoot + "profile/" + user + "/", isId(user) && !!person);
+  const { data, error } = useRead<Profile>(teamRoot + "profile/" + user + "/", isId(user) && !!person);
   const pause = useAction<boolean>((paused) => teamPost("agents/" + user + "/", { paused }));
   if (!person) return <Empty title="Member unavailable" />;
   const projects = team.projects.filter((p) => person.projects.includes(p.id));
   const owner = team.people.find((member) => member.id === person.owner);
   const self = team.me === person.id;
   return (
-    <Screen refresh={refresh} busy={isRefetching}>
+    <Screen refresh={refresh}>
       <Card pad>
         <View style={ui.row}>
           <Avatar person={person} size={57} />

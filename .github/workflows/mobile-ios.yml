@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: mobile-ios-${{ github.ref }}
+  group: mobile-ios-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -19,7 +19,7 @@ permissions:
 jobs:
   simulator:
     name: iPhone navigation and messaging
-    runs-on: macos-26
+    runs-on: macos-latest
     timeout-minutes: 45
     env:
       EXPO_NO_TELEMETRY: 1
@@ -35,6 +35,9 @@ jobs:
           cache-dependency-path: apps/mobile/package-lock.json
       - name: Prepare iOS simulator
         run: |
+          if [[ -d /Applications/Xcode_27.1.app ]]; then
+            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
+          fi
           xcodebuild -version
           xcrun simctl list runtimes
           udid=$(xcrun simctl list devices available -j | node -e '

@@ -27,10 +27,7 @@ export default function QA() {
   const [history, setHistory] = useState<string[]>([]);
   const allowed = team.projects.some((p) => p.id === project) && isId(issue);
   const endpoint = "qa/" + issue + "/";
-  const { data, error, isRefetching } = useRead<Review>(
-    teamRoot + endpoint + (history[0] ? "?build=" + history[0] : ""),
-    allowed
-  );
+  const { data, error } = useRead<Review>(teamRoot + endpoint + (history[0] ? "?build=" + history[0] : ""), allowed);
   const approval = useAction<string>((build_id) => teamPost(endpoint, { action: "approve", build_id }));
   if (!allowed || (data && !data.enabled)) return <Empty title="Review unavailable" />;
   if (!data) return <Load error={error} retry={refresh} />;
@@ -39,7 +36,7 @@ export default function QA() {
   const outstanding = build?.checks.filter((check) => !["passed", "exception"].includes(check.status)).length || 0;
   const exceptions = build?.checks.filter((check) => check.status === "exception").length || 0;
   return (
-    <Screen keyboard refresh={refresh} busy={isRefetching}>
+    <Screen keyboard refresh={refresh}>
       <Row title={data.name} subtitle="Open review work item" onPress={() => router.push(issueRoute(project, issue))} />
       {data.history.length > 1 ? (
         <Picker

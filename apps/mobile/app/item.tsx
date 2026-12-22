@@ -32,13 +32,13 @@ function Item({ project, issue }: { project: Project; issue: string }) {
     chat = useConversation();
   const prefix = projectRoot(project.id),
     base = itemRoot(project.id, issue),
-    files = attachments(project.id, issue);
-  const { data, error, isRefetching } = useRead<Issue>(base);
+    filePath = attachments(project.id, issue);
+  const { data, error } = useRead<Issue>(base);
   const states = useRead<State[]>(prefix + "states/");
   const modules = useRead<Module[]>(prefix + "modules/");
   const qa = useRead<Review>(teamRoot + "qa/" + issue + "/", !!data);
   const comments = useRead<Comment[]>(base + "history/?activity_type=issue-comment", !!data);
-  const media = useRead<IssueFile[]>(files, !!data);
+  const media = useRead<IssueFile[]>(filePath, !!data);
   const [editing, setEditing] = useState(false);
   const [comment, setComment] = useState("");
   const [show, setShow] = useState(10);
@@ -57,7 +57,7 @@ function Item({ project, issue }: { project: Project; issue: string }) {
   const owners = team.people.filter((p) => data.assignee_ids?.includes(p.id));
   const details = plainText(data.description_html);
   return (
-    <Screen keyboard refresh={refresh} busy={isRefetching}>
+    <Screen keyboard refresh={refresh}>
       <Stack.Screen
         options={{
           title: project.identifier + "-" + data.sequence_id,

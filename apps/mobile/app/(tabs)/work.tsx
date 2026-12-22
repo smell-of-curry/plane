@@ -21,7 +21,7 @@ export default function Work() {
   const acknowledge = useAction<string>((id) => teamPost("alerts/" + id + "/", {}));
   const assigned = profile.data?.work.filter((item) => team.projects.some((p) => p.id === item.project_id));
   return (
-    <Screen tab refresh={refresh} busy={profile.isRefetching}>
+    <Screen tab refresh={refresh}>
       <Heading title="Your work" right={<SettingsButton />} />
       <Offline />
       {team.requests.length ? (

@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ComponentRef } from "react";
 import { Alert, Keyboard, ScrollView, TextInput, View } from "react-native";
 import { failure, sendMessage, sessionGeneration, teamPost } from "./api";
@@ -27,7 +27,7 @@ export function Composer({
   replies: Message[];
   replyTo?: Message;
   clearReply: () => void;
-  sent: () => void;
+  sent: (message: Message) => void;
 }) {
   const c = useColors(),
     { team, offline } = useSession();
@@ -36,6 +36,7 @@ export function Composer({
   const [saving, setSaving] = useState("");
   const [options, setOptions] = useState(false);
   const lastTyped = useRef(0);
+  const revision = useRef(0);
   const pending = useRef<Outgoing | undefined>(undefined);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const contacts = team.people.filter((p) => p.id !== team.me && room.members.includes(p.id));
@@ -43,20 +44,21 @@ export function Composer({
   const active = contacts.filter((p) => room.working.includes(p.id)).map((p) => p.name);
   const current = useRef(sessionGeneration());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  function flush() {
+  const flush = useCallback(() => {
     clearTimeout(timer.current);
     if (!pending.current || current.current !== sessionGeneration()) return;
-    const saving = pending.current;
+    const unsaved = pending.current;
     pending.current = undefined;
-    void saveDraft(team.me, room.id, saving)
+    void saveDraft(team.me, room.id, unsaved)
       .then(() => setSaving(""))
       .catch(() => setSaving("Couldn’t save this draft on your phone."));
-  }
+  }, [team.me, room.id]);
   useEffect(() => {
     let mounted = true;
     void loadDraft(team.me, room.id)
       .then((stored) => {
-        if (mounted) setDraft(stored || emptyDraft());
+        if (mounted) return setDraft(stored || emptyDraft());
+        return undefined;
       })
       .catch(() => {
         if (!mounted) return;
@@ -67,40 +69,47 @@ export function Composer({
       mounted = false;
       flush();
     };
-  }, [team.me, room.id]);
-  function update(changes: Partial<Outgoing>) {
-    if (!draft) return;
-    const next = { ...draft, ...changes };
-    // A retry without edits must reuse the same server idempotency key.
-    if (problem) next.client_id = emptyDraft().client_id;
-    setProblem("");
-    setDraft(next);
-    pending.current = next;
-    clearTimeout(timer.current);
-    timer.current = setTimeout(flush, 300);
-  }
+  }, [team.me, room.id, flush]);
+  const send = useAction(
+    async () => {
+      if (!draft) return;
+      flush();
+      const submitted = revision.current;
+      const ids = mentions(draft.text, contacts);
+      const message = await sendMessage(room.id, { ...draft, mentions: ids });
+      if (current.current !== sessionGeneration()) return;
+      setProblem("");
+      if (revision.current === submitted) {
+        setDraft(emptyDraft());
+        setOptions(false);
+        pending.current = undefined;
+        void saveDraft(team.me, room.id, null).catch(() => Alert.alert("Sent", "Couldn’t remove the saved draft."));
+      }
+      sent(message);
+    },
+    { refresh: false, onError: (error) => setProblem(failure(error)) }
+  );
+  const update = useCallback(
+    (changes: Partial<Outgoing>) => {
+      if (!draft) return;
+      const next = { ...draft, ...changes };
+      // A retry without edits must reuse the same server idempotency key.
+      if (problem || send.busy) next.client_id = emptyDraft().client_id;
+      revision.current++;
+      setProblem("");
+      setDraft(next);
+      pending.current = next;
+      clearTimeout(timer.current);
+      timer.current = setTimeout(flush, 300);
+    },
+    [draft, flush, problem, send.busy]
+  );
   useEffect(() => {
     if (!draft || !replyTo) return;
     update({ parent_id: replyTo.id });
     clearReply();
     field.current?.focus();
-  }, [replyTo, !!draft]);
-  const send = useAction(
-    async () => {
-      if (!draft) return;
-      flush();
-      const ids = mentions(draft.text, contacts);
-      await sendMessage(room.id, { ...draft, mentions: ids });
-      if (current.current !== sessionGeneration()) return;
-      setProblem("");
-      setDraft(emptyDraft());
-      setOptions(false);
-      pending.current = undefined;
-      void saveDraft(team.me, room.id, null).catch(() => Alert.alert("Sent", "Couldn’t remove the saved draft."));
-      sent();
-    },
-    { onError: (error) => setProblem(failure(error)) }
-  );
+  }, [replyTo, draft, clearReply, update]);
   if (!draft) return <Caption>Opening drafts…</Caption>;
   const parent = replies.find((m) => m.id === draft.parent_id);
   const query = /(?:^|\s)@([^\s@]*)$/.exec(draft.text);
@@ -139,10 +148,10 @@ export function Composer({
         </View>
       ) : null}
       {draft.files.length ? (
-        <ScrollView style={{ maxHeight: 112 }} keyboardShouldPersistTaps="handled">
+        <ScrollView style={{ maxHeight: 112, flexGrow: 0 }} keyboardShouldPersistTaps="handled">
           {draft.files.map((file, index) => (
             <FileDraft
-              key={file.uri + index}
+              key={file.uri}
               file={file}
               disabled={send.busy}
               remove={() => update({ files: draft.files.filter((_, i) => i !== index) })}
@@ -151,7 +160,12 @@ export function Composer({
         </ScrollView>
       ) : null}
       {options ? (
-        <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={ui.row}>
+        <ScrollView
+          horizontal
+          style={{ flexGrow: 0 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={ui.row}
+        >
           <Button
             small
             label="Mention"
@@ -195,7 +209,12 @@ export function Composer({
         </View>
       ) : null}
       {query && matching.length ? (
-        <ScrollView horizontal keyboardShouldPersistTaps="handled" contentContainerStyle={ui.row}>
+        <ScrollView
+          horizontal
+          style={{ flexGrow: 0 }}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={ui.row}
+        >
           {matching.map((person) => (
             <Button
               key={person.id}
@@ -214,7 +233,9 @@ export function Composer({
           compact
           disabled={send.busy}
           limit={8 - draft.files.length}
-          add={(files) => update({ files: [...draft.files, ...files] })}
+          add={(files) =>
+            update({ files: [...new Map([...draft.files, ...files].map((file) => [file.uri, file])).values()] })
+          }
         />
         <IconButton
           icon={options ? "close-circle-outline" : "add-circle-outline"}
@@ -242,7 +263,6 @@ export function Composer({
             },
           ]}
           maxLength={16000}
-          editable={!send.busy}
           multiline
           value={draft.text}
           placeholder="Message"

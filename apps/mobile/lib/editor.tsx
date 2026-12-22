@@ -5,8 +5,9 @@
  */
 
 import { useState } from "react";
-import { request } from "./api";
-import type { Issue, State } from "./contracts";
+import { Alert } from "react-native";
+import { failure, request } from "./api";
+import type { Issue, Module, State } from "./contracts";
 import { itemRoot, projectRoot } from "./deployment";
 import { description } from "./logic";
 import { Picker } from "./picker";
@@ -17,12 +18,14 @@ export function Editor({
   project,
   item,
   state,
+  moduleId,
   onSave,
   cancel,
 }: {
   project: string;
   item?: Issue;
   state?: string;
+  moduleId?: string;
   onSave: (id: string) => void;
   cancel: () => void;
 }) {
@@ -33,7 +36,11 @@ export function Editor({
   const [priority, setPriority] = useState(item?.priority || "none");
   const [assignees, setAssignees] = useState(item?.assignee_ids || []);
   const states = useRead<State[]>(projectRoot(project) + "states/");
-  const choices = team.people.filter((p) => p.projects.includes(project)).map((p) => ({ ...p, detail: p.role }));
+  const modules = useRead<Module[]>(projectRoot(project) + "modules/", !!moduleId);
+  const selectedModule = moduleId ? modules.data?.find((m) => m.id === moduleId) : undefined;
+  const choices = team.people
+    .filter((p) => p.projects.includes(project))
+    .map((p) => ({ id: p.id, name: p.name, detail: p.role }));
   const save = useAction(async () => {
     const body: Record<string, unknown> = {};
     if (name.trim() !== item?.name) body.name = name.trim();
@@ -46,19 +53,37 @@ export function Editor({
       onSave(item.id);
     } else {
       const result = await request<Issue>(projectRoot(project) + "issues/", { body });
+      if (selectedModule) {
+        // The create endpoint does not accept module_ids. Never repeat a successful
+        // creation if the separate membership operation fails.
+        try {
+          await request(projectRoot(project) + "modules/" + selectedModule.id + "/issues/", {
+            body: { issues: [result.id] },
+          });
+        } catch (error) {
+          Alert.alert(
+            "Work item created",
+            "Couldn’t confirm it was added to " + selectedModule.name + ". " + failure(error)
+          );
+        }
+      }
       onSave(result.id);
     }
   });
   return (
     <Card pad>
-      <Field
-        value={name}
-        onChangeText={setName}
-        label="Title"
-        placeholder="What needs to happen?"
-        maxLength={255}
-        autoFocus={!item}
-      />
+      {moduleId ? (
+        !modules.data ? (
+          <Load error={modules.error} retry={refresh} />
+        ) : (
+          <Caption>
+            {selectedModule
+              ? "Module · " + selectedModule.name
+              : "Module unavailable. Go back and select a different module."}
+          </Caption>
+        )
+      ) : null}
+      <Field value={name} onChangeText={setName} label="Title" placeholder="What needs to happen?" maxLength={255} />
       {!item ? (
         <Field multiline label="Description" autoCorrect value={details} onChangeText={setDetails} maxLength={12000} />
       ) : null}
@@ -98,7 +123,7 @@ export function Editor({
         label={item ? "Save changes" : "Create work item"}
         variant="primary"
         busy={save.busy}
-        disabled={offline || !name.trim()}
+        disabled={offline || !name.trim() || (!!moduleId && !selectedModule)}
         onPress={() => save.run()}
       />
       <Button label="Cancel" variant="quiet" onPress={cancel} disabled={save.busy} />

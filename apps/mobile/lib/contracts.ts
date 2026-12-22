@@ -110,7 +110,13 @@ export type Outgoing = {
   recipient_id?: string;
 };
 export type State = { id: string; name: string; sequence: number; color: string; group: string };
-export type Module = { id: string; name: string; status: string };
+export type Module = {
+  id: string;
+  name: string;
+  status: string;
+  completed_issues?: number;
+  total_issues?: number;
+};
 export type Issue = {
   id: string;
   project_id: string;

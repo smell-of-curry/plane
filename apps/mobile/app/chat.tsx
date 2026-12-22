@@ -4,33 +4,36 @@
  * See the LICENSE file for details.
  */
 
-import { useInfiniteQuery } from "@tanstack/react-query";
+import type { InfiniteData } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
+import { useHeaderHeight } from "expo-router/react-navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { FlatList, KeyboardAvoidingView, Platform, View } from "react-native";
+import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import { FlatList, Keyboard, KeyboardAvoidingView, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { denied, request, teamPost } from "../lib/api";
 import { Composer } from "../lib/composer";
 import type { History, Message, Room } from "../lib/contracts";
 import { teamRoot } from "../lib/deployment";
-import { isId, issueRoute, newestFirst, visibleName } from "../lib/logic";
+import { chronologicalMessages, isId, issueRoute, nearLatest, visibleName } from "../lib/logic";
 import { MessageActions, MessageRow } from "../lib/message";
 import { useAction, useSession } from "../lib/session";
 import { Button, Caption, Empty, Field, IconButton, Load, ui, useColors } from "../lib/ui";
 
 export default function Chat() {
   const { room, message } = useLocalSearchParams<{ room: string; message?: string }>();
-  const { team, refresh } = useSession();
+  const { team, refreshTeam } = useSession();
   const entry = team.rooms.find((r) => r.id === room);
   useEffect(() => {
-    if (isId(room) && !entry) refresh();
-  }, [room, entry?.id, refresh]);
+    if (isId(room) && !entry) void refreshTeam();
+  }, [room, entry, refreshTeam]);
   if (!isId(room) || !entry)
     return (
       <Empty
         title="Conversation unavailable"
         hint="Check your membership or try again."
-        action={<Button label="Refresh" onPress={refresh} />}
+        action={<Button label="Refresh" onPress={refreshTeam} />}
       />
     );
   const anchor = Number(message);
@@ -44,12 +47,15 @@ export default function Chat() {
 }
 
 function Conversation({ room, initialMessage }: { room: Room; initialMessage: number }) {
-  const { team, refresh, offline, active } = useSession(),
+  const { team, refresh, refreshTeam, offline, active } = useSession(),
     router = useRouter(),
     focused = useIsFocused(),
     c = useColors(),
-    insets = useSafeAreaInsets();
+    insets = useSafeAreaInsets(),
+    headerHeight = useHeaderHeight(),
+    client = useQueryClient();
   const [anchor, setAnchor] = useState(initialMessage);
+  const [keyboard, setKeyboard] = useState(() => Keyboard.isVisible());
   const [replyTo, setReplyTo] = useState<Message>();
   const [action, setAction] = useState<{ id: number; form: "menu" | "answer" }>();
   const [menu, setMenu] = useState(false),
@@ -59,6 +65,22 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   const list = useRef<FlatList<Message>>(null);
   const ack = useRef(0);
   const jumped = useRef(0);
+  const following = useRef(!initialMessage);
+  const retries = useRef(0);
+  const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => {
+    const ios = Platform.OS === "ios";
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboard(true));
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboard(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
+  useEffect(() => {
+    retries.current = 0;
+    return () => clearTimeout(retry.current);
+  }, [anchor, query]);
   const path = "rooms/" + room.id + "/";
   const history = useInfiniteQuery({
     queryKey: ["messages", team.me, room.id, query, anchor],
@@ -73,26 +95,30 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     },
     getNextPageParam: (page) => (page.more ? page.messages[0]?.id : undefined),
   });
-  const messages = useMemo(() => newestFirst(history.data?.pages || []), [history.data]);
+  const messages = useMemo(() => chronologicalMessages(history.data?.pages || []), [history.data]);
   const selected = messages.find((m) => m.id === action?.id && !m.deleted);
-  const latest = messages[0]?.id || 0;
-  const settings = useAction<object>((value) => teamPost(path, value));
+  const latest = messages.at(-1)?.id || 0;
+  const settings = useAction<object>(
+    async (value) => {
+      await teamPost(path, value);
+      await refreshTeam();
+    },
+    { refresh: false }
+  );
   const onViewable = useRef(({ viewableItems }: { viewableItems: readonly { item: Message }[] }) =>
     setVisible(viewableItems.map((v) => v.item.id))
   );
   const config = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 350 });
   const reading = focused && active && !offline && !anchor && !query && !!latest && visible.includes(latest);
   useEffect(() => {
-    if (!reading || ack.current >= latest) return;
+    if (!reading || !room.unread || ack.current >= latest) return;
     ack.current = latest;
     void teamPost(path, { read: latest })
-      .then(() => {
-        if (room.unread > 0) refresh();
-      })
+      .then(refreshTeam)
       .catch(() => {
         ack.current = 0;
       });
-  }, [reading, latest, path, refresh, room.unread]);
+  }, [reading, latest, path, refreshTeam, room.unread]);
   useEffect(() => {
     if (!anchor || jumped.current === anchor) return;
     const position = messages.findIndex((m) => m.id === anchor);
@@ -103,21 +129,41 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     }, 100);
     return () => clearTimeout(timer);
   }, [messages, anchor]);
+  function trackPosition({ nativeEvent: event }: NativeSyntheticEvent<NativeScrollEvent>) {
+    following.current = nearLatest(event.contentSize.height, event.layoutMeasurement.height, event.contentOffset.y);
+  }
+  function followLatest() {
+    if (following.current && !anchor && !query) list.current?.scrollToEnd({ animated: false });
+  }
   function newest() {
+    following.current = true;
     setSearch("");
     setQuery("");
     setAnchor(0);
     setMenu(false);
     jumped.current = 0;
-    list.current?.scrollToOffset({ offset: 0, animated: true });
+    if (!anchor && !query) list.current?.scrollToEnd({ animated: true });
+  }
+  function sent(message: Message) {
+    // Append the server-confirmed message without blocking the composer on a
+    // second request, or forcing a reload of every other tab.
+    const key = ["messages", team.me, room.id, "", 0];
+    client.setQueryData<InfiniteData<History>>(key, (previous) => {
+      if (!previous?.pages.length) return previous;
+      const [page, ...earlier] = previous.pages;
+      const updated = { ...page, messages: [...page.messages.filter((m) => m.id !== message.id), message] };
+      return { ...previous, pages: [updated, ...earlier] };
+    });
+    newest();
+    void refreshTeam();
   }
   if (denied(history.error)) return <Empty title="Conversation unavailable" />;
   const peer = room.kind === "direct" ? room.members.find((id) => id !== team.me) : undefined;
   return (
     <KeyboardAvoidingView
-      style={[ui.flex, { backgroundColor: c.surface }]}
+      style={[ui.flex, { backgroundColor: c.surface, paddingLeft: insets.left, paddingRight: insets.right }]}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={insets.top + 44}
+      keyboardVerticalOffset={headerHeight}
     >
       <Stack.Screen
         options={{
@@ -127,7 +173,10 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
               icon={menu ? "close" : "options-outline"}
               active={menu}
               label="Conversation options"
-              onPress={() => setMenu(!menu)}
+              onPress={() => {
+                Keyboard.dismiss();
+                setMenu(!menu);
+              }}
             />
           ),
         }}
@@ -141,6 +190,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
             returnKeyType="search"
             placeholder="Search this conversation"
             onSubmitEditing={() => {
+              following.current = !search.trim();
               setQuery(search.trim());
               setAnchor(0);
               setMenu(false);
@@ -169,7 +219,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
                 label={room.issue_id ? "Work item" : "Board"}
                 onPress={() =>
                   router.push(
-                    room.issue_id ? issueRoute(room.project_id!, room.issue_id) : "/project?project=" + room.project_id
+                    room.issue_id ? issueRoute(room.project_id!, room.issue_id) : "/board?project=" + room.project_id
                   )
                 }
               />
@@ -192,8 +242,17 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
         <>
           <FlatList
             ref={list}
+            style={ui.flex}
             data={messages}
-            inverted
+            contentInsetAdjustmentBehavior="never"
+            maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
+            onScrollBeginDrag={() => {
+              following.current = false;
+            }}
+            onScrollEndDrag={trackPosition}
+            onMomentumScrollEnd={trackPosition}
+            onContentSizeChange={followLatest}
+            onLayout={followLatest}
             keyExtractor={(m) => String(m.id)}
             initialNumToRender={15}
             keyboardDismissMode="on-drag"
@@ -201,21 +260,26 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
             onViewableItemsChanged={onViewable.current}
             viewabilityConfig={config.current}
             onScrollToIndexFailed={({ index, averageItemLength }) => {
+              if (!anchor || retries.current++ >= 3) return;
               list.current?.scrollToOffset({ offset: index * averageItemLength, animated: false });
-              setTimeout(() => {
+              clearTimeout(retry.current);
+              retry.current = setTimeout(() => {
                 if (index < messages.length) list.current?.scrollToIndex({ index, viewPosition: 0.5, animated: false });
-              }, 240);
+              }, 180);
             }}
             ListEmptyComponent={
               <Empty title={query ? "No matching messages" : "Start the conversation"} icon="chatbubble-outline" />
             }
-            ListFooterComponent={
+            ListHeaderComponent={
               history.hasNextPage ? (
                 <Button
                   variant="quiet"
                   label="Earlier messages"
                   busy={history.isFetchingNextPage}
-                  onPress={() => void history.fetchNextPage()}
+                  onPress={() => {
+                    following.current = false;
+                    void history.fetchNextPage();
+                  }}
                 />
               ) : undefined
             }
@@ -226,6 +290,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
                 show={(form) => setAction({ id: item.id, form })}
                 highlight={anchor === item.id}
                 jump={(id) => {
+                  following.current = false;
                   setQuery("");
                   setAnchor(id);
                   jumped.current = 0;
@@ -246,13 +311,13 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
               reply={() => setReplyTo(selected)}
             />
           ) : null}
-          <View style={{ paddingBottom: Math.max(6, insets.bottom) }}>
+          <View style={{ paddingBottom: keyboard ? 6 : Math.max(6, insets.bottom) }}>
             <Composer
               room={room}
               replies={messages}
               replyTo={replyTo}
               clearReply={() => setReplyTo(undefined)}
-              sent={newest}
+              sent={sent}
             />
           </View>
         </>
