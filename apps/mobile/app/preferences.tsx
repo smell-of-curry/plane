@@ -13,7 +13,7 @@ import { useAction, useSession } from "../lib/session";
 import { Button, Caption, Card, Field, Row, Screen, Section, ui } from "../lib/ui";
 
 export default function Preferences() {
-  const { team, offline, pushStatus, enablePush, logout } = useSession();
+  const { team, offline, pushStatus, enablePush, logout, demo } = useSession();
   const me = team.people.find((p) => p.id === team.me);
   const [details, setDetails] = useState({
     role: me?.role || "",
@@ -37,6 +37,18 @@ export default function Preferences() {
   const hours =
     validHour(notify.quiet_start) && validHour(notify.quiet_end) && !!notify.quiet_start === !!notify.quiet_end;
   const push = useAction(enablePush);
+  if (demo)
+    return (
+      <Screen>
+        <Section title="Local demo" />
+        <Card pad>
+          <Caption>
+            Fictional sample data only. Notifications, profile settings, and account actions are disabled.
+          </Caption>
+          <Button label="Exit demo" variant="primary" onPress={() => void logout()} />
+        </Card>
+      </Screen>
+    );
   return (
     <Screen keyboard>
       <Caption>{origin.slice(8)}</Caption>

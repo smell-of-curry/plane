@@ -33,7 +33,8 @@ import { forgetDrafts } from "./drafts";
 import { foregroundChange, pushRoute } from "./logic";
 import { clearPreviews } from "./media-cache";
 import { SignIn } from "./sign-in";
-import { Body, Icon, IconButton, Load, ui, useColors } from "./ui";
+import { demoTeam, demoFixture, setDemoMode } from "./demo";
+import { Body, Button, Icon, IconButton, Load, ui, useColors } from "./ui";
 
 type SessionContext = {
   team: Team;
@@ -44,6 +45,7 @@ type SessionContext = {
   refresh: () => Promise<void>;
   refreshTeam: () => Promise<void>;
   logout: () => Promise<void>;
+  demo: boolean;
 };
 const Session = createContext<SessionContext | null>(null);
 const INDEX = ["team"];
@@ -73,13 +75,14 @@ export function useSession() {
   return value;
 }
 export function useRead<T>(path: string, enabled = true) {
-  const { team } = useSession();
+  const { team, demo } = useSession();
   const focused = useIsFocused();
   const result = useQuery<T>({
     queryKey: ["read", team.me, path],
     queryFn: ({ signal }) => request<T>(path, { signal }),
-    enabled: enabled && focused,
+    enabled: enabled && focused && !demo,
   });
+  if (demo) return { data: demoFixture<T>(path), error: undefined };
   // Subscribe to the displayed fields only. Fetch status changes during a silent
   // refresh should not redraw every section on this screen.
   return { data: denied(result.error) ? undefined : result.data, error: result.error };
@@ -89,10 +92,15 @@ export function useAction<T = void>(
   action: (arg: T) => Promise<unknown>,
   options: { onError?: (error: unknown) => void; refresh?: boolean } = {}
 ) {
-  const { refresh } = useSession();
+  const { refresh, demo } = useSession();
   const locked = useRef(false);
   const mutation = useMutation({
     mutationFn: async (arg: T) => {
+      if (demo) {
+        Alert.alert("Demo mode", "This action is unavailable in the local demo. No changes were sent.");
+        locked.current = false;
+        return;
+      }
       const version = sessionGeneration();
       try {
         await action(arg);
@@ -292,6 +300,7 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
       refresh,
       refreshTeam,
       logout: onLogout,
+      demo: false,
     }),
     [active, offline, pushStatus, team, refresh, refreshTeam, onLogout, register]
   );
@@ -362,14 +371,37 @@ function SessionGate({ children }: { children: ReactNode }) {
   const c = useColors(),
     client = useQueryClient(),
     router = useRouter();
+  const [closing, setClosing] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const demoQueryClient = useMemo(() => new QueryClient(), []);
+  const exitDemo = useCallback(() => {
+    setDemoMode(false);
+    demoQueryClient.clear();
+    setDemo(false);
+    router.replace("/");
+  }, [demoQueryClient, router]);
+  const demoContext = useMemo(
+    () => ({
+      team: demoTeam,
+      active: true,
+      offline: false,
+      pushStatus: "Disabled in demo",
+      enablePush: async () => {},
+      refresh: async () => {},
+      refreshTeam: async () => {},
+      logout: async () => exitDemo(),
+      demo: true,
+    }),
+    [exitDemo]
+  );
   const {
     data: team,
     error,
     refetch,
-  } = useQuery({ queryKey: INDEX, queryFn: ({ signal }) => teamIndex(signal), gcTime: Infinity });
-  const [closing, setClosing] = useState(false);
+  } = useQuery({ queryKey: INDEX, queryFn: ({ signal }) => teamIndex(signal), gcTime: Infinity, enabled: !demo });
   const previous = useRef<string | null>(null);
   useEffect(() => {
+    if (!team?.me) return;
     try {
       clearPreviews();
     } catch {
@@ -407,6 +439,27 @@ function SessionGate({ children }: { children: ReactNode }) {
       setClosing(false);
     }
   }
+  if (demo) {
+    setDemoMode(true);
+    return (
+      <QueryClientProvider client={demoQueryClient}>
+        <Session.Provider value={demoContext}>
+          <View style={{ flex: 1 }}>
+            <View style={[ui.row, { paddingHorizontal: 12, paddingVertical: 5, backgroundColor: c.tint }]}>
+              <View style={ui.flex}>
+                <Body strong lines={1}>
+                  Local demo · fictional sample data
+                </Body>
+              </View>
+              <Button small label="Exit demo" onPress={exitDemo} />
+            </View>
+            <View style={{ flex: 1 }}>{children}</View>
+          </View>
+        </Session.Provider>
+      </QueryClientProvider>
+    );
+  }
+  setDemoMode(false);
   if (closing || team === undefined)
     return (
       <View style={{ flex: 1, justifyContent: "center", backgroundColor: c.background }}>
@@ -416,6 +469,7 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (!team)
     return (
       <SignIn
+        onDemo={() => setDemo(true)}
         onSuccess={(value) => {
           client.setQueryData(INDEX, value);
         }}

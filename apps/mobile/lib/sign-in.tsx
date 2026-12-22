@@ -13,7 +13,7 @@ import type { Team } from "./contracts";
 import { origin } from "./deployment";
 import { Body, Button, Caption, Field, Heading, Screen, ui, useColors } from "./ui";
 
-export function SignIn({ onSuccess }: { onSuccess: (team: Team) => void }) {
+export function SignIn({ onSuccess, onDemo }: { onSuccess: (team: Team) => void; onDemo: () => void }) {
   const c = useColors();
   const [email, setEmail] = useState("");
   const [mode, setMode] = useState<"password" | "code" | null>(null);
@@ -59,7 +59,6 @@ export function SignIn({ onSuccess }: { onSuccess: (team: Team) => void }) {
                 label={mode === "code" ? "Email code" : "Password"}
                 value={secret}
                 onChangeText={setSecret}
-                autoFocus
                 autoCapitalize="none"
                 autoComplete={mode === "code" ? "one-time-code" : "current-password"}
                 secureTextEntry={mode === "password"}
@@ -90,6 +89,8 @@ export function SignIn({ onSuccess }: { onSuccess: (team: Team) => void }) {
             disabled={!canSubmit}
             onPress={proceed}
           />
+          <Button variant="quiet" label="Try a demo" onPress={onDemo} />
+          <Caption>Explore a local sample workspace. No account or network changes.</Caption>
           {mode ? (
             <Button
               variant="quiet"

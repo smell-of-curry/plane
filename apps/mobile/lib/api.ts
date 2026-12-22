@@ -9,6 +9,7 @@ import * as SecureStore from "expo-secure-store";
 import { origin, slug, teamRoot } from "./deployment";
 import type { Message, Outgoing, PendingFile, Room, Team } from "./contracts";
 import { lineEvent, localUrl } from "./logic";
+import { demoFixture, demoReply, isDemoMode } from "./demo";
 
 export class PlaneError extends Error {
   readonly status: number;
@@ -46,6 +47,16 @@ function errorMessage(data: unknown, status: number) {
 
 type RequestOptions = { method?: "POST" | "PATCH" | "GET"; body?: object; signal?: AbortSignal; form?: boolean };
 export async function request<T>(path: string, { method, body, signal, form }: RequestOptions = {}): Promise<T> {
+  if (isDemoMode()) {
+    if ((method || "GET") === "GET") {
+      const fixture = demoFixture<T>(path);
+      if (fixture !== undefined) return fixture;
+    }
+    const match = path.match(/rooms\/([^/]+)\/messages\/$/);
+    const text = body && "text" in body ? String((body as { text: string }).text ?? "").trim() : "";
+    if (match && text) return demoReply(match[1], text) as T;
+    throw new PlaneError(403, "This action is unavailable in the local demo. No changes were sent.");
+  }
   const version = generation;
   const url = localUrl(path, origin);
   if (!url || !path.startsWith("/")) throw new PlaneError(400, "Invalid workspace path.");
