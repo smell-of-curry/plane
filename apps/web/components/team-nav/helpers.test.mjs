@@ -6,6 +6,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  defaultSections,
+  visibleSections,
+  mergeSectionOrder,
   hiddenSidebarRooms,
   moveRow,
   sidebarRows,
@@ -19,6 +22,15 @@ import {
   teamEventsUrl,
   teamIndexKey,
 } from "./helpers.ts";
+
+test("single-workspace ordering preserves the hidden group slot and existing preferences", () => {
+  const current = ["projects", "groups", "navigation", "people", "favorites"];
+  assert.deepEqual(visibleSections(current, true), ["projects", "navigation", "people", "favorites"]);
+  const desired = ["people", "projects", "favorites", "navigation"];
+  assert.deepEqual(mergeSectionOrder(current, desired), ["people", "groups", "projects", "favorites", "navigation"]);
+  assert.deepEqual(visibleSections(current, false), current);
+  assert.deepEqual(mergeSectionOrder(current, defaultSections), defaultSections);
+});
 
 const rooms = [
   {

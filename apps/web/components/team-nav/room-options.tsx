@@ -30,9 +30,10 @@ type RoomOptionsProps = {
   name: string;
   room: TTeamRoom;
   parentRef: RefObject<HTMLElement | null>;
+  directory?: boolean;
 };
 
-export function RoomOptions({ slug, name, room, parentRef }: RoomOptionsProps) {
+export function RoomOptions({ slug, name, room, parentRef, directory = false }: RoomOptionsProps) {
   const { isMobile } = usePlatformOS();
   const [menuOpen, setMenuOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,12 +83,12 @@ export function RoomOptions({ slug, name, room, parentRef }: RoomOptionsProps) {
       },
       {
         key: "hide",
-        title: "Remove from sidebar",
+        title: directory ? "Hide conversation" : "Remove from sidebar",
         icon: CloseOutline,
         action: () => void run(() => saveSidebarHide(slug, room.id, true)),
       },
     ],
-    [room.id, room.muted, room.pinned, run, slug]
+    [room.id, room.muted, room.pinned, run, slug, directory]
   );
 
   const menuItems = useMemo(
@@ -107,7 +108,8 @@ export function RoomOptions({ slug, name, room, parentRef }: RoomOptionsProps) {
       <ContextMenu parentRef={parentRef} items={menuItems} />
       <div
         className={cn(
-          "absolute top-1/2 left-2 z-1 -translate-y-1/2 rounded bg-surface-1 opacity-0 group-focus-within/contact:opacity-100 group-hover/contact:opacity-100 [@media(pointer:coarse)]:opacity-100",
+          !directory &&
+            "absolute top-1/2 left-2 z-1 -translate-y-1/2 rounded bg-surface-1 opacity-0 group-focus-within/contact:opacity-100 group-hover/contact:opacity-100 [@media(pointer:coarse)]:opacity-100",
           (isMobile || menuOpen) && "opacity-100"
         )}
       >

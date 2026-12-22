@@ -13,6 +13,7 @@ import { renderFormattedDate } from "@plane/utils";
 import { MemberHeaderColumn } from "@/components/project/member-header-column";
 import { AccountTypeColumn, NameColumn } from "@/components/project/settings/member-columns";
 // hooks
+import { MemberTeamRole, useMemberTeamRoles } from "@/components/team/member-role";
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
 import type { IMemberFilters } from "@/store/member/utils";
@@ -33,6 +34,7 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
 
   // store hooks
   const { data: currentUser } = useUser();
+  const teamRoles = useMemberTeamRoles(workspaceSlug);
   const { allowPermissions, getProjectRoleByWorkspaceSlugAndProjectId } = useUserPermissions();
   const {
     project: {
@@ -113,12 +115,15 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
         />
       ),
       tdRender: (rowData: RowData) => (
-        <AccountTypeColumn
-          rowData={rowData}
-          currentProjectRole={currentProjectRole}
-          projectId={projectId}
-          workspaceSlug={workspaceSlug}
-        />
+        <div>
+          <AccountTypeColumn
+            rowData={rowData}
+            currentProjectRole={currentProjectRole}
+            projectId={projectId}
+            workspaceSlug={workspaceSlug}
+          />
+          <MemberTeamRole label={teamRoles.get(rowData.member.id)} />
+        </div>
       ),
     },
     {

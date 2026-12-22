@@ -18,7 +18,7 @@ import { useTranslation } from "@plane/i18n";
 import { setToast } from "@plane/blocks/toast";
 import type { IWorkspace } from "@plane/types";
 import { Loader } from "@plane/blocks/skeleton";
-import { orderWorkspacesList, getFileURL } from "@plane/utils";
+import { orderWorkspacesList, getFileURL, singleWorkspaceSlug } from "@plane/utils";
 // helpers
 import { Tooltip } from "@makeplane/propel/components/tooltip";
 // hooks
@@ -119,20 +119,24 @@ export const WorkspaceMenuRoot = observer(function WorkspaceMenuRoot() {
           )}
           <div className="shrink-0">
             <MenuSeparator />
-            {!isWorkspaceCreationDisabled && (
-              <MenuItem
-                icon={<Icon icon={PlusCircleOutline} />}
-                label={t("create_workspace")}
-                render={<Link href="/create-workspace" className="min-h-8" />}
-              />
+            {!singleWorkspaceSlug && (
+              <>
+                {!isWorkspaceCreationDisabled && (
+                  <MenuItem
+                    icon={<Icon icon={PlusCircleOutline} />}
+                    label={t("create_workspace")}
+                    render={<Link href="/create-workspace" className="min-h-8" />}
+                  />
+                )}
+                <MenuItem
+                  icon={<Icon icon={MailsOutline} />}
+                  label={t("workspace_invites")}
+                  render={<Link href="/invitations" className="min-h-8" />}
+                  onClick={handleItemClick}
+                />
+                <MenuSeparator />
+              </>
             )}
-            <MenuItem
-              icon={<Icon icon={MailsOutline} />}
-              label={t("workspace_invites")}
-              render={<Link href="/invitations" className="min-h-8" />}
-              onClick={handleItemClick}
-            />
-            <MenuSeparator />
             <MenuItem
               variant="danger"
               render={<div className="min-h-8" />}

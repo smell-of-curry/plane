@@ -12,6 +12,7 @@ import { renderFormattedDate } from "@plane/utils";
 import { MemberHeaderColumn } from "@/components/project/member-header-column";
 import type { RowData } from "@/components/workspace/settings/member-columns";
 import { AccountTypeColumn, NameColumn } from "@/components/workspace/settings/member-columns";
+import { MemberTeamRole, useMemberTeamRoles } from "@/components/team/member-role";
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
 import type { IMemberFilters } from "@/store/member/utils";
@@ -23,6 +24,7 @@ export const useMemberColumns = () => {
   const { workspaceSlug } = useParams();
 
   const { data: currentUser } = useUser();
+  const teamRoles = useMemberTeamRoles(workspaceSlug);
   const { allowPermissions } = useUserPermissions();
   const {
     workspace: {
@@ -101,7 +103,12 @@ export const useMemberColumns = () => {
           handleDisplayFilterUpdate={handleDisplayFilterUpdate}
         />
       ),
-      tdRender: (rowData: RowData) => <AccountTypeColumn rowData={rowData} workspaceSlug={workspaceSlug} />,
+      tdRender: (rowData: RowData) => (
+        <div>
+          <AccountTypeColumn rowData={rowData} workspaceSlug={workspaceSlug} />
+          {!isSuspended(rowData) && <MemberTeamRole label={teamRoles.get(rowData.member.id)} />}
+        </div>
+      ),
     },
 
     {

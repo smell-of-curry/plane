@@ -16,7 +16,10 @@ import { setPromiseToast, setToast } from "@plane/blocks/toast";
 import { EFileAssetType } from "@plane/types";
 import type { IUser, TUserProfile } from "@plane/types";
 
-import { getFileURL } from "@plane/utils";
+import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
+import { TeamProfileEditor } from "@/components/team/profile-editor";
+import { useTeamIndex } from "@/components/team/hooks";
+import { getFileURL, singleWorkspaceSlug } from "@plane/utils";
 // components
 import { DeactivateAccountModal } from "@/components/account/deactivate-account-modal";
 import { ImagePickerPopover } from "@/components/core/image-picker-popover";
@@ -28,7 +31,7 @@ import { SettingsBoxedControlItem } from "@/components/settings/boxed-control-it
 import { handleCoverImageChange } from "@/helpers/cover-image.helper";
 // hooks
 import { useInstance } from "@/hooks/store/use-instance";
-import { useUser, useUserProfile } from "@/hooks/store/user";
+import { useUser, useUserProfile, useUserPermissions } from "@/hooks/store/user";
 // utils
 import { validatePersonName, validateOptionalPersonName, validateDisplayName } from "@plane/utils";
 
@@ -53,6 +56,16 @@ type Props = {
 
 export const GeneralProfileSettingsForm = observer(function GeneralProfileSettingsForm(props: Props) {
   const { user, profile } = props;
+  const { allowPermissions } = useUserPermissions();
+  const canEditTeam =
+    singleWorkspaceSlug &&
+    allowPermissions(
+      [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
+      EUserPermissionsLevel.WORKSPACE,
+      singleWorkspaceSlug
+    );
+  const { data: index, error: teamError, mutate: reloadTeam } = useTeamIndex(canEditTeam ? singleWorkspaceSlug : "");
+  const me = index?.me === user.id ? index.people.find((person) => person.id === user.id) : undefined;
   // states
   const [isLoading, setIsLoading] = useState(false);
   const [isImageUploadModalOpen, setIsImageUploadModalOpen] = useState(false);
@@ -377,6 +390,25 @@ export const GeneralProfileSettingsForm = observer(function GeneralProfileSettin
           </div>
         </div>
       </form>
+      {canEditTeam && (
+        <section className="mt-7 min-w-0 border-t border-subtle pt-5">
+          <h3 className="text-body-md-semibold text-primary">Team profile</h3>
+          <p className="mt-1 mb-4 text-body-sm-regular text-secondary">
+            Teammates can see these details. Your team role describes what you do and does not change your access.
+          </p>
+          {index && me ? (
+            <TeamProfileEditor key={me.id} slug={singleWorkspaceSlug} person={me} people={index.people} wide />
+          ) : teamError || index ? (
+            <button type="button" className="text-body-sm-medium text-accent-primary" onClick={() => void reloadTeam()}>
+              Couldn’t load team profile. Try again
+            </button>
+          ) : (
+            <p role="status" className="text-body-sm-regular text-secondary">
+              Loading team profile…
+            </p>
+          )}
+        </section>
+      )}
       <div className="mt-10">
         <SettingsBoxedControlItem
           title={t("deactivate_account")}

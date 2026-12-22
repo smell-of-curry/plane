@@ -77,6 +77,17 @@ export function sortRooms(rooms: TTeamRoom[]): TTeamRoom[] {
 
 export const defaultSections: SectionKey[] = ["navigation", "favorites", "projects", "groups", "people"];
 
+// The API expects every section exactly once, even when a deployment hides a section.
+export function visibleSections(keys: SectionKey[], compact: boolean): SectionKey[] {
+  return compact ? keys.filter((key) => key !== "groups") : keys;
+}
+
+export function mergeSectionOrder(previous: SectionKey[], ordered: SectionKey[]): SectionKey[] {
+  const visible = new Set(ordered);
+  let next = 0;
+  return previous.map((key) => (visible.has(key) ? ordered[next++] : key));
+}
+
 export type SidebarRow = {
   id: string;
   label: string;

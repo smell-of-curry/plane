@@ -6,13 +6,14 @@
 
 import { ChevronDownOutline, ChevronUpOutline, DragDropOutline, PinOutline } from "@makeplane/propel/icons";
 import { Sortable } from "@plane/blocks/common";
-import { defaultSections, moveRow, sidebarRows } from "./helpers";
+import { singleWorkspaceSlug } from "@plane/utils";
+import { defaultSections, mergeSectionOrder, moveRow, sidebarRows, visibleSections } from "./helpers";
 import { saveOrder } from "./sidebar-controls";
 import type { SectionKey } from "./types";
 import { useTeamIndex } from "./use-team-index";
 
 const sectionLabel: Record<SectionKey, string> = {
-  navigation: "Home and workspace",
+  navigation: singleWorkspaceSlug ? "Home" : "Home and workspace",
   favorites: "Favorites",
   projects: "Projects",
   groups: "Groups",
@@ -61,7 +62,8 @@ function OrderList<T extends Entry>({ rows, save }: { rows: T[]; save: (items: T
 export function SidebarOrderSettings({ slug }: { slug: string }) {
   const { data } = useTeamIndex(slug);
   if (!data?.sidebar) return null;
-  const sections = data.sidebar.sections.map((id) => ({ id, label: sectionLabel[id] }));
+  const saved = data.sidebar.sections;
+  const sections = visibleSections(saved, !!singleWorkspaceSlug).map((id) => ({ id, label: sectionLabel[id] }));
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
@@ -69,13 +71,26 @@ export function SidebarOrderSettings({ slug }: { slug: string }) {
         <button
           type="button"
           className="text-body-xs-medium text-accent-primary hover:underline"
-          onClick={() => void saveOrder(slug, { sections: defaultSections, people: [], groups: [] })}
+          onClick={() =>
+            void saveOrder(slug, { sections: defaultSections, people: [], ...(!singleWorkspaceSlug && { groups: [] }) })
+          }
         >
           Reset order
         </button>
       </div>
-      <OrderList rows={sections} save={(items) => void saveOrder(slug, { sections: items.map((item) => item.id) })} />
+      <OrderList
+        rows={sections}
+        save={(items) =>
+          void saveOrder(slug, {
+            sections: mergeSectionOrder(
+              saved,
+              items.map((item) => item.id)
+            ),
+          })
+        }
+      />
       {(["groups", "people"] as const).map((kind) => {
+        if (kind === "groups" && singleWorkspaceSlug) return null;
         const rows = sidebarRows(data, kind);
         return (
           rows.length > 1 && (

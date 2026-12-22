@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { Badge } from "@makeplane/propel/components/badge";
 import { Button } from "@makeplane/propel/components/button";
@@ -12,9 +12,10 @@ import { Icon } from "@makeplane/propel/components/icon";
 import { IconButton } from "@makeplane/propel/components/icon-button";
 import { Input, InputGroup } from "@makeplane/propel/components/input";
 import { SearchOutline, SettingsOutline } from "@makeplane/propel/icons";
-import { cn, getFileURL } from "@plane/utils";
+import { cn, getFileURL, singleWorkspaceSlug } from "@plane/utils";
 import { AgentDirectory } from "./agent-work";
 import { PinButton, saveSidebarHide } from "../team-nav/sidebar-controls";
+import { RoomOptions } from "../team-nav/room-options";
 import { hiddenSidebarRooms } from "../team-nav/helpers";
 import { filterPeople, myOpenRequests, personName, roomContextLabel, roomDisplayName, sortRooms } from "./helpers";
 import type { TeamIndex, TeamPerson, TeamProject, TeamRoom } from "./types";
@@ -30,7 +31,7 @@ type SidebarProps = {
   onOpenSettings: () => void;
 };
 
-type SidebarTab = "All" | "Agents" | "Hidden";
+type SidebarTab = "All" | "Groups" | "Agents" | "Hidden";
 
 const sidebarHeading = "px-2 pt-3 pb-1 text-body-xs-semibold text-tertiary";
 const sidebarRow = "flex min-w-0 items-center gap-1 rounded-md pr-2 hover:bg-layer-1-hover";
@@ -62,7 +63,12 @@ function useTeamSidebarDirectory(index: TeamIndex, query: string, tab: SidebarTa
   const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
   const pins = new Set(index.sidebar?.pins);
   const agents = contacts.filter((person) => person.automated);
-  const shownRooms = tab === "Hidden" ? rooms.filter((room) => hiddenFromSidebar.has(room.id)) : rooms;
+  const shownRooms = rooms.filter((room) => {
+    const hidden = hiddenFromSidebar.has(room.id);
+    if (tab === "Hidden") return hidden;
+    if (singleWorkspaceSlug && hidden) return false;
+    return tab !== "Groups" || room.kind !== "direct";
+  });
   const directByPerson = new Map(
     index.rooms
       .filter((room) => room.kind === "direct")
@@ -132,17 +138,44 @@ function SidebarConversationRow(props: SidebarConversationRowProps) {
   const { workspaceSlug, room, index, byId, hiddenFromSidebar, onSelectRoom } = props;
   const name = roomDisplayName(room, byId, index.me);
   const sidebarHidden = hiddenFromSidebar.has(room.id);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const faces =
+    singleWorkspaceSlug && room.kind !== "direct"
+      ? room.members
+          .filter((id) => id !== index.me)
+          .map((id) => byId.get(id))
+          .filter((p): p is TeamPerson => !!p)
+          .slice(0, 2)
+      : [];
   const other = room.kind === "direct" ? byId.get(room.members.find((id) => id !== index.me) ?? "") : null;
 
   return (
-    <div className={sidebarRow}>
+    <div className={sidebarRow} ref={rowRef}>
       <button type="button" className={sidebarOpenRow} onClick={() => onSelectRoom(room)}>
-        <Avatar alt="" fallback={name.slice(0, 1).toUpperCase()} size="md" src={getFileURL(other?.avatar ?? "")} />
+        {faces.length === 2 ? (
+          <span className="relative size-8 shrink-0" aria-hidden>
+            {faces.map((face, i) => (
+              <span
+                key={face.id}
+                className={cn("absolute rounded-full ring-2 ring-surface-1", i ? "right-0 bottom-0" : "top-0 left-0")}
+              >
+                <Avatar
+                  size="sm"
+                  alt=""
+                  fallback={face.name.slice(0, 1).toUpperCase()}
+                  src={getFileURL(face.avatar ?? "")}
+                />
+              </span>
+            ))}
+          </span>
+        ) : (
+          <Avatar alt="" fallback={name.slice(0, 1).toUpperCase()} size="md" src={getFileURL(other?.avatar ?? "")} />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body-sm-medium text-primary">
             {name}
             {room.muted ? " · Muted" : ""}
-            {sidebarHidden ? " · Hidden from sidebar" : ""}
+            {sidebarHidden && !singleWorkspaceSlug ? " · Hidden from sidebar" : ""}
           </span>
           <span className="block truncate text-body-xs-regular text-secondary">
             {room.preview || roomContextLabel(room, index.projects)}
@@ -155,12 +188,17 @@ function SidebarConversationRow(props: SidebarConversationRowProps) {
           variant="secondary"
           size="sm"
           stretch="auto"
-          label="Show in sidebar"
-          aria-label={`Show ${name} in sidebar`}
+          label={singleWorkspaceSlug ? "Show" : "Show in sidebar"}
+          aria-label={singleWorkspaceSlug ? `Show ${name} in conversations` : `Show ${name} in sidebar`}
           onClick={() => void saveSidebarHide(workspaceSlug, room.id, false)}
         />
       ) : (
-        <PinButton slug={workspaceSlug} roomId={room.id} name={name} pinned={room.pinned} />
+        <>
+          {singleWorkspaceSlug && room.kind !== "direct" && (
+            <RoomOptions slug={workspaceSlug} name={name} room={room} parentRef={rowRef} directory />
+          )}
+          <PinButton slug={workspaceSlug} roomId={room.id} name={name} pinned={room.pinned} />
+        </>
       )}
     </div>
   );
@@ -269,8 +307,11 @@ export function TeamSidebar(props: SidebarProps) {
           aria-label="Search people and rooms"
         />
       </InputGroup>
-      <div className="mt-3 flex gap-1 border-b border-subtle pb-2" role="group" aria-label="Directory filter">
-        {(["All", "Agents", "Hidden"] as const).map((label) => (
+      <div className="mt-3 flex flex-wrap gap-1 border-b border-subtle pb-2" role="group" aria-label="Directory filter">
+        {(singleWorkspaceSlug
+          ? (["All", "Groups", "Agents", "Hidden"] as const)
+          : (["All", "Agents", "Hidden"] as const)
+        ).map((label) => (
           <button
             type="button"
             key={label}
@@ -289,6 +330,9 @@ export function TeamSidebar(props: SidebarProps) {
         {tab === "Agents" && (
           <AgentDirectory slug={workspaceSlug} agents={directory.agents} onMessage={onSelectPerson} />
         )}
+        {tab === "Groups" && !directory.shownRooms.length && (
+          <p className="py-10 text-center text-body-sm-regular text-tertiary">No matching group conversations.</p>
+        )}
         {tab === "Hidden" && !directory.shownRooms.length && (
           <p className="py-10 text-center text-body-sm-regular text-tertiary">No hidden groups found.</p>
         )}
@@ -302,7 +346,13 @@ export function TeamSidebar(props: SidebarProps) {
         )}
         {tab !== "Agents" && directory.shownRooms.length > 0 && (
           <section>
-            <h2 className={sidebarHeading}>{tab === "Hidden" ? "Hidden from your sidebar" : "Conversations"}</h2>
+            <h2 className={sidebarHeading}>
+              {tab === "Hidden"
+                ? singleWorkspaceSlug
+                  ? "Hidden conversations"
+                  : "Hidden from your sidebar"
+                : "Conversations"}
+            </h2>
             {directory.shownRooms.map((room) => (
               <SidebarConversationRow
                 key={room.id}
@@ -342,7 +392,7 @@ export function TeamSidebar(props: SidebarProps) {
         {tab === "All" &&
           !directory.people.length &&
           !directory.projects.length &&
-          !directory.rooms.length &&
+          !directory.shownRooms.length &&
           !directory.requests.length && (
             <p className="py-10 text-center text-body-sm-regular text-tertiary">No people or conversations found.</p>
           )}

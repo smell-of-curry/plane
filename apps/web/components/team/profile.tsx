@@ -18,7 +18,8 @@ import { AgentActivity } from "./activity";
 import { teamClient } from "./client";
 import { errorDetail, itemPath, preferencesAreValid } from "./helpers";
 import { refreshTeamIndex, useTeamProfile, useTeamRefresh } from "./hooks";
-import type { TeamIndex, TeamPreferences, TeamProfileFields } from "./types";
+import { TeamProfileEditor, profileFields } from "./profile-editor";
+import type { TeamIndex, TeamPreferences } from "./types";
 
 type ProfileProps = {
   workspaceSlug: string;
@@ -30,17 +31,6 @@ type ProfileProps = {
   onClose?: () => void;
 };
 
-const QA_DEVICES = ["PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch"] as const;
-
-const FIELD_LABELS: { key: Exclude<keyof TeamProfileFields, "backup" | "devices">; label: string }[] = [
-  { key: "role", label: "Role" },
-  { key: "team", label: "Team" },
-  { key: "skills", label: "Skills" },
-  { key: "focus", label: "Focus" },
-  { key: "availability", label: "Availability" },
-  { key: "timezone", label: "Timezone" },
-];
-
 const backupName = (people: TeamIndex["people"], backupId: string) =>
   people.find((entry) => entry.id === backupId)?.name || backupId || "—";
 
@@ -51,30 +41,6 @@ export function TeamProfilePanel(props: ProfileProps) {
   const person = data?.person;
   const current = index.people.find((entry) => entry.id === userId);
   const mine = userId === index.me;
-  const [fields, setFields] = useState<TeamProfileFields | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setFields(null);
-  }, [userId]);
-
-  useEffect(() => {
-    if (!person || person.id !== userId) return;
-    setFields({
-      role: person.role,
-      team: person.team,
-      skills: person.skills,
-      focus: person.focus,
-      availability: person.availability,
-      timezone: person.timezone,
-      backup:
-        person.backup && index.people.some((entry) => entry.id === person.backup && entry.id !== person.id)
-          ? person.backup
-          : "",
-      devices: QA_DEVICES.filter((device) => (person.devices ?? []).includes(device)),
-    });
-  }, [person, index.people, userId]);
-
   if (error) {
     return (
       <div className="p-4 text-secondary" role="alert">
@@ -88,23 +54,9 @@ export function TeamProfilePanel(props: ProfileProps) {
     );
   }
 
-  if (!person || !fields) {
+  if (!person || person.id !== userId) {
     return <div className="p-4 text-secondary">Loading profile…</div>;
   }
-
-  const saveProfile = async () => {
-    setSaving(true);
-    try {
-      await teamClient.updateProfile(workspaceSlug, fields);
-      await mutate();
-      void refreshTeamIndex(workspaceSlug);
-      setToast({ type: "success", title: "Profile saved", message: "Your team profile is up to date." });
-    } catch (saveError) {
-      setToast({ type: "error", title: "Could not save profile", message: errorDetail(saveError) });
-    } finally {
-      setSaving(false);
-    }
-  };
 
   const togglePause = async () => {
     try {
@@ -162,80 +114,17 @@ export function TeamProfilePanel(props: ProfileProps) {
         </>
       )}
       {mine ? (
-        <form
-          className="mb-6 flex flex-col gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            void saveProfile();
-          }}
-        >
-          {FIELD_LABELS.map((field) => (
-            <label key={field.key} className="flex flex-col gap-1 text-body-xs-medium text-secondary">
-              {field.label}
-              <Input
-                size="lg"
-                value={fields[field.key]}
-                onChange={(event) => setFields({ ...fields, [field.key]: event.target.value })}
-                aria-label={field.label}
-              />
-            </label>
-          ))}
-          <label className="flex flex-col gap-1 text-body-xs-medium text-secondary" htmlFor="team-profile-backup">
-            Backup
-            <select
-              id="team-profile-backup"
-              className="rounded-md border border-subtle bg-layer-1 px-3 py-2 text-primary"
-              value={fields.backup}
-              onChange={(event) => setFields({ ...fields, backup: event.target.value })}
-              aria-label="Backup"
-            >
-              <option value="">None</option>
-              {index.people
-                .filter((entry) => entry.id !== person.id)
-                .map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-          <fieldset className="flex flex-col gap-2">
-            <legend className="text-body-xs-medium text-secondary">QA testing platforms</legend>
-            {QA_DEVICES.map((device) => (
-              <label key={device} className="flex items-center gap-2 text-body-sm-regular text-primary">
-                <input
-                  type="checkbox"
-                  checked={fields.devices.includes(device)}
-                  onChange={(event) =>
-                    setFields({
-                      ...fields,
-                      devices: event.target.checked
-                        ? [...fields.devices.filter((item) => item !== device), device]
-                        : fields.devices.filter((item) => item !== device),
-                    })
-                  }
-                />
-                {device}
-              </label>
-            ))}
-          </fieldset>
-          <Button
-            variant="primary"
-            size="sm"
-            stretch="auto"
-            type="submit"
-            label={saving ? "Saving" : "Save profile"}
-            loading={saving}
-          />
-        </form>
+        <TeamProfileEditor key={person.id} slug={workspaceSlug} person={person} people={index.people} />
       ) : (
         <dl className="mb-6 grid grid-cols-1 gap-2">
-          {FIELD_LABELS.filter((field) => person[field.key]).map((field) => (
-            <div key={field.key}>
-              <dt className="text-caption-md-medium text-tertiary">{field.label}</dt>
-              <dd className="text-body-sm-regular text-primary">{person[field.key] || "—"}</dd>
-            </div>
-          ))}
+          {profileFields
+            .filter((field) => person[field.key])
+            .map((field) => (
+              <div key={field.key}>
+                <dt className="text-caption-md-medium text-tertiary">{field.label}</dt>
+                <dd className="text-body-sm-regular text-primary">{person[field.key] || "—"}</dd>
+              </div>
+            ))}
           {person.backup && (
             <div>
               <dt className="text-caption-md-medium text-tertiary">Backup</dt>
