@@ -253,12 +253,12 @@ def test_due_claims_and_lead_escalation_respect_local_working_days():
         patch("plane.teamqa.notices._lead_ids", side_effect=lambda review, role, active: {role or "lead"}),
         patch("plane.teamqa.notices.timezone.now", return_value=friday) as clock,
     ):
-        _remind(review, build, [row], active, testers, {}, 120)
+        _remind(review, build, [row], active, testers, {}, 120, {})
         assert [(c.args[1], c.args[3]) for c in post.call_args_list] == [("due", "tester"), ("coverage", "manager")]
         post.reset_mock()
         clock.return_value = friday.replace(day=19)
-        _remind(review, build, [row], active, testers, {}, 120)
+        _remind(review, build, [row], active, testers, {}, 120, {})
         post.assert_not_called()
         clock.return_value = friday.replace(day=21)
-        _remind(review, build, [row], active, testers, {}, 120)
+        _remind(review, build, [row], active, testers, {}, 120, {})
         assert any(c.args[1] == "coverage" and c.args[3] == "lead" for c in post.call_args_list)

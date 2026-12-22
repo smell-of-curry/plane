@@ -190,20 +190,25 @@ def _invite(review, build, rows, testers, qa, profiles):
     return set(testers) if new_scope else set(retests)
 
 
-def _remind(review, build, rows, active, testers, profiles, delay, invited):
-    current = timezone.now()
-    assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
-    open_checks = [row for row in rows if row.status in OPEN]
+def _invitation_times(build, testers, invited):
     # A checklist can wait for a decision for days. Count from when a tester can act.
     ready = build.prepared_at or build.verified_at
     answer = build.records.filter(action="clarify").values_list("at", flat=True).first()
     if answer:
         ready = max(ready, answer)
-    starts = {}
+    # A missing receipt on a targeted invitation means it needs a retry before a reminder.
+    starts = {str(uid): ready for uid in testers if uid not in invited}
     for key, sent_at in Notice.objects.filter(build=build).values_list("key", "created_at"):
         _, purpose, destination = key.rsplit(":", 2)
         if purpose in ("initial", "retest"):
             starts[destination] = max(starts.get(destination, ready), sent_at)
+    return starts
+
+
+def _remind(review, build, rows, active, testers, profiles, delay, starts):
+    current = timezone.now()
+    assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
+    open_checks = [row for row in rows if row.status in OPEN]
     milestone = review.issue.target_date
     name = feature(review.issue)
     for uid, person in testers.items():
@@ -211,13 +216,16 @@ def _remind(review, build, rows, active, testers, profiles, delay, invited):
         local = _local(person, profile, current)
         if not _available(profile) or local.weekday() >= 5 or not 9 <= local.hour < 17:
             continue
-        if uid in invited and str(uid) not in starts:
-            continue  # Retry the invitation first.
-        since = starts.get(str(uid), ready).astimezone(local.tzinfo)
+        since = starts.get(str(uid))
         deadline = milestone and local.date() >= milestone - timedelta(days=1)
         if uid in assigned and deadline:
             _once(build, "due", f"Your checks for {name} are due {milestone}. Record the results or release them.", uid)
-        elif uid not in assigned and _qualified(profile, open_checks) and working_minutes(since, local) >= delay:
+        elif (
+            uid not in assigned
+            and since
+            and _qualified(profile, open_checks)
+            and working_minutes(since.astimezone(local.tzinfo), local) >= delay
+        ):
             _once(build, "unclaimed", f"{name} still needs a tester on your platform. Claim a check in Review.", uid)
     if not milestone or not rows:
         return
@@ -327,4 +335,5 @@ def coordinate(build_id):
         return
     invited = _invite(review, build, remaining, testers, qa, profiles)
     if delay := _delay(config):
-        _remind(review, build, remaining, active, testers, profiles, delay, invited)
+        starts = _invitation_times(build, testers, invited)
+        _remind(review, build, remaining, active, testers, profiles, delay, starts)

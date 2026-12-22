@@ -504,6 +504,38 @@ def test_enrolled_qa_and_qualified_reminders_only(qa, monkeypatch):
         assert client.get(qa.base).data == []
 
 
+def test_pending_qa_retries_invitation_before_the_reminder_clock_starts(qa, monkeypatch):
+    fields = add_check(qa)
+    tester, _ = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    Profile.objects.create(workspace=qa.workspace, user=tester, timezone="UTC", devices=["PC"])
+    enabled = {"owner": "team", "repositories": {"beh": "engine", "res": "assets"}, "notifications": True}
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.pk): enabled}))
+    friday = datetime(2026, 12, 18, 16, tzinfo=tz.utc)
+    build_id = fields["build_id"]
+    Build.objects.filter(pk=build_id).update(prepared_at=friday - timedelta(days=1))
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.post_group", return_value=True),
+        patch("plane.team.delivery.notify", side_effect=lambda *args: args[2] != str(tester.pk)) as notify,
+        patch("plane.teamqa.notices.timezone.now", return_value=friday) as clock,
+    ):
+        def check_at(when):
+            clock.return_value = when
+            Review.objects.filter(pk=qa.issue.pk).update(checked_at=when)
+            coordinate(build_id)
+            return [call.args[6].split(":")[2] for call in notify.call_args_list if call.args[2] == str(tester.pk)]
+
+        assert check_at(friday) == ["initial"]
+        notify.side_effect = None
+        notify.return_value = True
+        assert check_at(friday + timedelta(minutes=30)) == ["initial", "initial"]
+        monday = friday.replace(day=21, hour=10, minute=29)
+        assert check_at(monday) == ["initial", "initial"]
+        assert check_at(monday + timedelta(minutes=1)) == ["initial", "initial", "unclaimed"]
+
+
 def test_pending_qa_rechecks_recipient_and_work_before_delivery(qa, monkeypatch):
     fields = add_check(qa)
     tester, client = member(qa)
