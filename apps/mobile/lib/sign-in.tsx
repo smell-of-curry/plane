@@ -10,7 +10,7 @@ import { Image, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { checkEmail, failure, pendingLogoutKey, signIn, signOut } from "./api";
 import type { Team } from "./contracts";
-import { origin, slug } from "./deployment";
+import { origin } from "./deployment";
 import { Body, Button, Caption, Field, Heading, Screen, ui, useColors } from "./ui";
 
 export function SignIn({ onSuccess }: { onSuccess: (team: Team) => void }) {
@@ -50,7 +50,7 @@ export function SignIn({ onSuccess }: { onSuccess: (team: Team) => void }) {
             style={{ width: 66, height: 66, borderRadius: 16 }}
             accessibilityLabel="Plane"
           />
-          <Heading title="Sign in to Plane" subtitle={origin.slice(8) + "  /  " + slug} />
+          <Heading title="Sign in to Plane" subtitle={origin.slice(8)} />
           {mode ? (
             <View style={ui.stack}>
               <Body>{mode === "code" ? "Enter the sign-in code sent to " + address : address}</Body>

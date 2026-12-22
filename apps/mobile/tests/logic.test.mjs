@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {
   browseRoute,
   checkAction,
+  latestAnswer,
   compareRooms,
   peopleEntries,
   description,
@@ -130,6 +131,28 @@ test("offline drafts and plain work item text do not introduce HTML", () => {
     "Transport · Review"
   );
 });
+test("the most recent lead decision stays on the selected preview", () => {
+  const prior = { action: "clarify", actor: "Lead", at: "prior", details: { answer: "Use the prior sign." } };
+  const latest = { ...prior, at: "last", details: { answer: "  Check the north sign.  " } };
+  const noise = { ...latest, action: "prepared", details: { answer: "Ignored" } };
+  assert.equal(latestAnswer(undefined), null);
+  assert.equal(latestAnswer([noise]), null);
+  assert.equal(latestAnswer([{ ...latest, details: { answer: 4 } }, prior]), null);
+  assert.deepEqual(latestAnswer([noise, latest, prior]), {
+    actor: "Lead",
+    at: "last",
+    answer: "Check the north sign.",
+  });
+});
+
+test("an open lead question keeps a current claim but holds new ones", () => {
+  for (const status of ["untested", "retest", "blocked"]) {
+    assert.equal(checkAction({ status }, me, true, true, "Which sign?"), null);
+    assert.equal(checkAction({ status }, me, true, true, ""), "claim");
+  }
+  assert.equal(checkAction({ status: "claimed", tester_id: me }, me, true, true, "Which sign?"), "result");
+});
+
 test("only eligible testers can claim a live check", () => {
   for (const status of ["untested", "retest", "blocked"])
     assert.equal(checkAction({ status }, me, true, true), "claim");

@@ -12,7 +12,7 @@ import { teamPost } from "../lib/api";
 import type { Check, PendingFile, Review } from "../lib/contracts";
 import { teamRoot } from "../lib/deployment";
 import { Attachment, attachments, FileDraft, PickFile, upload } from "../lib/files";
-import { checkAction, isId, issueRoute } from "../lib/logic";
+import { checkAction, isId, issueRoute, latestAnswer } from "../lib/logic";
 import { Picker } from "../lib/picker";
 import { Approvals } from "../lib/approvals";
 import { useAction, useRead, useSession } from "../lib/session";
@@ -81,8 +81,8 @@ export default function QA() {
             {build.reason ? <Caption color={c.warning}>{build.reason}</Caption> : null}
             {build.change ? <Body>{build.change}</Body> : null}
             {build.risks ? <Caption>{build.risks}</Caption> : null}
-            {build.questions ? <Caption color={c.warning}>{build.questions}</Caption> : null}
           </Card>
+          <LeadDecision key={build.id} build={build} issue={issue} manage={data.can_manage} />
           <Section
             title={
               build.checks.length
@@ -135,6 +135,57 @@ export default function QA() {
     </Screen>
   );
 }
+function LeadDecision({ build, manage, issue }: { build: Build; manage: boolean; issue: string }) {
+  const { offline } = useSession();
+  const [answer, setAnswer] = useState("");
+  const submit = useAction<string>((text) =>
+    teamPost("qa/" + issue + "/", { action: "clarify", build_id: build.id, answer: text })
+  );
+  if (!build.questions) {
+    const decision = latestAnswer(build.records);
+    if (!decision) return null;
+    return (
+      <Card pad>
+        <Body strong>Answer for testers</Body>
+        <Body>{decision.answer}</Body>
+        <Caption>
+          {decision.actor || "Project lead"} · {new Date(decision.at).toLocaleString()}
+        </Caption>
+      </Card>
+    );
+  }
+  const current = build.available && !build.superseded_at && !build.approved_at;
+  return (
+    <Card pad>
+      <Body strong>Questions for a lead</Body>
+      <Body>{build.questions}</Body>
+      {current && manage ? (
+        <>
+          <Field
+            label="Answer for testers"
+            multiline
+            maxLength={2000}
+            value={answer}
+            onChangeText={setAnswer}
+            editable={!submit.busy}
+            placeholder="What should the team expect on this build?"
+          />
+          <Caption>Recording an answer opens new claims and lets the QA team receive invitations.</Caption>
+          <Button
+            label="Record answer"
+            variant="primary"
+            busy={submit.busy}
+            disabled={offline || !answer.trim()}
+            onPress={() => submit.run(answer.trim())}
+          />
+        </>
+      ) : current ? (
+        <Caption>A lead must answer before testers can claim new checks.</Caption>
+      ) : null}
+    </Card>
+  );
+}
+
 function CheckRow({
   check,
   index,
@@ -162,7 +213,7 @@ function CheckRow({
   const [device, setDevice] = useState(""),
     [version, setVersion] = useState(""),
     [actual, setActual] = useState("");
-  const action = checkAction(check, team.me, review.can_test, current && build.available);
+  const action = checkAction(check, team.me, review.can_test, current && build.available, build.questions);
   const canRecord = !offline && !!device.trim() && !!version.trim();
   const submit = useAction<string>(async (result) => {
     const values: Record<string, string> = { action: result, build_id: build.id, check_id: check.id };
