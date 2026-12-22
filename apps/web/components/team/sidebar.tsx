@@ -46,6 +46,7 @@ export function TeamSidebar(props: SidebarProps) {
   const [tab, setTab] = useState<"All" | "Agents" | "Hidden">("All");
   const needle = query.trim().toLowerCase();
   const contacts = useMemo(() => filterPeople(index.people, query, index.me), [index.people, index.me, query]);
+  const hiddenFromSidebar = useMemo(() => hiddenSidebarRooms(index.sidebar), [index.sidebar]);
   const rooms = useMemo(() => {
     const matching = new Set(contacts.map((person) => person.id));
     return sortRooms(index.rooms).filter(
@@ -54,16 +55,15 @@ export function TeamSidebar(props: SidebarProps) {
           room.has_messages !== false ||
           room.pinned ||
           room.unread ||
-          index.sidebar?.hidden?.includes(room.id)) &&
+          hiddenFromSidebar.has(room.id)) &&
         (!needle ||
           roomDisplayName(room, index.people, index.me).toLowerCase().includes(needle) ||
           room.preview.toLowerCase().includes(needle) ||
           (room.kind === "direct" && room.members.some((id) => matching.has(id))))
     );
-  }, [index, needle, contacts]);
+  }, [index, needle, contacts, hiddenFromSidebar]);
   const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
   const pins = new Set(index.sidebar?.pins);
-  const hiddenFromSidebar = hiddenSidebarRooms(index.sidebar);
   const agents = contacts.filter((person) => person.automated);
   const shownRooms = tab === "Hidden" ? rooms.filter((room) => hiddenFromSidebar.has(room.id)) : rooms;
   const directByPerson = new Map(

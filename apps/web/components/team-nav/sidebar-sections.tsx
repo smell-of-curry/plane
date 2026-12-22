@@ -124,12 +124,14 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
   const people = kind === "people";
   const rows = sidebarRows(index, kind);
   const count = sidebarSectionUnread(index, kind);
+  const contacts = people ? new Map(index.people.map((person) => [person.id, person])) : null;
   const directory = peopleHref(slug);
   const reorder = (items: SidebarRow[]) => {
     if (items === rows) return;
     const next = items.map((item) => item.id);
     const saved = index.sidebar?.[kind] ?? [];
-    const retained = saved.filter((id) => !next.includes(id));
+    const visible = new Set(next);
+    const retained = saved.filter((id) => !visible.has(id));
     void saveOrder(slug, { [kind]: [...next, ...retained].slice(0, 500) });
   };
   return (
@@ -154,7 +156,7 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
               slug={slug}
               kind={kind}
               item={item}
-              person={people ? index.people.find((person) => person.id === item.id) : undefined}
+              person={contacts?.get(item.id)}
               index={i}
               rows={rows}
               path={path}

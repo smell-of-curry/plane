@@ -116,16 +116,40 @@ function NotificationRow({
   );
 }
 
+function showBrowserNotice(slug: string, onOpen: () => void) {
+  const notice = new Notification("Plane", { body: osNotificationBody(), tag: `plane-${slug}` });
+  function close() {
+    notice.removeEventListener("click", open);
+    notice.close();
+  }
+  function open() {
+    window.focus();
+    onOpen();
+    close();
+  }
+  notice.addEventListener("click", open, { once: true });
+  return close;
+}
+
 export function TeamNotificationEffects({ workspaceSlug }: Props) {
   const { data: index } = useTeamIndex(workspaceSlug);
   const router = useRouter();
   const activeRoomId = activeRoomIdFromPath(usePathname());
   const unreadSnapRef = useRef<Map<string, number> | null>(null);
+  const activeNotice = useRef<{ roomId: string; close: () => void } | null>(null);
+  useEffect(() => () => activeNotice.current?.close(), []);
   useEffect(() => {
     if (!index) return;
     const snap = snapshotRoomUnread(index.rooms);
     const increases = roomUnreadIncreases(unreadSnapRef.current, index.rooms);
     unreadSnapRef.current = snap;
+    if (
+      activeNotice.current &&
+      !index.rooms.some((room) => room.id === activeNotice.current?.roomId && room.unread && !room.muted)
+    ) {
+      activeNotice.current.close();
+      activeNotice.current = null;
+    }
     const increase = increases.find((row) => document.hidden || shouldInAppToast(row, activeRoomId));
     if (!increase || inQuietHours(index.preferences, index.people.find((person) => person.id === index.me)?.timezone))
       return;
@@ -137,12 +161,12 @@ export function TeamNotificationEffects({ workspaceSlug }: Props) {
       });
     } else if (shouldOsNotify(index.preferences.push, notificationPermission(), document.hidden)) {
       try {
-        const notice = new Notification("Plane", { body: osNotificationBody(), tag: `plane-${workspaceSlug}` });
-        notice.addEventListener("click", () => {
-          window.focus();
-          router.push(peopleHref(workspaceSlug, increase.room.id));
-          notice.close();
-        });
+        activeNotice.current?.close();
+        const roomId = increase.room.id;
+        activeNotice.current = {
+          roomId,
+          close: showBrowserNotice(workspaceSlug, () => router.push(peopleHref(workspaceSlug, roomId))),
+        };
       } catch {
         // Browser may only support service worker notifications.
       }
