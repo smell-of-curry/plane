@@ -836,6 +836,9 @@ def test_configured_beta_review_can_be_claimed_and_rechecks_the_live_deployment(
     }
     monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.id): config}))
     IssueLink.objects.create(issue=qa.issue, project=qa.project, url="https://git.example/team/assets/pulls/4")
+    IssueLink.objects.create(issue=qa.issue, project=qa.project, url="https://git.example/team/engine/pulls/87")
+    # The predecessor feature and its links must remain available on the sibling.
+    IssueLink.objects.create(issue=qa.code, project=qa.project, url="https://git.example/team/engine/pulls/86")
     behavior = {**CANDIDATE["prs"][0], "state": "merged", "merge_sha": beta["beh"], "preview": False}
     resource = {
         **behavior,

@@ -15,11 +15,14 @@ from .preview import identity, observe
 
 
 def _references(issue):
-    ids = scope(issue)
+    config = project_settings(issue.project_id)
+    # A shared release module also contains historical source PRs. Only the
+    # links on its explicitly configured release card identify the deployed pair.
+    ids = [issue.pk] if beta_review(config, issue.pk) is not None else scope(issue)
     links = IssueLink.objects.filter(
         issue_id__in=ids, project_id=issue.project_id, workspace_id=issue.workspace_id
     ).values_list("url", flat=True)
-    return links_for(project_settings(issue.project_id), list(links))
+    return links_for(config, list(links))
 
 
 def _plan(issue):
