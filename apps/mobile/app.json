@@ -13,7 +13,8 @@
     },
     "android": {
       "softwareKeyboardLayoutMode": "resize",
-      "adaptiveIcon": { "backgroundColor": "#02131e", "foregroundImage": "./assets/plane.png" }
+      "adaptiveIcon": { "backgroundColor": "#02131e", "foregroundImage": "./assets/plane.png" },
+      "permissions": ["REQUEST_INSTALL_PACKAGES"]
     },
     "plugins": [
       "expo-router",

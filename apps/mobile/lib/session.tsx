@@ -8,12 +8,12 @@ import { useNetInfo } from "@react-native-community/netinfo";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import Constants from "expo-constants";
 import * as Notifications from "expo-notifications";
-import { useGlobalSearchParams, useRouter } from "expo-router";
+import { useGlobalSearchParams, useIsFocused, useRouter } from "expo-router";
 import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Alert, AppState, Platform, Pressable, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PlaneError,
   denied,
@@ -33,7 +33,10 @@ import { forgetDrafts } from "./drafts";
 import { foregroundChange, pushRoute } from "./logic";
 import { clearPreviews } from "./media-cache";
 import { SignIn } from "./sign-in";
-import { Body, Icon, IconButton, Load, ui, useColors } from "./ui";
+import { demoTeam, demoFixture, setDemoMode } from "./demo";
+import { AppUpdate } from "./update-ui";
+import { clearUpdates } from "./update-client";
+import { Body, Button, Icon, IconButton, Load, ui, useColors } from "./ui";
 
 type SessionContext = {
   team: Team;
@@ -41,8 +44,10 @@ type SessionContext = {
   offline: boolean;
   pushStatus: string;
   enablePush: () => Promise<void>;
-  refresh: () => void;
+  refresh: () => Promise<void>;
+  refreshTeam: () => Promise<void>;
   logout: () => Promise<void>;
+  demo: boolean;
 };
 const Session = createContext<SessionContext | null>(null);
 const INDEX = ["team"];
@@ -58,8 +63,8 @@ Notifications.setNotificationHandler({
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 20_000,
-      gcTime: 120_000,
+      staleTime: 60_000,
+      gcTime: 300_000,
       networkMode: "always",
       retry: (attempt, error) => attempt < 1 && !denied(error),
     },
@@ -72,23 +77,32 @@ export function useSession() {
   return value;
 }
 export function useRead<T>(path: string, enabled = true) {
-  const { team } = useSession();
+  const { team, demo } = useSession();
+  const focused = useIsFocused();
   const result = useQuery<T>({
     queryKey: ["read", team.me, path],
     queryFn: ({ signal }) => request<T>(path, { signal }),
-    enabled,
+    enabled: enabled && focused && !demo,
   });
-  return { ...result, data: denied(result.error) ? undefined : result.data };
+  if (demo) return { data: demoFixture<T>(path), error: undefined };
+  // Subscribe to the displayed fields only. Fetch status changes during a silent
+  // refresh should not redraw every section on this screen.
+  return { data: denied(result.error) ? undefined : result.data, error: result.error };
 }
 
 export function useAction<T = void>(
   action: (arg: T) => Promise<unknown>,
-  options: { onError?: (error: unknown) => void; refresh?: boolean } = {}
+  options: { onError?: (error: unknown) => void; refresh?: boolean; allowDemoChat?: boolean } = {}
 ) {
-  const { refresh } = useSession();
+  const { refresh, demo } = useSession();
   const locked = useRef(false);
   const mutation = useMutation({
     mutationFn: async (arg: T) => {
+      if (demo && !options.allowDemoChat) {
+        Alert.alert("Demo mode", "This action is unavailable in the local demo. No changes were sent.");
+        locked.current = false;
+        return;
+      }
       const version = sessionGeneration();
       try {
         await action(arg);
@@ -104,14 +118,16 @@ export function useAction<T = void>(
       }
     },
   });
-  return {
-    busy: mutation.isPending,
-    run: (arg: T) => {
+  const { mutate } = mutation;
+  const run = useCallback(
+    (arg: T) => {
       if (locked.current) return;
       locked.current = true;
-      mutation.mutate(arg);
+      mutate(arg);
     },
-  };
+    [mutate]
+  );
+  return { busy: mutation.isPending, run };
 }
 
 async function unregisterPush() {
@@ -128,56 +144,81 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
   const { isConnected, isInternetReachable } = useNetInfo();
   const offline = isConnected === false || isInternetReachable === false;
   const [pushStatus, setPushStatus] = useState("Not connected");
-  const refresh = useCallback(() => {
-    void client.invalidateQueries({ refetchType: "active" }, { cancelRefetch: false });
+  // Writes invalidate dependent data, including screens deeper in the stack.
+  // A live signal only needs to fetch what the user can currently see.
+  const refresh = useCallback(
+    () => client.invalidateQueries({ refetchType: "active" }, { cancelRefetch: false }),
+    [client]
+  );
+  const refreshTeam = useCallback(
+    () => client.refetchQueries({ queryKey: INDEX, exact: true }, { cancelRefetch: false }),
+    [client]
+  );
+  const sync = useCallback(() => {
+    // A room can change while the reader is viewing a profile or a search.
+    // Recheck it on return without downloading hidden conversations now.
+    void client.invalidateQueries({ queryKey: ["messages"], type: "inactive", refetchType: "none" });
+    return client.refetchQueries({ type: "active" }, { cancelRefetch: false });
   }, [client]);
+  const started = useRef(false);
   const lastResponse = Notifications.useLastNotificationResponse();
   const processed = useRef("");
   useEffect(() => {
-    const request = lastResponse?.notification.request;
-    if (!request || processed.current === request.identifier) return;
-    processed.current = request.identifier;
-    const route = pushRoute(request.content.data || {}, slug);
+    const notification = lastResponse?.notification.request;
+    if (!notification || processed.current === notification.identifier) return;
+    processed.current = notification.identifier;
+    const route = pushRoute(notification.content.data || {}, slug);
     if (route) router.push(route);
     Notifications.clearLastNotificationResponse();
   }, [lastResponse, router]);
   useEffect(() => {
     const update = AppState.addEventListener("change", (state) => setActive(state === "active"));
-    const receipt = Notifications.addNotificationReceivedListener(refresh);
+    const receipt = Notifications.addNotificationReceivedListener(() => void sync());
     return () => {
       update.remove();
       receipt.remove();
     };
-  }, [refresh]);
+  }, [sync]);
 
   useEffect(() => {
     if (!active || offline) return;
-    refresh();
+    if (started.current) void sync();
+    started.current = true;
     // A non-streaming proxy or an expired SSE connection should never leave the foreground stale.
     let lastSignal = Date.now();
+    let reconnecting = false;
     const resync = setInterval(() => {
-      if (Date.now() - lastSignal > 35_000) refresh();
+      if (Date.now() - lastSignal > 35_000) void sync();
     }, 40_000);
     let retry: ReturnType<typeof setTimeout> | undefined;
     let batch: ReturnType<typeof setTimeout> | undefined;
     const ctrl = new AbortController();
     let delay = 1_000;
-    function changed() {
+    function heartbeat() {
       lastSignal = Date.now();
       delay = 1_000;
+    }
+    function changed() {
       if (!batch)
         batch = setTimeout(() => {
           batch = undefined;
-          refresh();
+          void sync();
         }, 230);
     }
     async function start() {
       try {
-        await listen(ctrl.signal, changed);
+        await listen(ctrl.signal, changed, () => {
+          heartbeat();
+          if (reconnecting) {
+            reconnecting = false;
+            changed();
+          }
+        });
       } catch (error) {
-        if (denied(error)) refresh();
+        if (denied(error) && !ctrl.signal.aborted) void refreshTeam();
       }
       if (!ctrl.signal.aborted) {
+        reconnecting = true;
         retry = setTimeout(start, delay);
         delay = Math.min(45_000, delay * 2);
       }
@@ -189,7 +230,7 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
       clearTimeout(batch);
       clearInterval(resync);
     };
-  }, [active, offline, refresh]);
+  }, [active, offline, refreshTeam, sync]);
 
   const register = useCallback(async (prompt: boolean) => {
     const version = sessionGeneration();
@@ -243,23 +284,33 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
   useEffect(() => {
     void Notifications.setBadgeCountAsync(unread).catch(() => undefined);
   }, [unread]);
-  const allowed = team.rooms
-    .map((room) => room.id)
-    .sort()
-    .join(",");
+  const roomIds = team.rooms.map((room) => room.id);
+  roomIds.sort();
+  const allowed = roomIds.join(",");
   useEffect(() => {
     void forgetDrafts(team.me, allowed.split(",")).catch(() =>
       Alert.alert("Couldn’t clean old drafts", "Check storage access on this phone.")
     );
   }, [team.me, allowed]);
   const context = useMemo(
-    () => ({ team, active, offline, pushStatus, enablePush: () => register(true), refresh, logout: onLogout }),
-    [active, offline, pushStatus, team, refresh, onLogout, register]
+    () => ({
+      team,
+      active,
+      offline,
+      pushStatus,
+      enablePush: () => register(true),
+      refresh,
+      refreshTeam,
+      logout: onLogout,
+      demo: false,
+    }),
+    [active, offline, pushStatus, team, refresh, refreshTeam, onLogout, register]
   );
   return (
     <Session.Provider value={context}>
       {children}
       <SyncAlerts />
+      <AppUpdate active={active} offline={offline} />
     </Session.Provider>
   );
 }
@@ -323,14 +374,44 @@ function SessionGate({ children }: { children: ReactNode }) {
   const c = useColors(),
     client = useQueryClient(),
     router = useRouter();
+  const [closing, setClosing] = useState(false);
+  const [demo, setDemo] = useState(false);
+  const insets = useSafeAreaInsets();
+  const demoQueryClient = useMemo(() => new QueryClient(), []);
+  function startDemo() {
+    // A retry started just before this tap must not finish inside the demo.
+    void client.cancelQueries({ queryKey: INDEX, exact: true });
+    setDemoMode(true);
+    setDemo(true);
+  }
+  const exitDemo = useCallback(() => {
+    setDemoMode(false);
+    demoQueryClient.clear();
+    void client.invalidateQueries({ queryKey: INDEX, exact: true, refetchType: "none" });
+    setDemo(false);
+  }, [client, demoQueryClient]);
+  const demoContext = useMemo(
+    () => ({
+      team: demoTeam,
+      active: true,
+      offline: false,
+      pushStatus: "Disabled in demo",
+      enablePush: async () => {},
+      refresh: async () => {},
+      refreshTeam: async () => {},
+      logout: async () => exitDemo(),
+      demo: true,
+    }),
+    [exitDemo]
+  );
   const {
     data: team,
     error,
     refetch,
-  } = useQuery({ queryKey: INDEX, queryFn: ({ signal }) => teamIndex(signal), gcTime: Infinity });
-  const [closing, setClosing] = useState(false);
+  } = useQuery({ queryKey: INDEX, queryFn: ({ signal }) => teamIndex(signal), gcTime: Infinity, enabled: !demo });
   const previous = useRef<string | null>(null);
   useEffect(() => {
+    if (!team?.me) return;
     try {
       clearPreviews();
     } catch {
@@ -353,6 +434,7 @@ function SessionGate({ children }: { children: ReactNode }) {
       await SecureStore.setItemAsync(pendingLogoutKey, "1");
       await client.cancelQueries();
       endClientSession();
+      clearUpdates();
       await Promise.allSettled([
         unregisterPush(),
         forgetDrafts(),
@@ -368,15 +450,40 @@ function SessionGate({ children }: { children: ReactNode }) {
       setClosing(false);
     }
   }
+  if (demo) {
+    return (
+      <QueryClientProvider client={demoQueryClient}>
+        <Session.Provider value={demoContext}>
+          <View style={{ flex: 1 }}>
+            <View
+              style={[
+                ui.row,
+                { paddingHorizontal: 12, paddingTop: insets.top + 5, paddingBottom: 5, backgroundColor: c.tint },
+              ]}
+            >
+              <View style={ui.flex}>
+                <Body strong>Demo · sample data</Body>
+              </View>
+              <Button small label="Exit demo" onPress={exitDemo} />
+            </View>
+            <SafeAreaProvider style={{ flex: 1 }}>{children}</SafeAreaProvider>
+          </View>
+        </Session.Provider>
+      </QueryClientProvider>
+    );
+  }
   if (closing || team === undefined)
     return (
       <View style={{ flex: 1, justifyContent: "center", backgroundColor: c.background }}>
-        <Load error={error} retry={() => void refetch()} />
+        <Load error={error} retry={() => void refetch()}>
+          {!closing && <Button variant="quiet" label="Try a demo" onPress={startDemo} />}
+        </Load>
       </View>
     );
   if (!team)
     return (
       <SignIn
+        onDemo={startDemo}
         onSuccess={(value) => {
           client.setQueryData(INDEX, value);
         }}

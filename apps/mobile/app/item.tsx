@@ -33,7 +33,7 @@ function Item({ project, issue }: { project: Project; issue: string }) {
   const prefix = projectRoot(project.id),
     base = itemRoot(project.id, issue),
     files = attachments(project.id, issue);
-  const { data, error, isRefetching } = useRead<Issue>(base);
+  const { data, error } = useRead<Issue>(base);
   const states = useRead<State[]>(prefix + "states/");
   const modules = useRead<Module[]>(prefix + "modules/");
   const qa = useRead<Review>(teamRoot + "qa/" + issue + "/", !!data);
@@ -57,7 +57,7 @@ function Item({ project, issue }: { project: Project; issue: string }) {
   const owners = team.people.filter((p) => data.assignee_ids?.includes(p.id));
   const details = plainText(data.description_html);
   return (
-    <Screen keyboard refresh={refresh} busy={isRefetching}>
+    <Screen keyboard refresh={refresh}>
       <Stack.Screen
         options={{
           title: project.identifier + "-" + data.sequence_id,
@@ -106,7 +106,10 @@ function Item({ project, issue }: { project: Project; issue: string }) {
         />
       ))}
       <Workflow project={project.id} issue={issue} />
-      <Section title="Attachments" action={<PickFile compact disabled={!!file} add={(files) => setFile(files[0])} />} />
+      <Section
+        title="Attachments"
+        action={<PickFile compact disabled={!!file} add={(selected) => setFile(selected[0])} />}
+      />
       {file ? (
         <Card pad>
           <FileDraft file={file} remove={() => setFile(undefined)} disabled={attach.busy} />

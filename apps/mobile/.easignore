@@ -1,8 +1,8 @@
 node_modules/
 .expo/
 .git/
-android/
-ios/
+/android/
+/ios/
 dist/
 credentials.json
 .credentials/

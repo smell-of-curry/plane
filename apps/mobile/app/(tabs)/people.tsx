@@ -11,13 +11,26 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { peopleEntries } from "../../lib/logic";
 import { Conversation, loadPersonInfo, Offline, PinControl, useConversation } from "../../lib/overview";
 import { useSession } from "../../lib/session";
-import { Avatar, Button, Empty, Field, Heading, IconButton, Row, Section, ui, useColors } from "../../lib/ui";
+import {
+  Avatar,
+  Button,
+  Empty,
+  Field,
+  Heading,
+  IconButton,
+  Row,
+  Section,
+  ui,
+  useColors,
+  usePullRefresh,
+} from "../../lib/ui";
 
 export default function People() {
   const { team, refresh } = useSession(),
     router = useRouter(),
     c = useColors();
   const chat = useConversation();
+  const pull = usePullRefresh(refresh);
   const [search, setSearch] = useState("");
   const [mode, setMode] = useState<"all" | "directory" | "chats">("all");
   const query = useDeferredValue(search);
@@ -26,8 +39,7 @@ export default function People() {
     <SafeAreaView edges={["left", "right", "top"]} style={{ flex: 1, backgroundColor: c.background }}>
       <FlatList
         data={data}
-        onRefresh={refresh}
-        refreshing={false}
+        {...pull}
         keyboardDismissMode="on-drag"
         keyboardShouldPersistTaps="handled"
         contentInsetAdjustmentBehavior="never"

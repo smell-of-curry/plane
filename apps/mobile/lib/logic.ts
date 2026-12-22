@@ -4,7 +4,20 @@
  * See the LICENSE file for details.
  */
 
-import type { Check, Issue, Message, Module, Person, Project, ReviewRecord, Room, Team } from "./contracts";
+import type {
+  Check,
+  Issue,
+  LocalDraft,
+  Message,
+  Module,
+  Outgoing,
+  Person,
+  Project,
+  Review,
+  ReviewRecord,
+  Room,
+  Team,
+} from "./contracts";
 
 export type Deployment = { origin: string; slug: string };
 export const isId = (value: unknown): value is string =>
@@ -16,8 +29,10 @@ const messageParam = (id: unknown) => {
 export function roomRoute(id: string, message?: number | string | null) {
   return isId(id) ? "/chat?room=" + id + messageParam(message) : "/people";
 }
-export function issueRoute(project: string, issue: string) {
-  return isId(project) && isId(issue) ? "/item?project=" + project + "&issue=" + issue : "/projects";
+export function issueRoute(project: string, issue: string, openChecks = false) {
+  if (!isId(project) || !isId(issue)) return "/projects";
+  const screen = openChecks ? "/review" : "/item";
+  return screen + "?project=" + project + "&issue=" + issue;
 }
 /** Project identifier and numeric sequence, matching browse URLs and the work-items lookup route. */
 export function parseWorkItemRef(segment: string): string | null {
@@ -25,19 +40,20 @@ export function parseWorkItemRef(segment: string): string | null {
   const match = /^([^-]+)-(\d+)$/.exec(token);
   return match ? match[1] + "-" + match[2] : null;
 }
-export function browseRoute(workItem: string) {
+export function browseRoute(workItem: string, openChecks = false) {
   const ref = parseWorkItemRef(workItem);
-  return ref ? "/browse?item=" + encodeURIComponent(ref) : "/";
+  return ref ? "/browse?item=" + encodeURIComponent(ref) + (openChecks ? "&view=qa" : "") : "/";
 }
 export function pushRoute(data: Record<string, unknown>, slug: string): string | null {
   if (data.slug !== slug) return null;
   if (isId(data.room_id)) return roomRoute(data.room_id, Number(data.message_id));
-  if (isId(data.project_id) && isId(data.issue_id)) return issueRoute(data.project_id, data.issue_id);
+  if (isId(data.project_id) && isId(data.issue_id))
+    return issueRoute(data.project_id, data.issue_id, data.kind === "qa");
   return null;
 }
 
 function workspaceWebPath(parts: string[], url: URL): string | null {
-  if (parts[0] === "browse" && parts[1]) return browseRoute(parts[1]);
+  if (parts[0] === "browse" && parts[1]) return browseRoute(parts[1], url.hash === "#qa");
   if (parts[0] === "people") {
     if (isId(parts[1])) return roomRoute(parts[1], url.searchParams.get("message"));
     const user = url.searchParams.get("user");
@@ -47,7 +63,9 @@ function workspaceWebPath(parts: string[], url: URL): string | null {
     return "/people";
   }
   if (parts[0] === "projects" && isId(parts[1])) {
-    if (parts[2] === "issues" && isId(parts[3])) return issueRoute(parts[1], parts[3]);
+    if (parts[2] === "issues" && isId(parts[3])) return issueRoute(parts[1], parts[3], url.hash === "#qa");
+    if (parts[2] === "issues") return "/board?project=" + parts[1];
+    if (parts[2] === "modules" && isId(parts[3])) return "/board?project=" + parts[1] + "&module=" + parts[3];
     return "/project?project=" + parts[1];
   }
   return null;
@@ -114,7 +132,7 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
   const contacts = new Set(members.map((p) => p.id));
   const pins = new Set(team.sidebar?.pins);
   const order = new Map<string, number>();
-  const first = team.sidebar?.sections?.filter((s) => s === "people" || s === "groups")[0];
+  const first = team.sidebar?.sections?.find((s) => s === "people" || s === "groups");
   const sections = first === "people" ? (["people", "groups"] as const) : (["groups", "people"] as const);
   for (const key of sections) for (const id of team.sidebar?.[key] ?? []) order.set(id, order.size);
   const rank = (id: string) => order.get(id) ?? Infinity;
@@ -126,7 +144,9 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
     chats: Row[] = [],
     directory: Row[] = [],
     projects: Row[] = [];
-  for (const room of [...team.rooms].sort(compareRooms)) {
+  const orderedRooms = [...team.rooms];
+  orderedRooms.sort(compareRooms);
+  for (const room of orderedRooms) {
     const peer = room.kind === "direct" ? room.members.find((id) => id !== team.me) : undefined;
     if (peer) direct.set(peer, room);
     if (mode === "directory") continue;
@@ -154,7 +174,8 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
   function section(title: string, items: Row[]) {
     if (!items.length) return;
     rows.push({ kind: "heading", title });
-    for (const item of items.sort((a, b) => rank(a.id) - rank(b.id))) rows.push(item.entry);
+    items.sort((a, b) => rank(a.id) - rank(b.id));
+    for (const item of items) rows.push(item.entry);
   }
   section("Pinned", pinned);
   section("Conversations", chats);
@@ -180,10 +201,56 @@ export function mentions(text: string, people: Person[]) {
     })
     .map((person) => person.id);
 }
-export function newestFirst(pages: { messages: Message[] }[]) {
+export function hasDraft(draft: Outgoing) {
+  return !!(draft.text || draft.files.length || draft.parent_id || draft.request);
+}
+
+export function beginSend(draft: LocalDraft, blank: Outgoing) {
+  const { unsent, ...editing } = draft;
+  // Retries send the original payload with its original client ID.
+  return unsent ? { ...editing, unsent } : { ...blank, unsent: editing };
+}
+
+export function finishSend(draft: LocalDraft, confirmed: boolean): LocalDraft {
+  const { unsent, ...editing } = draft;
+  if (confirmed || !unsent) return editing;
+  return hasDraft(editing) ? draft : unsent;
+}
+
+export function chronologicalMessages(pages: { messages: Message[] }[]) {
   const unique = new Map<number, Message>();
   for (const page of pages) for (const item of page.messages) if (!unique.has(item.id)) unique.set(item.id, item);
-  return [...unique.values()].sort((a, b) => b.id - a.id);
+  const messages = [...unique.values()];
+  messages.sort((a, b) => a.id - b.id);
+  return messages;
+}
+
+// Both numbers are in window coordinates. Android may have already resized
+// some or all of this view, even with the same soft-input mode.
+export function keyboardOverlap(viewBottom: number, keyboardTop: number) {
+  return keyboardTop > 0 ? Math.max(0, viewBottom - keyboardTop) : 0;
+}
+
+// Short conversations start at the top. On longer ones use the list's measured
+// content and viewport, including any "Earlier messages" header.
+export function latestOffset(content: number, viewport: number) {
+  if (viewport <= 0 || content <= 0) return null;
+  return Math.max(0, content - viewport);
+}
+
+// Follow a live conversation until the reader scrolls back into history.
+export function nearLatest(content: number, viewport: number, offset: number) {
+  return content - (offset + viewport) <= 44;
+}
+
+export function moduleSummary(module: Module) {
+  const status = module.status.charAt(0).toUpperCase() + module.status.slice(1).replaceAll("-", " ");
+  const total = module.total_issues;
+  if (total === undefined) return status;
+  if (!total) return status + " · No work items";
+  if (module.completed_issues === undefined)
+    return status + " · " + total + (total === 1 ? " work item" : " work items");
+  return status + " · " + module.completed_issues + " of " + total + " complete";
 }
 
 export function itemTitle(issue: Pick<Issue, "module_ids" | "name">, modules: Module[]) {
@@ -220,6 +287,30 @@ export function checkAction(check: Check, me: string, canTest: boolean, availabl
   if (check.status === "claimed") return check.tester_id === me ? "result" : null;
   if (questions) return null;
   return ["untested", "retest", "blocked"].includes(check.status) ? "claim" : null;
+}
+export function reviewProgress(build: NonNullable<Review["build"]>, me: string, canTest: boolean) {
+  const checks = build.checks;
+  const passed = checks.filter(({ status }) => status === "passed").length;
+  const exceptions = checks.filter(({ status }) => status === "exception").length;
+  const pending = checks.length - passed - exceptions;
+  const current = !build.approved_at && !build.superseded_at;
+  const canWork = current && build.available && canTest;
+  const mine = canWork && checks.some((check) => check.status === "claimed" && check.tester_id === me);
+  const canStart =
+    canWork && !build.questions && checks.some((check) => checkAction(check, me, true, true) === "claim");
+  const resourcePending = !!build.prs?.some((p) => p.role === "res" && p.ci !== "success");
+  const complete = checks.length > 0 && pending === 0;
+  return {
+    passed,
+    exceptions,
+    current,
+    mine,
+    canStart,
+    resourcePending,
+    complete,
+    canApprove: canWork && complete && !resourcePending && !build.questions,
+    devices: [...new Set(checks.map((check) => check.platform).filter((device) => device !== "Any"))],
+  };
 }
 export const validHour = (time: string) => !time || /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
 export function quiet(time: string, start: string, end: string) {

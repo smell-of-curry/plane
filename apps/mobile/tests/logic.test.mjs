@@ -7,8 +7,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  beginSend,
+  finishSend,
+  hasDraft,
   browseRoute,
   checkAction,
+  reviewProgress,
   latestAnswer,
   compareRooms,
   peopleEntries,
@@ -20,7 +24,11 @@ import {
   lineEvent,
   localUrl,
   mentions,
-  newestFirst,
+  chronologicalMessages,
+  keyboardOverlap,
+  latestOffset,
+  nearLatest,
+  moduleSummary,
   parseWorkItemRef,
   plainText,
   pushRoute,
@@ -61,6 +69,25 @@ test("short pinned-host links omit the workspace slug", () => {
   assert.equal(route(deploy.origin + "/projects/" + project), "/project?project=" + project);
   assert.equal(route(deploy.origin + "/people?user=" + me), "/profile?user=" + me);
 });
+test("projects open Modules but explicit board, module and item links retain their destination", () => {
+  for (const root of ["/team/projects/", "/projects/"]) {
+    const base = root + project;
+    assert.equal(route(base + "/modules/"), "/project?project=" + project);
+    assert.equal(route(base + "/issues/"), "/board?project=" + project);
+    assert.equal(route(base + "/modules/" + issue + "/"), "/board?project=" + project + "&module=" + issue);
+    assert.equal(route(base + "/modules/not-an-id"), "/project?project=" + project);
+    assert.equal(route(base + "/issues/" + issue), issueRoute(project, issue));
+  }
+});
+test("module rows use the complete project counts without loading the board", () => {
+  assert.equal(
+    moduleSummary({ status: "in-progress", total_issues: 90, completed_issues: 7 }),
+    "In progress · 7 of 90 complete"
+  );
+  assert.equal(moduleSummary({ status: "planned", total_issues: 0 }), "Planned · No work items");
+  assert.equal(moduleSummary({ status: "planned", total_issues: 1 }), "Planned · 1 work item");
+  assert.equal(moduleSummary({ status: "backlog" }), "Backlog");
+});
 test("custom scheme links still require the configured workspace slug", () => {
   assert.equal(route("plane-workspace://people/" + room), "/");
 });
@@ -82,6 +109,22 @@ test("browse links open the resolver screen for configured and short paths", () 
     "plane-workspace://other/browse/ABC-7",
   ])
     assert.equal(route(path), "/");
+});
+test("QA links go straight to the checklist without encoding a decision", () => {
+  const reviewTarget = "/review?project=" + project + "&issue=" + issue;
+  const notice = { slug: "team", project_id: project, issue_id: issue, kind: "qa" };
+  assert.equal(pushRoute(notice, "team"), reviewTarget);
+  assert.equal(pushRoute(notice, "other"), null);
+  assert.equal(pushRoute({ ...notice, issue_id: "bad" }, "team"), null);
+  assert.equal(pushRoute({ ...notice, kind: "assignment" }, "team"), issueRoute(project, issue));
+  assert.equal(route("/team/projects/" + project + "/issues/" + issue + "/#qa"), reviewTarget);
+  for (const path of ["/team/browse/ABC-7/", "/browse/ABC-7/"]) {
+    assert.equal(route(path + "#qa"), "/browse?item=ABC-7&view=qa");
+    assert.equal(route(path + "?action=approve#qa"), "/browse?item=ABC-7&view=qa");
+    assert.equal(route(path + "#other"), "/browse?item=ABC-7");
+  }
+  assert.equal(route("/other/browse/ABC-7/#qa"), "/");
+  assert.equal(issueRoute("bad", issue, true), "/projects");
 });
 test("other workspaces and embedded credentials cannot redirect", () => {
   for (const path of [
@@ -109,19 +152,59 @@ test("room ordering keeps pins, then non-muted unread, then recency", () => {
   const older = { ...direct, updated_at: "2025-02-02" };
   const pin = { ...older, pinned: true, unread: 0 };
   const muted = { ...direct, muted: true };
-  assert.deepEqual([muted, older, pin].sort(compareRooms), [pin, older, muted]);
+  assert.deepEqual([muted, older, pin].toSorted(compareRooms), [pin, older, muted]);
   assert.equal(visibleName(direct, first), "Dee Lin");
 });
 test("mention matching handles spaces and punctuation without tagging similar names", () => {
   assert.deepEqual(mentions("Thanks @Dee Lin! @Pat?", people), [me, issue]);
   assert.deepEqual(mentions("no@pat.io, @Patricia or @Dee", people), []);
 });
-test("overlapping history pages keep refreshed messages and omit duplicates", () => {
+test("chat reads downwards and keeps the new copy when history pages overlap", () => {
   const latest = { id: 42, text: "edited" };
   assert.deepEqual(
-    newestFirst([{ messages: [{ id: 41 }, latest] }, { messages: [{ id: 40 }, { id: 42, text: "old" }] }]),
-    [latest, { id: 41 }, { id: 40 }]
+    chronologicalMessages([{ messages: [{ id: 41 }, latest] }, { messages: [{ id: 40 }, { id: 42, text: "old" }] }]),
+    [{ id: 40 }, { id: 41 }, latest]
   );
+});
+test("chat clears the Android keyboard only by the amount still covered", () => {
+  // Observed on Android 9 at 2x. The keyboard begins at 578px, the stable
+  // navigation bar at 1104px and the edge-to-edge window ends at 1200px.
+  assert.equal(keyboardOverlap(1200 / 2, 578 / 2), 311);
+  assert.equal(keyboardOverlap(1104 / 2, 578 / 2), 263);
+  assert.equal(keyboardOverlap(289, 289), 0);
+  assert.equal(keyboardOverlap(250, 289), 0);
+  assert.equal(keyboardOverlap(600, 0), 0);
+});
+test("chat follows measured content through first layout, keyboard changes and growing rows", () => {
+  assert.equal(latestOffset(0, 650), null);
+  assert.equal(latestOffset(1900, 0), null);
+  assert.equal(latestOffset(310, 650), 0);
+  assert.equal(latestOffset(1900, 650), 1250);
+  assert.equal(latestOffset(1900, 341), 1559);
+  assert.equal(latestOffset(2110, 341), 1769);
+});
+test("only readers near the newest message follow the moving end of a chat", () => {
+  assert.equal(nearLatest(310, 640, 0), true);
+  assert.equal(nearLatest(1900, 600, 1280), true);
+  assert.equal(nearLatest(1900, 600, 950), false);
+  assert.equal(nearLatest(1900, 600, 0), false);
+});
+test("slow sends keep the next message separate and original replies stay retryable", () => {
+  const original = { client_id: "a", text: "One", files: [{ uri: "file://image" }], parent_id: 3, mentions: [] };
+  const blank = { client_id: "b", text: "", files: [], mentions: [] };
+  const started = beginSend(original, blank);
+  assert.deepEqual(started.unsent, original);
+  assert.equal(hasDraft(started), false);
+  assert.deepEqual(finishSend(started, true), blank);
+  assert.deepEqual(finishSend(started, false), original);
+  const edited = { ...started, text: "Two" };
+  assert.deepEqual(finishSend(edited, true), { ...blank, text: "Two" });
+  const failed = finishSend(edited, false);
+  assert.deepEqual(failed, edited);
+  const restored = JSON.parse(JSON.stringify(failed));
+  const retried = beginSend(restored, { ...blank, client_id: "c" });
+  assert.deepEqual(retried.unsent, original);
+  assert.deepEqual(finishSend(retried, true), { ...blank, text: "Two" });
 });
 test("offline drafts and plain work item text do not introduce HTML", () => {
   const original = "One <two> & three\nFour";
@@ -163,9 +246,9 @@ test("only eligible testers can claim a live check", () => {
   assert.equal(checkAction({ status: "untested" }, me, true, false), null);
 });
 test("a split server event refreshes only after receiving the complete frame", () => {
-  const first = lineEvent("event: message\r\ndata: team:re");
-  assert.equal(first.refresh, false);
-  const second = lineEvent(first.rest + "fresh\r\n\r\n: ping\r\n\r\n");
+  const fragment = lineEvent("event: message\r\ndata: team:re");
+  assert.equal(fragment.refresh, false);
+  const second = lineEvent(fragment.rest + "fresh\r\n\r\n: ping\r\n\r\n");
   assert.equal(second.refresh, true);
   assert.equal(second.rest, "");
   assert.equal(lineEvent(": heartbeat\n\n").refresh, false);
@@ -225,18 +308,18 @@ test("explicit room order beats recency, unused project shortcuts only appear in
     unread: 0,
     updated_at: "2025-01-02",
   };
-  const project = { id: "active", name: "Server Updates", identifier: "ADDON" };
+  const activeProject = { id: "active", name: "Server Updates", identifier: "ADDON" };
   const empty = {
     ...group,
     kind: "project",
-    project_id: project.id,
+    project_id: activeProject.id,
     id: "empty",
-    name: project.name,
+    name: activeProject.name,
     has_messages: false,
   };
   const team = {
     ...first,
-    projects: [project],
+    projects: [activeProject],
     rooms: [{ ...direct, preview: "" }, group, empty],
     sidebar: { groups: ["design"] },
   };
@@ -252,4 +335,45 @@ test("explicit room order beats recency, unused project shortcuts only appear in
   assert.equal(peopleEntries(team, "Server", "all").filter((r) => r.kind === "project").length, 0);
   assert.equal(peopleEntries(team, "Server", "all")[1].room.id, "empty");
   assert.equal(peopleEntries(team, "missing", "all").length, 0);
+});
+
+test("a preview shows personal checks during a hold without letting anyone start a new one", () => {
+  const build = {
+    available: true,
+    questions: "Which level?",
+    checks: [
+      { status: "claimed", platform: "PC", tester_id: me },
+      { status: "untested", platform: "Mobile" },
+      { status: "passed", platform: "Any" },
+    ],
+  };
+  const result = reviewProgress(build, me, true);
+  assert.ok(result.mine);
+  assert.ok(!result.canStart);
+  assert.equal(result.passed, 1);
+  assert.deepEqual(result.devices, ["PC", "Mobile"]);
+  assert.ok(reviewProgress({ ...build, questions: "" }, me, true).canStart);
+  assert.ok(!reviewProgress({ ...build, questions: "" }, me, false).canStart);
+  assert.ok(!reviewProgress({ ...build, questions: "", superseded_at: "today" }, me, true).canStart);
+});
+test("only the current finished preview can be approved with the resource pack check passing", () => {
+  const build = {
+    available: true,
+    checks: [
+      { status: "passed", platform: "PC" },
+      { status: "exception", platform: "PC" },
+    ],
+  };
+  const result = reviewProgress(build, me, true);
+  assert.equal(result.passed, 1);
+  assert.equal(result.exceptions, 1);
+  assert.ok(result.canApprove);
+  for (const change of [
+    { questions: "Which level?" },
+    { approved_at: "today" },
+    { available: false },
+    { checks: [] },
+    { prs: [{ role: "res", ci: "failure" }] },
+  ])
+    assert.ok(!reviewProgress({ ...build, ...change }, me, true).canApprove);
 });

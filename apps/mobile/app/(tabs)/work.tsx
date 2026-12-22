@@ -21,7 +21,7 @@ export default function Work() {
   const acknowledge = useAction<string>((id) => teamPost("alerts/" + id + "/", {}));
   const assigned = profile.data?.work.filter((item) => team.projects.some((p) => p.id === item.project_id));
   return (
-    <Screen tab refresh={refresh} busy={profile.isRefetching}>
+    <Screen tab refresh={refresh}>
       <Heading title="Your work" right={<SettingsButton />} />
       <Offline />
       {team.requests.length ? (
@@ -51,8 +51,8 @@ export default function Work() {
               <Row
                 key={alert.id}
                 title={alert.text}
-                subtitle={alert.kind}
-                onPress={() => router.push(issueRoute(alert.project_id, alert.issue_id))}
+                subtitle={alert.kind === "qa" ? "Review and QA" : alert.kind}
+                onPress={() => router.push(issueRoute(alert.project_id, alert.issue_id, alert.kind === "qa"))}
                 right={
                   <IconButton
                     icon="checkmark"
@@ -92,13 +92,15 @@ export default function Work() {
                 key={row.id}
                 title={row.name}
                 subtitle={
-                  row.available
-                    ? row.pending
-                      ? row.pending + " checks remaining"
-                      : "Ready for review"
-                    : "Waiting for preview"
+                  !row.available
+                    ? "Waiting for preview"
+                    : row.needs_answer
+                      ? "Waiting for a lead"
+                      : row.pending
+                        ? row.pending + (row.pending === 1 ? " check remaining" : " checks remaining")
+                        : "Ready for review"
                 }
-                onPress={() => router.push("/review?project=" + row.project_id + "&issue=" + row.id)}
+                onPress={() => router.push(issueRoute(row.project_id, row.id, true))}
               />
             ))}
         </Card>

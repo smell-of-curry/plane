@@ -9,6 +9,7 @@ import * as SecureStore from "expo-secure-store";
 import { origin, slug, teamRoot } from "./deployment";
 import type { Message, Outgoing, PendingFile, Room, Team } from "./contracts";
 import { lineEvent, localUrl } from "./logic";
+import { demoFixture, demoReply, isDemoMode } from "./demo";
 
 export class PlaneError extends Error {
   readonly status: number;
@@ -46,6 +47,17 @@ function errorMessage(data: unknown, status: number) {
 
 type RequestOptions = { method?: "POST" | "PATCH" | "GET"; body?: object; signal?: AbortSignal; form?: boolean };
 export async function request<T>(path: string, { method, body, signal, form }: RequestOptions = {}): Promise<T> {
+  if (isDemoMode()) {
+    if (!body && (method || "GET") === "GET") {
+      const fixture = demoFixture<T>(path);
+      if (fixture !== undefined) return fixture;
+    }
+    if (body && path.startsWith(teamRoot) && ("read" in body || "typing" in body || "seen" in body)) return {} as T;
+    const match = path.match(/rooms\/([^/]+)\/messages\/$/);
+    const text = body && "text" in body ? String((body as { text: string }).text ?? "").trim() : "";
+    if (match && text) return demoReply(match[1], text) as T;
+    throw new PlaneError(403, "This action is unavailable in the local demo. No changes were sent.");
+  }
   const version = generation;
   const url = localUrl(path, origin);
   if (!url || !path.startsWith("/")) throw new PlaneError(400, "Invalid workspace path.");
@@ -192,7 +204,7 @@ export async function sendMessage(room: string, draft: Outgoing) {
   return teamPost<Message>(path, data);
 }
 
-export async function listen(signal: AbortSignal, change: () => void) {
+export async function listen(signal: AbortSignal, change: () => void, heartbeat: () => void) {
   const response = await streamFetch(origin + "/live/team/" + slug + "/events", {
     credentials: "include",
     headers: { Accept: "text/event-stream" },
@@ -201,14 +213,17 @@ export async function listen(signal: AbortSignal, change: () => void) {
   if (!response.ok || !response.body || !response.headers.get("content-type")?.includes("text/event-stream")) {
     throw new PlaneError(response.status, "Live connection unavailable.");
   }
-  change();
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let pending = "";
   try {
     while (!signal.aborted) {
+      // Each partial event depends on the previous chunk.
+      // eslint-disable-next-line no-await-in-loop
       const { done, value } = await reader.read();
-      if (done) break;
+      if (done || signal.aborted) break;
+      // The service sends a comment every 15s, including on a quiet workspace.
+      heartbeat();
       const result = lineEvent(pending + decoder.decode(value, { stream: true }));
       pending = result.rest;
       if (result.refresh && !signal.aborted) change();

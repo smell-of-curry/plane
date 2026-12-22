@@ -5,13 +5,14 @@
  */
 
 import Ionicons from "@react-native-vector-icons/ionicons";
-import type { ComponentProps, ReactNode } from "react";
-import { useState } from "react";
+import type { ComponentProps, ComponentRef, ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react-native";
 import {
   ActivityIndicator,
   Alert,
   Image,
-  KeyboardAvoidingView,
+  Keyboard,
   Platform,
   Pressable,
   RefreshControl,
@@ -26,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { failure } from "./api";
 import type { Person } from "./contracts";
 import { origin } from "./deployment";
-import { localUrl } from "./logic";
+import { keyboardOverlap, localUrl } from "./logic";
 
 const light = {
   background: "#F7F8FA",
@@ -100,38 +101,104 @@ export function Body({ children, lines, strong = false }: { children: ReactNode;
   );
 }
 
+// iOS changes the scroll offset when a refresh starts. Background updates must
+// never start a pull gesture, including when a suspended tab becomes visible.
+export function usePullRefresh(refresh?: () => Promise<void>) {
+  const [refreshing, setRefreshing] = useState(false);
+  const pulling = useRef(false);
+  async function onRefresh() {
+    if (!refresh || pulling.current) return;
+    pulling.current = true;
+    setRefreshing(true);
+    try {
+      await refresh();
+    } finally {
+      pulling.current = false;
+      setRefreshing(false);
+    }
+  }
+  return { refreshing, onRefresh };
+}
+
+// Measure the outside of the padded view, so adding the inset does not
+// change the measurement. The header and demo banner sit outside this view.
+export function useKeyboardSpace(enabled: boolean) {
+  const frame = useRef<ComponentRef<typeof View>>(null);
+  // Zero means Android already resized the view. Only a hidden keyboard
+  // needs the system navigation inset below the composer.
+  const [inset, setInset] = useState<number | undefined>(() =>
+    enabled && Platform.OS === "ios" ? Keyboard.metrics()?.height : undefined
+  );
+  const measure = useCallback(() => {
+    if (!enabled || Platform.OS !== "android") return;
+    const top = Keyboard.metrics()?.screenY;
+    const view = frame.current;
+    if (top == null) {
+      setInset(undefined);
+      return;
+    }
+    view?.measureInWindow((_, y, _width, height) => {
+      if (frame.current === view && Keyboard.metrics()?.screenY === top) {
+        setInset(keyboardOverlap(y + height, top));
+      }
+    });
+  }, [enabled]);
+  useEffect(() => {
+    if (!enabled) return;
+    const ios = Platform.OS === "ios";
+    const update = (event: KeyboardEvent) => {
+      if (!ios) return measure();
+      Keyboard.scheduleLayoutAnimation(event);
+      setInset(event.endCoordinates.height);
+    };
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", update);
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", (event) => {
+      if (ios) Keyboard.scheduleLayoutAnimation(event);
+      setInset(undefined);
+    });
+    measure();
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [enabled, measure]);
+  return { frame, measure, inset: enabled ? (inset ?? 0) : 0, visible: enabled && inset !== undefined };
+}
+
 export function Screen({
   children,
   refresh,
-  busy = false,
   keyboard = false,
   tab = false,
 }: {
   children: ReactNode;
-  refresh?: () => void;
-  busy?: boolean;
+  refresh?: () => Promise<void>;
   keyboard?: boolean;
   tab?: boolean;
 }) {
   const c = useColors(),
-    insets = useSafeAreaInsets();
+    insets = useSafeAreaInsets(),
+    pull = usePullRefresh(refresh),
+    space = useKeyboardSpace(keyboard && Platform.OS === "android");
   return (
-    <KeyboardAvoidingView
+    <View
+      ref={space.frame}
+      onLayout={space.measure}
       style={{
         flex: 1,
         backgroundColor: c.background,
-        paddingTop: tab && Platform.OS === "android" ? insets.top : 0,
+        paddingTop: tab ? insets.top : 0,
+        paddingBottom: space.inset,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}
-      behavior={keyboard && Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={tab ? 0 : insets.top + 44}
     >
       <ScrollView
         style={{ flex: 1 }}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
+        automaticallyAdjustKeyboardInsets={keyboard}
         contentContainerStyle={{
           paddingHorizontal: 16,
           paddingTop: tab ? 6 : 16,
@@ -141,13 +208,11 @@ export function Screen({
           alignSelf: "center",
           gap: 14,
         }}
-        refreshControl={
-          refresh ? <RefreshControl refreshing={busy} onRefresh={refresh} tintColor={c.primary} /> : undefined
-        }
+        refreshControl={refresh ? <RefreshControl {...pull} tintColor={c.primary} /> : undefined}
       >
         {children}
       </ScrollView>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -411,14 +476,19 @@ export function Empty({
     </View>
   );
 }
-export function Load({ error, retry }: { error: unknown; retry: () => void }) {
+export function Load({ error, retry, children }: { error: unknown; retry: () => void; children?: ReactNode }) {
   const c = useColors();
   if (error)
     return (
       <Empty
         icon="cloud-offline-outline"
         title={failure(error)}
-        action={<Button label="Try again" onPress={retry} />}
+        action={
+          <>
+            <Button label="Try again" onPress={retry} />
+            {children}
+          </>
+        }
       />
     );
   return (

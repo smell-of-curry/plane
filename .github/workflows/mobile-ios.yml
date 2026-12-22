@@ -1,0 +1,148 @@
+name: iOS navigation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - .github/mobile-ios/**
+      - .github/workflows/mobile-ios.yml
+  workflow_dispatch:
+
+concurrency:
+  group: mobile-ios-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    name: iPhone navigation and messaging
+    runs-on: macos-26
+    timeout-minutes: 85
+    env:
+      EXPO_NO_TELEMETRY: 1
+      CI: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - name: Prepare iOS simulator
+        timeout-minutes: 21
+        run: |
+          # ExpoModulesJSI uses Swift concurrency fixes missing from Xcode 26.3.
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          xcodebuild -version
+          xcrun simctl list runtimes
+          # Match a 402 × 874 iPhone. The precreated devices can default to
+          # a foldable or to a newer beta runtime than the selected Xcode.
+          runtime=$(xcrun simctl list runtimes -j | node -e '
+            const ios = JSON.parse(require("fs").readFileSync(0)).runtimes
+              .filter((os) => os.name.startsWith("iOS ") && os.version.startsWith("26.") && os.isAvailable)
+              .sort((a, b) => b.version.localeCompare(a.version, "en", { numeric: true }));
+            console.log(ios[0].identifier);')
+          udid=$(xcrun simctl create "Plane iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro "$runtime")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$udid" '{ConnectHardwareKeyboard = 0;}'
+          xcrun simctl boot "$udid"
+          open "$DEVELOPER_DIR/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl list devices booted
+      - name: Prebuild isolated simulator app
+        run: |
+          mkdir "$RUNNER_TEMP/plane"
+          cp -R apps/mobile/. "$RUNNER_TEMP/plane/"
+          cd "$RUNNER_TEMP/plane"
+          # Report only the system keyboard's top edge. XCTest exposes the keys
+          # below the prediction strip as its keyboard frame on some runtimes.
+          cp "$GITHUB_WORKSPACE/.github/mobile-ios/keyboard.js" ./test-keyboard.js
+          printf '%s\n' 'import "../test-keyboard";' > layout.tsx
+          cat app/_layout.tsx >> layout.tsx
+          mv layout.tsx app/_layout.tsx
+          npm ci --no-audit --no-fund
+          mv app.config.js app.base.js
+          cat > app.config.js <<'JS'
+          module.exports = args => {
+            const config = require("./app.base.js")(args);
+            config.extra.plane.origin = "http://127.0.0.1:8765";
+            config.ios.infoPlist.NSAppTransportSecurity = { NSAllowsLocalNetworking: true };
+            return config;
+          };
+          JS
+          npx expo prebuild --platform ios --no-install
+          (cd ios && pod install --silent)
+          ruby -rxcodeproj -e '' || gem install --user-install --no-document xcodeproj
+          ruby "$GITHUB_WORKSPACE/.github/mobile-ios/add-target.rb"
+      - name: Compile the simulator app and UI tests
+        run: |
+          cd "$RUNNER_TEMP/plane"
+          echo 'export FORCE_BUNDLING=1' >> ios/.xcode.env.local
+          set -o pipefail
+          xcodebuild build-for-testing -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
+            -destination "platform=iOS Simulator,id=$UDID" ONLY_ACTIVE_ARCH=YES \
+            -derivedDataPath "$RUNNER_TEMP/PlaneDerivedData" 2>&1 | \
+            awk '/^CompileC |^SwiftCompile / && ++steps % 100 == 0 {print "Compile tasks:", steps; fflush()}
+                 /^SwiftCompile .*NavigationTests|error:|^\*\*|^PhaseScriptExecution .*Bundle/ {print substr($0, 1, 360); fflush()}'
+      - name: Exercise the installed app with synthetic data
+        timeout-minutes: 18
+        run: |
+          cd "$RUNNER_TEMP/plane"
+          node "$GITHUB_WORKSPACE/.github/mobile-ios/fixture.mjs" > "$RUNNER_TEMP/requests.log" &
+          server=$!
+          trap 'kill "$server" || true' EXIT
+          set -o pipefail
+          options=()
+          if xcodebuild -help 2>&1 | grep 'collect-test-diagnostics ' >/dev/null; then
+            options+=(-collect-test-diagnostics never)
+          fi
+          xcodebuild test-without-building -derivedDataPath "$RUNNER_TEMP/PlaneDerivedData" "${options[@]}" -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
+            -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
+            -resultBundlePath "$RUNNER_TEMP/Mobile.xcresult" 2>&1 | \
+            awk '/^Test |^Testing |^Build |^SwiftCompile .*NavigationTests|error:|^\*\*|^Keyboard gap|^Multiline keyboard gap|^Expected keyboard|^Tab requests|^    t =/ {print substr($0, 1, 360); fflush()}'
+      - name: Export simulator evidence
+        id: export
+        if: always()
+        run: |
+          if [[ -e "$RUNNER_TEMP/requests.log" ]]; then
+            echo "hasResults=true" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/requests.log"
+          fi
+          if [[ -n "$UDID" && -f "$RUNNER_TEMP/requests.log" ]]; then
+            xcrun simctl spawn "$UDID" log show --last 20m --style compact \
+              --predicate 'process == "PlaneWorkspace" && (eventMessage CONTAINS[c] "TypeError" OR eventMessage CONTAINS[c] "Unhandled JS Exception" OR eventMessage CONTAINS[c] "Fatal error")' \
+              | grep -viE 'https?:|token|secret|keychain|credentials' | tail -10 | cut -c1-260 || true
+          fi
+          if [[ -s "$RUNNER_TEMP/Mobile.xcresult/Info.plist" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Mobile.xcresult" > "$RUNNER_TEMP/summary.json"
+            xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Mobile.xcresult" --output-path "$RUNNER_TEMP/screen-captures"
+            node <<'JS'
+          const fs = require("node:fs");
+          const captures = process.env.RUNNER_TEMP + "/screen-captures/";
+          const manifest = JSON.parse(fs.readFileSync(captures + "manifest.json"));
+          for (const test of manifest) {
+            for (const a of test.attachments) {
+              if (/^measurement/.test(a.suggestedHumanReadableName) && /^[a-fA-F\d-]+\.txt$/.test(a.exportedFileName))
+                console.log(fs.readFileSync(captures + a.exportedFileName, "utf8").slice(0, 1500));
+            }
+          }
+          JS
+          fi
+      - uses: actions/upload-artifact@v6
+        if: always() && steps.export.outputs.hasResults == 'true'
+        with:
+          name: iphone-navigation
+          retention-days: 5
+          path: |
+            ${{ runner.temp }}/screen-captures/*.png
+            ${{ runner.temp }}/screen-captures/manifest.json
+            ${{ runner.temp }}/summary.json
+            ${{ runner.temp }}/requests.log

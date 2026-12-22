@@ -109,8 +109,16 @@ export type Outgoing = {
   request?: "question" | "asset" | "review" | "decision";
   recipient_id?: string;
 };
+// An interrupted send stays separate from the next draft until it is confirmed.
+export type LocalDraft = Outgoing & { unsent?: Outgoing };
 export type State = { id: string; name: string; sequence: number; color: string; group: string };
-export type Module = { id: string; name: string; status: string };
+export type Module = {
+  id: string;
+  name: string;
+  status: string;
+  completed_issues?: number;
+  total_issues?: number;
+};
 export type Issue = {
   id: string;
   project_id: string;
@@ -151,7 +159,14 @@ export type Flow = {
   can_control: boolean;
   can_edit: boolean;
 };
-export type ReviewSummary = { id: string; project_id: string; name: string; available: boolean; pending: number };
+export type ReviewSummary = {
+  id: string;
+  project_id: string;
+  name: string;
+  available: boolean;
+  pending: number;
+  needs_answer?: boolean;
+};
 export type Release = {
   id: string;
   version: string;
@@ -219,6 +234,8 @@ export type Review = {
     change: string;
     risks: string;
     questions: string;
+    lead_asked_at?: string | null;
+    prs?: { role: string; ci: string }[];
     records?: ReviewRecord[];
     approved_at: string | null;
     approved_by: string | null;

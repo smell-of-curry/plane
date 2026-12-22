@@ -1,0 +1,75 @@
+name: Android prebuild
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - apps/mobile/**
+      - .github/workflows/mobile-android.yml
+  workflow_dispatch:
+
+concurrency:
+  group: mobile-android-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    name: Android module registration
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      EXPO_NO_TELEMETRY: 1
+      CI: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/mobile/package-lock.json
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Prebuild isolated Android app
+        run: |
+          mkdir "$RUNNER_TEMP/plane"
+          cp -R apps/mobile/. "$RUNNER_TEMP/plane/"
+          cd "$RUNNER_TEMP/plane"
+          npm ci --no-audit --no-fund
+          npx expo prebuild --platform android --no-install
+      - name: Verify plane-update registration
+        run: |
+          cd "$RUNNER_TEMP/plane"
+          test -d android
+          npx expo-modules-autolinking resolve --platform android --json > "$RUNNER_TEMP/autolinking.json"
+          node -e '
+            const resolved = JSON.parse(require("fs").readFileSync(process.env.RUNNER_TEMP + "/autolinking.json", "utf8"));
+            const text = JSON.stringify(resolved);
+            if (!text.includes("plane-update") || !text.includes("expo.modules.planeupdate.PlaneUpdateModule")) {
+              throw new Error("plane-update is not registered for Android autolinking.");
+            }
+          '
+      - name: Compile plane-update Kotlin
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          cd "$RUNNER_TEMP/plane/android"
+          chmod +x gradlew
+          ./gradlew --no-daemon projects > "$RUNNER_TEMP/gradle-projects.txt"
+          cat "$RUNNER_TEMP/gradle-projects.txt"
+          node <<'JS'
+          const fs = require("fs");
+          const text = fs.readFileSync(process.env.RUNNER_TEMP + "/gradle-projects.txt", "utf8");
+          const match = text.match(/Project ':([^']*plane[-_]update[^']*)'/);
+          if (!match) throw new Error("Gradle did not register the plane-update project.");
+          fs.writeFileSync(process.env.RUNNER_TEMP + "/gradle-project", match[1]);
+          JS
+          project=$(cat "$RUNNER_TEMP/gradle-project")
+          ./gradlew --no-daemon ":$project:compileDebugKotlin"
+          test -n "$(find "$RUNNER_TEMP/plane" -name 'PlaneUpdateModule*.class' -print -quit)"

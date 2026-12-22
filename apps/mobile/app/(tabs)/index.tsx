@@ -10,6 +10,7 @@ import { View } from "react-native";
 import { teamPost } from "../../lib/api";
 import type { Feed } from "../../lib/contracts";
 import { teamRoot } from "../../lib/deployment";
+import { DeviceAlerts } from "../../lib/device-alerts";
 import { compareRooms } from "../../lib/logic";
 import { ActivityCard, Conversation, Offline, SettingsButton } from "../../lib/overview";
 import { Picker } from "../../lib/picker";
@@ -20,12 +21,13 @@ export default function Home() {
   const { team, refresh, active, offline } = useSession(),
     router = useRouter(),
     focused = useIsFocused();
-  const { data, error, isRefetching } = useRead<Feed>(teamRoot + "feed/");
+  const { data, error } = useRead<Feed>(teamRoot + "feed/");
   const [writing, setWriting] = useState(false);
   const [project, setProject] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [limit, setLimit] = useState(15);
   const seen = useRef<string | null | undefined>(undefined);
+  const acknowledged = useRef<string | undefined>(undefined);
   const write = useAction(async () => {
     await teamPost("feed/", { text: text.trim(), project_id: project[0] });
     setText("");
@@ -36,19 +38,24 @@ export default function Home() {
       seen.current = undefined;
       return;
     }
-    if (!data || !active || offline || seen.current !== undefined) return;
-    seen.current = data.last_visit;
+    if (!data || !active || offline) return;
+    if (seen.current === undefined) seen.current = data.last_visit;
+    const post = data.posts[0];
+    if (!post || acknowledged.current === post.id || (data.last_visit && data.last_visit >= post.created_at)) return;
+    acknowledged.current = post.id;
     void teamPost("feed/", { seen: true }).catch(() => {
-      seen.current = undefined;
+      if (acknowledged.current === post.id) acknowledged.current = undefined;
     });
   }, [focused, active, data, offline]);
-  const unread = team.rooms.filter((room) => room.unread > 0 && !room.muted).sort(compareRooms);
+  const unread = team.rooms.filter((room) => room.unread > 0 && !room.muted);
+  unread.sort(compareRooms);
   const attention = team.requests.length + (team.alerts?.length || 0);
-  const posts = data?.posts.filter((p) => team.projects.some((project) => project.id === p.project_id));
+  const posts = data?.posts.filter((p) => team.projects.some((entry) => entry.id === p.project_id));
   return (
-    <Screen tab refresh={refresh} busy={isRefetching} keyboard>
+    <Screen tab refresh={refresh} keyboard>
       <Heading title="Home" right={<SettingsButton />} />
       <Offline />
+      <DeviceAlerts />
       {attention || unread.length ? (
         <Card>
           {attention ? (
