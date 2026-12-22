@@ -9,6 +9,7 @@ export type TeamRoomKind = "direct" | "group" | "project" | "issue";
 export type TeamRequestKind = "question" | "asset" | "review" | string;
 
 export type TeamPerson = {
+  work?: import("../team-nav/types").AgentTask[];
   id: string;
   name: string;
   avatar: string | null;
@@ -41,6 +42,7 @@ export type TeamRoom = {
   updated_at: string;
   preview: string;
   has_messages?: boolean;
+  last_message_id?: number | null;
   working: string[];
   typing: string[];
   purpose?: string;

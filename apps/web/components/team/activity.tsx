@@ -256,11 +256,23 @@ export const AgentActivity = observer(function AgentActivity({ workspaceSlug, us
       </p>
       <p className="text-caption-md-regular text-tertiary">Only work and conversations you can access are included.</p>
       {data.entries.length ? (
-        <ul>
-          {data.entries.map((row) => (
-            <Entry key={row.id} row={row} workspaceSlug={workspaceSlug} />
-          ))}
-        </ul>
+        <>
+          <ul>
+            {data.entries.slice(0, 3).map((row) => (
+              <Entry key={row.id} row={row} workspaceSlug={workspaceSlug} />
+            ))}
+          </ul>
+          {data.entries.length > 3 && (
+            <details>
+              <summary className="cursor-pointer text-body-xs-medium text-accent-primary">More runs</summary>
+              <ul>
+                {data.entries.slice(3).map((row) => (
+                  <Entry key={row.id} row={row} workspaceSlug={workspaceSlug} />
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
       ) : (
         <p>No recent runs to show.</p>
       )}

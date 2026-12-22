@@ -11,7 +11,18 @@ from uuid import uuid4
 import pytest
 from django.utils.timezone import now
 
-from plane.db.models import Issue, Project, ProjectMember, State, User, Workspace, WorkspaceMember
+from plane.db.models import (
+    Issue,
+    IssueAssignee,
+    Module,
+    ModuleIssue,
+    Project,
+    ProjectMember,
+    State,
+    User,
+    Workspace,
+    WorkspaceMember,
+)
 from plane.team.models import Agent, Audit, Job, Message, Participant, Profile, Room
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
@@ -101,6 +112,49 @@ def _read(env):
     assert PRIVATE.encode() not in response.content
     assert "no-store" in response["Cache-Control"]
     return response.json()
+
+
+def test_directory_and_dm_share_current_work_without_disclosing_private_chats(env, monkeypatch):
+    from plane.team.runtime import reply_context
+    from plane.teamflow.models import FlowStep
+
+    def directory():
+        response = env.client.get(f"/api/workspaces/{env.ws.slug}/team/index/")
+        assert response.status_code == 200
+        assert PRIVATE.encode() not in response.content
+        return [p for p in response.json()["people"] if p["id"] == str(env.bot.id)]
+
+    _job(env, issue=env.hidden, status="running")
+    _job(env, message=_room(env, env.member), status="running")
+    assert directory()[0]["work"] == []
+    issue = env.issue
+    issue.name = "Coding"
+    issue.save(update_fields=["name"])
+    IssueAssignee.objects.create(workspace=env.ws, project=issue.project, issue=issue, assignee=env.bot)
+    assert directory()[0]["work"][0]["status"] == "assigned"
+    module = Module.objects.create(workspace=env.ws, project=issue.project, name="Shared feature", status="in-progress")
+    ModuleIssue.objects.create(module=module, issue=issue, workspace=env.ws, project=issue.project)
+    step = FlowStep.objects.create(
+        module=module, issue=issue, key="coding", agent=env.bot, status="waiting", checkpoint=PRIVATE, hold=PRIVATE
+    )
+    tasks = directory()[0]["work"]
+    assert len(tasks) == 1 and tasks[0]["status"] == "waiting"
+    assert tasks[0]["name"] == "Shared feature · Coding"
+    message = _room(env, env.admin)
+    message.text = "What are you working on?"
+    message.room.name = "Conversation"
+    message.save(update_fields=["text"])
+    message.room.save(update_fields=["name"])
+    context = reply_context(_job(env, message=message))
+    assert context["shared_project_summary"] == {"current_work": tasks}
+    assert PRIVATE not in str(context)
+    _job(env, status="running", due=now() + timedelta(minutes=2))
+    assert directory()[0]["work"][0]["status"] == "running"
+    issue.is_draft = True
+    issue.save(update_fields=["is_draft"])
+    assert directory()[0]["work"] == []
+    monkeypatch.setenv("TEAM_PRIVATE_PROJECTS", str(step.module.project_id))
+    assert directory() == []
 
 
 def test_admin_cannot_detect_other_members_messages_or_other_projects_even_in_counts(env):

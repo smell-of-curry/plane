@@ -28,6 +28,7 @@ type TSidebarWrapperProps = {
   title: string;
   children: React.ReactNode;
   quickActions?: React.ReactNode;
+  notifications?: React.ReactNode;
 };
 
 export const SidebarWrapper = observer(function SidebarWrapper(props: TSidebarWrapperProps) {
@@ -55,16 +56,19 @@ export const SidebarWrapper = observer(function SidebarWrapper(props: TSidebarWr
         <div className="flex flex-col gap-3 px-3">
           {/* Workspace switcher and settings */}
 
-          <div className="flex items-center justify-between gap-2 px-1">
+          <div className="flex items-center justify-between gap-1 pl-1">
             <div className="flex min-w-0 items-center gap-2">
               <WorkspaceAvatar
                 size="sm"
                 src={getFileURL(currentWorkspace?.logo_url ?? "")}
                 alt={currentWorkspace?.name ?? title}
               />
-              <span className="truncate text-body-md-medium text-primary">{currentWorkspace?.name ?? title}</span>
+              <span title={currentWorkspace?.name ?? title} className="truncate text-body-sm-medium text-primary">
+                {currentWorkspace?.name ?? title}
+              </span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-0.5">
+              {props.notifications}
               {title === "Projects" && (
                 <IconButton
                   size="md"

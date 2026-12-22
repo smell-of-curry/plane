@@ -6,8 +6,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  hiddenSidebarRooms,
   moveRow,
   sidebarRows,
+  sidebarSectionUnread,
   outstandingRequests,
   peopleHref,
   peopleProjectHref,
@@ -82,6 +84,26 @@ test("pinned rooms sort ahead of newer unpinned rooms", () => {
     sortRooms(rooms).map((room) => room.id),
     ["d1", "p1", "g1"]
   );
+});
+
+test("hidden sidebar rooms stay out of rows while visible order is preserved", () => {
+  const sample = {
+    me: "me",
+    people: [],
+    sidebar: { hidden: ["g1"], groups: ["p1", "g1"], people: [], pins: [] },
+    rooms,
+  };
+  assert.deepEqual(
+    sidebarRows(sample, "groups").map((row) => row.room?.id ?? row.id),
+    ["p1"]
+  );
+  assert.equal(sidebarSectionUnread(sample, "groups"), 4);
+  const withHiddenUnread = {
+    ...sample,
+    rooms: rooms.map((room) => (room.id === "g1" ? { ...room, unread: 9 } : room)),
+  };
+  assert.equal(sidebarSectionUnread(withHiddenUnread, "groups"), 4);
+  assert.deepEqual([...hiddenSidebarRooms(sample.sidebar)], ["g1"]);
 });
 
 test("sidebar splits people and groups and keeps unread rooms", () => {

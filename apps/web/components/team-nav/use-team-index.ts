@@ -4,10 +4,9 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect } from "react";
 import useSWR from "swr";
 import { teamNavService } from "./api";
-import { TEAM_REFRESH_EVENT, teamIndexKey } from "./helpers";
+import { teamIndexKey } from "./helpers";
 import type { TTeamIndex } from "./types";
 
 export function useTeamIndex(workspaceSlug: string | undefined) {
@@ -16,16 +15,6 @@ export function useTeamIndex(workspaceSlug: string | undefined) {
     revalidateOnFocus: true,
     revalidateOnReconnect: true,
   });
-
-  const refreshIndex = swr.mutate;
-  useEffect(() => {
-    if (!workspaceSlug) return;
-    const refresh = () => {
-      void refreshIndex();
-    };
-    window.addEventListener(TEAM_REFRESH_EVENT, refresh);
-    return () => window.removeEventListener(TEAM_REFRESH_EVENT, refresh);
-  }, [workspaceSlug, refreshIndex]);
 
   return swr;
 }

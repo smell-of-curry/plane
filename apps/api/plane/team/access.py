@@ -91,17 +91,23 @@ def audience(room):
     return set(projects(room.workspace_id).filter(project_id=room.project_id).values_list("member_id", flat=True))
 
 
-def item(issue):
+def item(issue, *, module_name=None):
     if not issue:
         return None
     name = issue.name
     if name in ("Review", "Coding", "Planning", "Assets", "Modeling", "Investigation", "RES Integration"):
         module = (
-            issue.issue_module.filter(
-                module__deleted_at__isnull=True, module__archived_at__isnull=True, module__project_id=issue.project_id
+            module_name
+            if module_name is not None
+            else (
+                issue.issue_module.filter(
+                    module__deleted_at__isnull=True,
+                    module__archived_at__isnull=True,
+                    module__project_id=issue.project_id,
+                )
+                .values_list("module__name", flat=True)
+                .first()
             )
-            .values_list("module__name", flat=True)
-            .first()
         )
         if module:
             name = f"{module} · {name}"

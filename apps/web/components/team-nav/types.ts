@@ -4,7 +4,23 @@
  * See the LICENSE file for details.
  */
 
+export type AgentTask = TTeamItem & {
+  project: string;
+  status:
+    | "running"
+    | "recovering"
+    | "waiting"
+    | "queued"
+    | "assigned"
+    | "held"
+    | "delivered"
+    | "paused"
+    | "failed"
+    | "manual";
+};
+
 export type TTeamPerson = {
+  work?: AgentTask[];
   id: string;
   name: string;
   avatar: string | null;
@@ -38,6 +54,7 @@ export type TTeamRoom = {
   updated_at: string;
   preview: string;
   has_messages?: boolean;
+  last_message_id?: number | null;
   working: string[];
   typing: string[];
 };
@@ -69,6 +86,7 @@ export type TTeamProject = {
 };
 
 export type TTeamAlert = {
+  identifier?: string;
   id: string;
   project_id: string;
   issue_id: string;
@@ -78,8 +96,17 @@ export type TTeamAlert = {
 };
 
 export type SectionKey = "navigation" | "favorites" | "projects" | "groups" | "people";
-export type SidebarOrder = { sections: SectionKey[]; groups: string[]; people: string[]; pins: string[] };
-export type SidebarPatch = Partial<Omit<SidebarOrder, "pins">> & { pin?: { person: string; pinned: boolean } };
+export type SidebarOrder = {
+  sections: SectionKey[];
+  groups: string[];
+  people: string[];
+  pins: string[];
+  hidden?: string[];
+};
+export type SidebarPatch = Partial<Omit<SidebarOrder, "pins" | "hidden">> & {
+  pin?: { person: string; pinned: boolean };
+  hide?: { room: string; hidden: boolean };
+};
 
 export type TTeamIndex = {
   sidebar?: SidebarOrder;

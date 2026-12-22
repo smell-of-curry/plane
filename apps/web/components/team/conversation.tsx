@@ -6,6 +6,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { createPortal } from "react-dom";
+import { observer } from "mobx-react";
+import { useAppTheme } from "@/hooks/store/use-app-theme";
+import { AppSidebarToggleButton } from "@/components/sidebar/sidebar-toggle-button";
+import { TeamNotifications } from "../team-nav/notifications";
 import { v4 as uuidv4 } from "uuid";
 import { Avatar } from "@makeplane/propel/components/avatar";
 import { Badge } from "@makeplane/propel/components/badge";
@@ -75,6 +80,7 @@ type ConversationProps = {
   highlightMessageId?: number | null;
   compact?: boolean;
   onBack?: () => void;
+  actionsHost?: HTMLElement | null;
   onOpenProfile?: (userId: string) => void;
   onRoomChange?: (room: TeamRoom) => void;
   onManageGroup?: () => void;
@@ -91,6 +97,17 @@ function messageTime(timestamp: string) {
   return (instant.toDateString() === new Date().toDateString() ? clockLabel : fullLabel).format(instant);
 }
 
+const RoomNavigation = observer(function RoomNavigation({ slug }: { slug: string }) {
+  const { sidebarCollapsed } = useAppTheme();
+  if (!sidebarCollapsed) return null;
+  return (
+    <>
+      <AppSidebarToggleButton />
+      <TeamNotifications workspaceSlug={slug} />
+    </>
+  );
+});
+
 const QUICK_REACTIONS = ["👍", "❤️", "🎉"];
 
 const displayReaction = (reaction: string) => {
@@ -106,6 +123,7 @@ export function TeamConversation(props: ConversationProps) {
     highlightMessageId,
     compact = false,
     onBack,
+    actionsHost,
     onOpenProfile,
     onRoomChange,
     onManageGroup,
@@ -186,7 +204,7 @@ export function TeamConversation(props: ConversationProps) {
     const root = listRef.current;
     if (!root || !room || appliedSearch) return;
     const thread = threadRef.current;
-    const observer = new IntersectionObserver(
+    const visibilityObserver = new IntersectionObserver(
       (entries) => {
         const viewed: number[] = [];
         entries.forEach((entry) => {
@@ -204,9 +222,9 @@ export function TeamConversation(props: ConversationProps) {
       { threshold: [0, 0.05, 0.1, 0.2, 0.35] }
     );
     // The thread pane scrolls separately and is a sibling of the conversation list.
-    root.querySelectorAll("[data-message-id]").forEach((node) => observer.observe(node));
-    thread?.querySelectorAll("[data-message-id]").forEach((node) => observer.observe(node));
-    return () => observer.disconnect();
+    root.querySelectorAll("[data-message-id]").forEach((node) => visibilityObserver.observe(node));
+    thread?.querySelectorAll("[data-message-id]").forEach((node) => visibilityObserver.observe(node));
+    return () => visibilityObserver.disconnect();
   }, [appliedSearch, markRead, messages, room, threadId]);
 
   useEffect(() => {
@@ -297,6 +315,7 @@ export function TeamConversation(props: ConversationProps) {
     void refreshTeamIndex(workspaceSlug);
   };
 
+  const navigation = onBack && <RoomNavigation slug={workspaceSlug} />;
   const back = onBack && (
     <div className="shrink-0 md:hidden">
       <IconButton
@@ -313,6 +332,7 @@ export function TeamConversation(props: ConversationProps) {
     const forbidden = isForbiddenError(error);
     return (
       <div className="flex h-full items-center justify-center p-6 text-secondary" role="alert">
+        {navigation}
         {back}
         {forbidden
           ? "You do not have access to this conversation."
@@ -341,118 +361,158 @@ export function TeamConversation(props: ConversationProps) {
   const context = roomContextLabel(room, index.projects);
   const typing = presenceLabel(index.people, room.typing, index.me, "typing");
   const working = presenceLabel(index.people, room.working, index.me, "working");
+  const docked = peer && actionsHost;
+  const actions = (
+    <div className="flex shrink-0 items-center gap-1">
+      {docked && navigation}
+      <IconButton
+        aria-label="Search messages"
+        aria-pressed={searchOpen}
+        title="Search messages"
+        variant="ghost"
+        size="sm"
+        icon={<Icon icon={SearchOutline} />}
+        onClick={() => setSearchOpen((open) => !open)}
+      />
+      {!docked && !compact && (
+        <div className="sm:hidden">
+          <Menu>
+            <MenuTrigger
+              render={
+                <IconButton
+                  size="md"
+                  variant="ghost"
+                  aria-label="Conversation options"
+                  icon={<Icon icon={MoreHorizontalOutline} />}
+                />
+              }
+            />
+            <MenuContent align="end">
+              <MenuItem
+                label={pinned ? "Unpin conversation" : "Pin conversation"}
+                onClick={() => void preference({ pinned: !pinned })}
+              />
+              <MenuItem label={muted ? "Unmute" : "Mute"} onClick={() => void preference({ muted: !muted })} />
+              {room.kind === "group" && room.can_manage && onManageGroup && (
+                <MenuItem label="Manage" onClick={onManageGroup} />
+              )}
+            </MenuContent>
+          </Menu>
+        </div>
+      )}
+      <div className={cn("items-center gap-1", docked || compact ? "flex" : "hidden sm:flex")}>
+        <IconButton
+          aria-label={pinned ? "Unpin conversation" : "Pin conversation"}
+          title={pinned ? "Unpin conversation" : "Pin conversation"}
+          aria-pressed={pinned}
+          variant="ghost"
+          size="md"
+          icon={<Icon icon={pinned ? UnpinOutline : PinOutline} />}
+          onClick={() => void preference({ pinned: !pinned })}
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          stretch="auto"
+          label={muted ? "Unmute" : "Mute"}
+          onClick={() => void preference({ muted: !muted })}
+        />
+        {room.kind === "group" && room.can_manage && onManageGroup && (
+          <Button variant="secondary" size="sm" stretch="auto" label="Manage" onClick={onManageGroup} />
+        )}
+      </div>
+    </div>
+  );
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface-1">
-      <header
-        className={cn(
-          "flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-subtle",
-          compact ? "px-3 py-2" : "px-4 py-3"
-        )}
-      >
-        <div className="flex min-w-0 flex-1 items-center gap-1">
-          {back}
-          {peer && (
-            <Avatar
-              size="md"
-              src={getFileURL(personById(index.people, peer)?.avatar ?? "")}
-              alt=""
-              fallback={title[0]?.toUpperCase()}
-            />
+      {docked && actionsHost ? (
+        createPortal(actions, actionsHost)
+      ) : (
+        <header
+          className={cn(
+            "flex shrink-0 items-center justify-between gap-1 border-b border-subtle sm:gap-3",
+            compact || peer ? "px-3 py-2" : "px-4 py-3"
           )}
-          <div className={cn("min-w-0", peer && "pl-1.5")}>
-            <h2 className="truncate text-h5-medium text-primary" title={title}>
-              {peer && onOpenProfile ? (
-                <button
-                  type="button"
-                  className="block max-w-full truncate text-left hover:underline"
-                  aria-label={`${title} profile`}
-                  onClick={() => onOpenProfile(peer)}
-                >
-                  {title}
-                </button>
-              ) : (
-                title
-              )}
-            </h2>
-            <p className="truncate text-body-xs-regular text-tertiary">
-              {working ||
-                typing ||
-                (peer
-                  ? personById(index.people, peer)?.role || context
-                  : `${context} · ${room.members.length} members`)}
-            </p>
-          </div>
-        </div>
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-1">
-          <IconButton
-            aria-label="Search messages"
-            variant="ghost"
-            size="sm"
-            icon={<Icon icon={SearchOutline} />}
-            onClick={() => setSearchOpen((open) => !open)}
-          />
-          <IconButton
-            aria-label={pinned ? "Unpin conversation" : "Pin conversation"}
-            title={pinned ? "Unpin conversation" : "Pin conversation"}
-            aria-pressed={pinned}
-            variant="ghost"
-            size="md"
-            icon={<Icon icon={pinned ? UnpinOutline : PinOutline} />}
-            onClick={() => void preference({ pinned: !pinned })}
-          />
-          <Button
-            variant="secondary"
-            size="sm"
-            stretch="auto"
-            label={muted ? "Unmute" : "Mute"}
-            onClick={() => void preference({ muted: !muted })}
-          />
-          {room.kind === "group" && room.can_manage && onManageGroup && (
-            <Button variant="secondary" size="sm" stretch="auto" label="Manage" onClick={onManageGroup} />
-          )}
-        </div>
-        {searchOpen && (
-          <form
-            className="flex w-full min-w-0 items-center gap-2"
-            onSubmit={(event) => {
-              event.preventDefault();
-              setAppliedSearch(search.trim());
-              setOlder([]);
-              setFocusMessageId(null);
-              stickToBottomRef.current = false;
-            }}
-          >
-            <div className="min-w-0 flex-1">
-              <InputGroup size="lg">
-                <SearchOutline className="text-secondary" width={14} height={14} />
-                <Input
-                  size="lg"
-                  value={search}
-                  onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Search this conversation"
-                  aria-label="Search messages"
-                />
-              </InputGroup>
-            </div>
-            <Button variant="secondary" size="sm" stretch="auto" type="submit" label="Search" />
-            {appliedSearch && (
-              <Button
-                variant="ghost"
-                size="sm"
-                stretch="auto"
-                type="button"
-                label="Clear"
-                onClick={() => {
-                  setAppliedSearch("");
-                  setSearch("");
-                  setOlder([]);
-                }}
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-1">
+            {back}
+            {navigation}
+            {peer && (
+              <Avatar
+                size="md"
+                src={getFileURL(personById(index.people, peer)?.avatar ?? "")}
+                alt=""
+                fallback={title[0]?.toUpperCase()}
               />
             )}
-          </form>
-        )}
-      </header>
+            <div className={cn("min-w-0", peer && "pl-1.5")}>
+              <h2 className="truncate text-h5-medium text-primary" title={title}>
+                {peer && onOpenProfile ? (
+                  <button
+                    type="button"
+                    className="block max-w-full truncate text-left hover:underline"
+                    aria-label={`${title} profile`}
+                    onClick={() => onOpenProfile(peer)}
+                  >
+                    {title}
+                  </button>
+                ) : (
+                  title
+                )}
+              </h2>
+              <p className="truncate text-body-xs-regular text-tertiary">
+                {working ||
+                  typing ||
+                  (peer
+                    ? personById(index.people, peer)?.role || context
+                    : `${context} · ${room.members.length} members`)}
+              </p>
+            </div>
+          </div>
+          {actions}
+        </header>
+      )}
+      {searchOpen && (
+        <form
+          className="flex w-full min-w-0 items-center gap-2 border-b border-subtle px-3 py-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            setAppliedSearch(search.trim());
+            setOlder([]);
+            setFocusMessageId(null);
+            stickToBottomRef.current = false;
+          }}
+        >
+          <div className="min-w-0 flex-1">
+            <InputGroup size="lg">
+              <SearchOutline className="text-secondary" width={14} height={14} />
+              <Input
+                size="lg"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Search this conversation"
+                aria-label="Search messages"
+              />
+            </InputGroup>
+          </div>
+          <Button variant="secondary" size="sm" stretch="auto" type="submit" label="Search" />
+          {appliedSearch && (
+            <Button
+              variant="ghost"
+              size="sm"
+              stretch="auto"
+              type="button"
+              label="Clear"
+              onClick={() => {
+                setAppliedSearch("");
+                setSearch("");
+                setOlder([]);
+              }}
+            />
+          )}
+        </form>
+      )}
 
       {links.length > 0 && <RelatedDiscussions workspaceSlug={workspaceSlug} links={links} />}
 
@@ -582,6 +642,11 @@ export function TeamConversation(props: ConversationProps) {
         )}
       </div>
 
+      {docked && (working || typing) && (
+        <p role="status" className="px-4 pb-1 text-body-xs-regular text-secondary">
+          {working || typing}
+        </p>
+      )}
       {!threadParent && (
         <Composer
           key={`room-${room.id}`}
@@ -866,6 +931,8 @@ function MessageCard(props: MessageCardProps) {
                       <video
                         className="max-h-56 max-w-full rounded-md border border-subtle bg-layer-1"
                         controls
+                        muted
+                        aria-label={file.name}
                         playsInline
                         preload="metadata"
                         src={href}
@@ -1038,29 +1105,28 @@ function MessageCard(props: MessageCardProps) {
 
 function MentionText(props: { workspaceSlug: string; text: string; people: TeamIndex["people"]; mentions: string[] }) {
   const { workspaceSlug, text, people, mentions } = props;
+  let offset = 0;
   const names = mentions.map((id) => personById(people, id)?.name).filter((name): name is string => Boolean(name));
   return (
     <>
-      {messageTextParts(text, names).map((part, index) => {
+      {messageTextParts(text, names).map((part) => {
+        const key = `${part.kind}-${offset}`;
+        offset += part.value.length;
         if (part.kind === "mention") {
           return (
-            <span key={`${part.kind}-${index}`} className="rounded bg-layer-1 px-0.5 text-accent-primary">
+            <span key={key} className="rounded bg-layer-1 px-0.5 text-accent-primary">
               {part.value}
             </span>
           );
         }
         if (part.kind === "item") {
           return (
-            <Link
-              key={`${part.kind}-${index}`}
-              href={itemPath(workspaceSlug, part.identifier)}
-              className="text-accent-primary underline"
-            >
+            <Link key={key} href={itemPath(workspaceSlug, part.identifier)} className="text-accent-primary underline">
               {part.value}
             </Link>
           );
         }
-        return <span key={`${part.kind}-${index}`}>{part.value}</span>;
+        return <span key={key}>{part.value}</span>;
       })}
     </>
   );
@@ -1088,6 +1154,7 @@ function ItemLinker(props: { messageId: number; onLink: (issueId: string) => Pro
         void onLink(ref).then((ok) => {
           setLinking(false);
           if (ok) onCancel();
+          return ok;
         });
       }}
     >

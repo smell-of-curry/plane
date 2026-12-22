@@ -229,7 +229,7 @@ def test_personal_sidebar_is_private_and_survives_notification_changes(chat):
     _ok(_post(viewer, f"{base}preferences/", {"digest": True, "quiet_start": "21:00"}))
     _ok(_post(viewer, sidebar, {"people": [peer, member], "groups": [group]}))
     saved = _ok(_post(viewer, sidebar, {"sections": sections, "pin": {"person": member, "pinned": True}}))
-    assert saved == {"sections": sections, "people": [peer, member], "groups": [group], "pins": [member]}
+    assert saved == {"sections": sections, "people": [peer, member], "groups": [group], "pins": [member], "hidden": []}
     assert not Room.objects.filter(kind="direct").exists()
     _ok(_post(viewer, f"{base}preferences/", {"push": False}))
     index = _ok(viewer.get(f"{base}index/"))
@@ -244,6 +244,30 @@ def test_personal_sidebar_is_private_and_survives_notification_changes(chat):
     assert not _ok(viewer.get(f"{base}index/"))["sidebar"]["pins"]
     WorkspaceMember.objects.filter(member=chat["member"], workspace=chat["workspace"]).update(is_active=False)
     assert _ok(viewer.get(f"{base}index/"))["sidebar"]["people"] == [peer]
+
+
+def test_sidebar_hide_preserves_messages_and_membership(chat):
+    base, viewer = chat["base"], chat["admin_c"]
+    path = f"{base}sidebar/"
+    group = _group(chat)["id"]
+    _ok(_post(viewer, path, {"groups": [group]}))
+    for hidden in (True, True, False, False):
+        changed = _ok(_post(viewer, path, {"hide": {"room": group, "hidden": hidden}}))
+        assert changed["hidden"] == ([group] if hidden else [])
+        assert changed["groups"] == [group]
+        assert _ok(viewer.get(base + "index/"))["sidebar"] == changed
+        assert _ok(chat["member_c"].get(base + "index/"))["sidebar"]["hidden"] == []
+        if hidden:
+            sent = _send(chat["peer_c"], base, group, "Group message")
+            row = _room_by_kind(_ok(viewer.get(base + "index/")), "group")
+            assert row["last_message_id"] == sent["id"]
+            assert row["unread"] > 0 and not row["muted"]
+    _ok(_post(chat["member_c"], path, {"hide": {"room": group, "hidden": True}}))
+    _ok(_post(viewer, f"{base}rooms/{group}/", {"members": [str(chat["peer"].id)]}))
+    assert _ok(chat["member_c"].get(base + "index/"))["sidebar"]["hidden"] == []
+    direct = _direct(chat)["id"]
+    assert _post(viewer, path, {"hide": {"room": direct, "hidden": True}}).status_code == 400
+    assert _post(viewer, path, {"hide": {"room": group, "hidden": 1}}).status_code == 400
 
 
 def test_sidebar_rejects_hidden_people_rooms_and_invalid_order(chat):
@@ -262,6 +286,10 @@ def test_sidebar_rejects_hidden_people_rooms_and_invalid_order(chat):
         {"pin": {"person": peer, "pinned": "true"}},
         {"groups": [private]},
         {"groups": [secret_group]},
+        {"hide": {"room": private, "hidden": True}},
+        {"hide": {"room": secret_group, "hidden": True}},
+        {"hide": {"room": [], "hidden": False}},
+        {"hide": {"room": private, "hidden": "false"}},
         {"push": True},
         {"pins": [peer]},
         [],

@@ -6,6 +6,8 @@
 
 import { isEmpty } from "lodash-es";
 import { observer } from "mobx-react";
+import { useParams } from "@/app/compat/workspace-router";
+import { TeamNotifications } from "@/components/team-nav/notifications";
 // plane helpers
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 // components
@@ -21,6 +23,7 @@ import { useUserPermissions } from "@/hooks/store/user";
 
 export const AppSidebar = observer(function AppSidebar() {
   // store hooks
+  const { workspaceSlug } = useParams();
   const { allowPermissions } = useUserPermissions();
   const { groupedFavorites } = useFavorite();
 
@@ -33,7 +36,15 @@ export const AppSidebar = observer(function AppSidebar() {
   const isFavoriteEmpty = isEmpty(groupedFavorites);
 
   return (
-    <SidebarWrapper title="Projects" quickActions={<SidebarQuickActions />}>
+    <SidebarWrapper
+      title="Projects"
+      notifications={
+        canPerformWorkspaceMemberActions && workspaceSlug ? (
+          <TeamNotifications key={String(workspaceSlug)} workspaceSlug={String(workspaceSlug)} />
+        ) : null
+      }
+      quickActions={<SidebarQuickActions />}
+    >
       <TeamSidebarSections
         enabled={canPerformWorkspaceMemberActions}
         navigation={<SidebarMenuItems />}

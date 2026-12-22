@@ -4,7 +4,16 @@
  * See the LICENSE file for details.
  */
 
-import type { SectionKey, TTeamIndex, TTeamPerson, TTeamRequest, TTeamRoom } from "./types";
+import type {
+  SectionKey,
+  SidebarOrder,
+  TTeamAlert,
+  TTeamPreferences,
+  TTeamIndex,
+  TTeamPerson,
+  TTeamRequest,
+  TTeamRoom,
+} from "./types";
 
 export const TEAM_REFRESH_EVENT = "team:refresh";
 export const TEAM_SIDEBAR_LIMIT = 5;
@@ -55,13 +64,15 @@ export function isGroupRoom(room: TTeamRoom): boolean {
 }
 
 export function sortRooms(rooms: TTeamRoom[]): TTeamRoom[] {
-  return [...rooms].sort((a, b) => {
+  const sorted = [...rooms];
+  sorted.sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     const aUnread = a.unread > 0 && !a.muted;
     const bUnread = b.unread > 0 && !b.muted;
     if (aUnread !== bUnread) return aUnread ? -1 : 1;
     return Date.parse(b.updated_at) - Date.parse(a.updated_at);
   });
+  return sorted;
 }
 
 export const defaultSections: SectionKey[] = ["navigation", "favorites", "projects", "groups", "people"];
@@ -74,10 +85,18 @@ export type SidebarRow = {
   pinned: boolean;
 };
 
+/** Viewer-only hidden room ids (sidebar display only; notifications unchanged). */
+export function hiddenSidebarRooms(sidebar?: SidebarOrder): Set<string> {
+  const hidden = sidebar?.hidden;
+  if (!Array.isArray(hidden)) return new Set();
+  return new Set(hidden.filter((id): id is string => typeof id === "string"));
+}
+
 export function orderedRows(rows: SidebarRow[], order: string[], limit = TEAM_SIDEBAR_LIMIT): SidebarRow[] {
   const rank = new Map(order.map((id, index) => [id, index]));
   // Preserve activity order until a member explicitly arranges their list.
-  const sorted = [...rows].sort(
+  const sorted = [...rows];
+  sorted.sort(
     (a, b) => Number(b.pinned) - Number(a.pinned) || (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)
   );
   return sorted.filter(
@@ -87,6 +106,7 @@ export function orderedRows(rows: SidebarRow[], order: string[], limit = TEAM_SI
 
 export function sidebarRows(index: TTeamIndex, kind: "people" | "groups"): SidebarRow[] {
   const { rooms, people, me, sidebar } = index;
+  const hidden = hiddenSidebarRooms(sidebar);
   const rows: SidebarRow[] = [];
   const seen = new Set<string>([me]);
   for (const room of sortRooms(rooms)) {
@@ -95,7 +115,7 @@ export function sidebarRows(index: TTeamIndex, kind: "people" | "groups"): Sideb
     if (room.kind !== "group" && room.has_messages === false && !room.pinned && !room.unread && room.kind !== "direct")
       continue;
     const id = room.kind === "direct" ? room.members.find((user) => user !== me) : room.id;
-    if (!id || seen.has(id)) continue;
+    if (!id || seen.has(id) || hidden.has(room.id)) continue;
     seen.add(id);
     rows.push({
       id,
@@ -107,13 +127,12 @@ export function sidebarRows(index: TTeamIndex, kind: "people" | "groups"): Sideb
   }
   if (kind === "people") {
     const pins = new Set(sidebar?.pins);
-    const contacts = people
-      .filter((person) => !seen.has(person.id))
-      .sort(
-        (a, b) =>
-          Number(b.automated && b.permissions.split(",").includes("work")) -
-          Number(a.automated && a.permissions.split(",").includes("work"))
-      );
+    const contacts = people.filter((person) => !seen.has(person.id));
+    contacts.sort(
+      (a, b) =>
+        Number(b.automated && b.permissions.split(",").includes("work")) -
+        Number(a.automated && a.permissions.split(",").includes("work"))
+    );
     for (const person of contacts) {
       rows.push({
         id: person.id,
@@ -162,4 +181,122 @@ export function projectName(projects: { id: string; name: string }[], projectId:
 
 export function unreadTotal(rooms: TTeamRoom[]): number {
   return rooms.reduce((sum, room) => sum + (room.unread > 0 && !room.muted ? room.unread : 0), 0);
+}
+
+export function sidebarSectionUnread(index: TTeamIndex, kind: "people" | "groups"): number {
+  const hidden = hiddenSidebarRooms(index.sidebar);
+  const rooms = index.rooms.filter((room) => isPeopleRoom(room) === (kind === "people") && !hidden.has(room.id));
+  return unreadTotal(rooms);
+}
+
+export type NotificationItem =
+  | { kind: "room"; id: string; room: TTeamRoom }
+  | { kind: "request"; id: string; request: TTeamRequest }
+  | { kind: "alert"; id: string; alert: TTeamAlert };
+
+export function notificationRooms(rooms: TTeamRoom[]): TTeamRoom[] {
+  return sortRooms(rooms.filter((room) => room.unread > 0 && !room.muted));
+}
+
+export function buildNotificationItems(index: TTeamIndex): NotificationItem[] {
+  const requests = outstandingRequests(index.requests, index.me);
+  const waiting = new Set(requests.map((request) => request.message_id));
+  const rooms = notificationRooms(index.rooms).filter(
+    (room) => room.unread > 1 || !room.last_message_id || !waiting.has(room.last_message_id)
+  );
+  const alerts = index.alerts ?? [];
+  return [
+    ...rooms.map((room) => ({ kind: "room" as const, id: `room:${room.id}`, room })),
+    ...requests.map((request) => ({ kind: "request" as const, id: `request:${request.id}`, request })),
+    ...alerts.map((alert) => ({ kind: "alert" as const, id: `alert:${alert.id}`, alert })),
+  ];
+}
+
+/** One row per source; do not sum per-room unread into the badge. */
+export function notificationBadgeCount(index: TTeamIndex): number {
+  return buildNotificationItems(index).length;
+}
+
+export function alertHref(workspaceSlug: string, alert: TTeamAlert): string {
+  if (alert.identifier) return `/${workspaceSlug}/browse/${alert.identifier}/`;
+  if (alert.project_id && alert.issue_id) {
+    return `/${workspaceSlug}/projects/${alert.project_id}/issues/${alert.issue_id}/`;
+  }
+  return peopleHref(workspaceSlug);
+}
+
+export function notificationItemHref(workspaceSlug: string, item: NotificationItem): string {
+  if (item.kind === "room") return peopleHref(workspaceSlug, item.room.id);
+  if (item.kind === "request") return requestAnswerHref(workspaceSlug, item.request);
+  return alertHref(workspaceSlug, item.alert);
+}
+
+export function peopleSettingsHref(workspaceSlug: string): string {
+  return `/${workspaceSlug}/people/?settings=1`;
+}
+
+export function markRoomReadId(room: TTeamRoom): number | null {
+  const id = room.last_message_id;
+  return typeof id === "number" && id > 0 ? id : null;
+}
+
+export function activeRoomIdFromPath(pathname: string): string | null {
+  const parts = pathname.split("/").filter(Boolean);
+  const peopleAt = parts.indexOf("people");
+  if (peopleAt < 0 || peopleAt + 1 >= parts.length) return null;
+  const roomId = parts[peopleAt + 1];
+  return roomId || null;
+}
+
+export function snapshotRoomUnread(rooms: TTeamRoom[]): Map<string, number> {
+  return new Map(rooms.map((room) => [room.id, room.unread]));
+}
+
+export type UnreadIncrease = { room: TTeamRoom };
+
+export function roomUnreadIncreases(previous: Map<string, number> | null, rooms: TTeamRoom[]): UnreadIncrease[] {
+  if (!previous) return [];
+  const increases: UnreadIncrease[] = [];
+  for (const room of rooms) {
+    if (room.muted || room.unread <= 0) continue;
+    const before = previous.get(room.id) ?? 0;
+    if (room.unread > before) increases.push({ room });
+  }
+  return increases;
+}
+
+export function shouldInAppToast(increase: UnreadIncrease, activeRoomId: string | null): boolean {
+  return increase.room.id !== activeRoomId;
+}
+
+export function inQuietHours(preferences: TTeamPreferences, zone?: string, at = new Date()): boolean {
+  const { quiet_start: start, quiet_end: end } = preferences;
+  if (!start || !end || start === end) return false;
+  try {
+    const local = new Intl.DateTimeFormat("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone: zone || "UTC",
+    }).format(at);
+    return start < end ? local >= start && local < end : local >= start || local < end;
+  } catch {
+    return true;
+  }
+}
+
+export function shouldOsNotify(
+  preferencesPush: boolean,
+  permission: NotificationPermission | "unsupported",
+  documentHidden: boolean
+): boolean {
+  return preferencesPush && permission === "granted" && documentHidden;
+}
+
+export function osNotificationBody(): string {
+  return "You have new team messages.";
+}
+
+export function roomToastTitle(room: TTeamRoom, people: TTeamIndex["people"], me: string): string {
+  return roomLabel(room, people, me);
 }

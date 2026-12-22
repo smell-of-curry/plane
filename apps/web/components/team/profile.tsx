@@ -13,6 +13,7 @@ import { Input } from "@makeplane/propel/components/input";
 import { Switch } from "@makeplane/propel/components/switch";
 import { setToast } from "@plane/blocks/toast";
 import { calculateTimeAgo, getFileURL } from "@plane/utils";
+import { AgentWork } from "./agent-work";
 import { AgentActivity } from "./activity";
 import { teamClient } from "./client";
 import { errorDetail, itemPath, preferencesAreValid } from "./helpers";
@@ -24,6 +25,8 @@ type ProfileProps = {
   index: TeamIndex;
   userId: string;
   onMessage: (userId: string) => void;
+  currentPeer?: boolean;
+  mountActions?: (host: HTMLDivElement | null) => void;
   onClose?: () => void;
 };
 
@@ -46,6 +49,7 @@ export function TeamProfilePanel(props: ProfileProps) {
   const { data, error, mutate } = useTeamProfile(workspaceSlug, userId);
   useTeamRefresh(workspaceSlug, null, userId);
   const person = data?.person;
+  const current = index.people.find((entry) => entry.id === userId);
   const mine = userId === index.me;
   const [fields, setFields] = useState<TeamProfileFields | null>(null);
   const [saving, setSaving] = useState(false);
@@ -113,17 +117,19 @@ export function TeamProfilePanel(props: ProfileProps) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-y-auto bg-surface-1 p-4">
+    <div className={mine ? "flex flex-col" : "flex h-full min-h-0 flex-col overflow-y-auto bg-surface-1 p-4"}>
       <div className="mb-4 flex items-start justify-between gap-3">
-        <div className="flex items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3">
           <Avatar
             alt={person.name}
             fallback={person.name.slice(0, 1).toUpperCase()}
             size="lg"
             src={getFileURL(person.avatar ?? "")}
           />
-          <div>
-            <h2 className="text-h5-medium text-primary">{person.name}</h2>
+          <div className="min-w-0">
+            <h2 className="truncate text-h5-medium text-primary" title={person.name}>
+              {person.name}
+            </h2>
             <p className="text-body-xs-regular text-secondary">
               {person.automated ? "Automated teammate" : "Member"}
               {person.paused ? " · paused" : ""}
@@ -133,12 +139,26 @@ export function TeamProfilePanel(props: ProfileProps) {
         {onClose && <Button variant="secondary" size="sm" stretch="auto" label="Close" onClick={onClose} />}
       </div>
 
-      {!mine && (
+      {props.mountActions && (
+        <div
+          ref={props.mountActions}
+          className="mb-4 border-b border-subtle pb-3"
+          role="group"
+          aria-label="Conversation actions"
+        />
+      )}
+      {!mine && !props.currentPeer && (
         <div className="mb-4">
           <Button variant="primary" size="sm" stretch="auto" label="Message" onClick={() => onMessage(person.id)} />
         </div>
       )}
 
+      {person.automated && (
+        <>
+          <AgentWork slug={workspaceSlug} person={current ?? person} />
+          <AgentActivity workspaceSlug={workspaceSlug} userId={person.id} admin={index.admin} />
+        </>
+      )}
       {mine ? (
         <form
           className="mb-6 flex flex-col gap-3"
@@ -208,20 +228,24 @@ export function TeamProfilePanel(props: ProfileProps) {
         </form>
       ) : (
         <dl className="mb-6 grid grid-cols-1 gap-2">
-          {FIELD_LABELS.map((field) => (
+          {FIELD_LABELS.filter((field) => person[field.key]).map((field) => (
             <div key={field.key}>
               <dt className="text-caption-md-medium text-tertiary">{field.label}</dt>
               <dd className="text-body-sm-regular text-primary">{person[field.key] || "—"}</dd>
             </div>
           ))}
-          <div>
-            <dt className="text-caption-md-medium text-tertiary">Backup</dt>
-            <dd className="text-body-sm-regular text-primary">{backupName(index.people, person.backup)}</dd>
-          </div>
-          <div>
-            <dt className="text-caption-md-medium text-tertiary">QA testing platforms</dt>
-            <dd className="text-body-sm-regular text-primary">{(person.devices ?? []).join(", ") || "—"}</dd>
-          </div>
+          {person.backup && (
+            <div>
+              <dt className="text-caption-md-medium text-tertiary">Backup</dt>
+              <dd className="text-body-sm-regular text-primary">{backupName(index.people, person.backup)}</dd>
+            </div>
+          )}
+          {Boolean(person.devices?.length) && (
+            <div>
+              <dt className="text-caption-md-medium text-tertiary">QA testing platforms</dt>
+              <dd className="text-body-sm-regular text-primary">{person.devices?.join(", ")}</dd>
+            </div>
+          )}
         </dl>
       )}
 
@@ -276,40 +300,42 @@ export function TeamProfilePanel(props: ProfileProps) {
         </div>
       )}
 
-      {person.automated && <AgentActivity workspaceSlug={workspaceSlug} userId={person.id} admin={index.admin} />}
+      {!person.automated && !mine && (
+        <section className="mb-6">
+          <h3 className="mb-2 text-body-sm-medium text-primary">Work</h3>
+          {data.work.length === 0 && <p className="text-body-xs-regular text-tertiary">No linked work.</p>}
+          <ul className="flex flex-col gap-1">
+            {data.work.map((item) => (
+              <li key={item.id}>
+                <Link
+                  href={itemPath(workspaceSlug, item.identifier)}
+                  className="text-body-sm-regular text-accent-primary"
+                >
+                  {item.identifier} {item.name}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
-      <section className="mb-6">
-        <h3 className="mb-2 text-body-sm-medium text-primary">Work</h3>
-        {data.work.length === 0 && <p className="text-body-xs-regular text-tertiary">No linked work.</p>}
-        <ul className="flex flex-col gap-1">
-          {data.work.map((item) => (
-            <li key={item.id}>
-              <Link
-                href={itemPath(workspaceSlug, item.identifier)}
-                className="text-body-sm-regular text-accent-primary"
-              >
-                {item.identifier} {item.name}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section>
-        <h3 className="mb-2 text-body-sm-medium text-primary">Activity</h3>
-        {data.activity.length === 0 && <p className="text-body-xs-regular text-tertiary">No recent activity.</p>}
-        <ul className="flex flex-col gap-2">
-          {data.activity.map((post) => (
-            <li key={post.id} className="rounded-md border border-subtle p-2">
-              <div className="flex items-center gap-2">
-                <Badge variant="neutral" size="sm" label={post.kind} />
-                <span className="text-caption-md-regular text-tertiary">{calculateTimeAgo(post.created_at)}</span>
-              </div>
-              <p className="mt-1 text-body-xs-regular text-primary">{post.text}</p>
-            </li>
-          ))}
-        </ul>
-      </section>
+      {!mine && (
+        <section>
+          <h3 className="mb-2 text-body-sm-medium text-primary">Activity</h3>
+          {data.activity.length === 0 && <p className="text-body-xs-regular text-tertiary">No recent activity.</p>}
+          <ul className="flex flex-col gap-2">
+            {data.activity.map((post) => (
+              <li key={post.id} className="rounded-md border border-subtle p-2">
+                <div className="flex items-center gap-2">
+                  <Badge variant="neutral" size="sm" label={post.kind} />
+                  <span className="text-caption-md-regular text-tertiary">{calculateTimeAgo(post.created_at)}</span>
+                </div>
+                <p className="mt-1 text-body-xs-regular text-primary">{post.text}</p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   );
 }
@@ -324,6 +350,16 @@ export function TeamSettingsPanel(props: SettingsProps) {
   const { workspaceSlug, index, onClose } = props;
   const me = index.people.find((person) => person.id === index.me);
   const [preferences, setPreferences] = useState<TeamPreferences>(index.preferences);
+  const [permission, setPermission] = useState(() =>
+    typeof Notification === "undefined" ? null : Notification.permission
+  );
+  const enableDesktop = async () => {
+    try {
+      setPermission(await Notification.requestPermission());
+    } catch {
+      setToast({ type: "error", title: "Browser notifications unavailable", message: "Check your site settings." });
+    }
+  };
   const [saving, setSaving] = useState(false);
 
   const save = async () => {
@@ -349,9 +385,6 @@ export function TeamSettingsPanel(props: SettingsProps) {
         <h2 className="text-h5-medium text-primary">Your settings</h2>
         <Button variant="secondary" size="sm" stretch="auto" label="Close" onClick={onClose} />
       </div>
-      {me && (
-        <TeamProfilePanel workspaceSlug={workspaceSlug} index={index} userId={me.id} onMessage={() => undefined} />
-      )}
       <form
         className="mt-4 flex flex-col gap-3 border-t border-subtle pt-4"
         onSubmit={(event) => {
@@ -376,20 +409,43 @@ export function TeamSettingsPanel(props: SettingsProps) {
             />
           </label>
         ))}
-        <label className="flex flex-col gap-1 text-body-xs-medium text-secondary">
-          Quiet start
+        {permission && preferences.push && (
+          <div className="space-y-2 text-body-xs-regular text-secondary">
+            <p>
+              {permission === "granted"
+                ? "Browser alerts are on while Plane is open in another tab."
+                : permission === "denied"
+                  ? "Allow notifications in browser settings to see alerts outside Plane."
+                  : "Allow browser alerts while this tab is in the background. Message text stays private."}
+            </p>
+            {permission === "default" && (
+              <Button
+                variant="secondary"
+                size="sm"
+                stretch="auto"
+                type="button"
+                label="Enable browser alerts"
+                onClick={() => void enableDesktop()}
+              />
+            )}
+          </div>
+        )}
+        <label htmlFor="team-quiet-start" className="flex flex-col gap-1 text-body-xs-medium text-secondary">
+          Quiet start · {me?.timezone || "UTC"}
           <Input
             size="lg"
+            id="team-quiet-start"
             value={preferences.quiet_start}
             onChange={(event) => setPreferences({ ...preferences, quiet_start: event.target.value })}
             placeholder="HH:MM"
             aria-label="Quiet start"
           />
         </label>
-        <label className="flex flex-col gap-1 text-body-xs-medium text-secondary">
+        <label htmlFor="team-quiet-end" className="flex flex-col gap-1 text-body-xs-medium text-secondary">
           Quiet end
           <Input
             size="lg"
+            id="team-quiet-end"
             value={preferences.quiet_end}
             onChange={(event) => setPreferences({ ...preferences, quiet_end: event.target.value })}
             placeholder="HH:MM"
@@ -405,6 +461,12 @@ export function TeamSettingsPanel(props: SettingsProps) {
           loading={saving}
         />
       </form>
+      {me && (
+        <details className="mt-5 border-t border-subtle pt-4">
+          <summary className="mb-3 cursor-pointer text-body-sm-medium text-primary">Edit your profile</summary>
+          <TeamProfilePanel workspaceSlug={workspaceSlug} index={index} userId={me.id} onMessage={() => undefined} />
+        </details>
+      )}
     </div>
   );
 }
@@ -443,12 +505,13 @@ function AgentPermissions(props: { workspaceSlug: string; userId: string; permis
         void save();
       }}
     >
-      <label className="flex flex-col gap-1 text-body-xs-medium text-secondary">
+      <label htmlFor="team-agent-permissions" className="flex flex-col gap-1 text-body-xs-medium text-secondary">
         Permissions
         <Input
           size="lg"
           value={value}
           onChange={(event) => setValue(event.target.value)}
+          id="team-agent-permissions"
           placeholder="comma-separated permissions"
           aria-label="Agent permissions"
         />

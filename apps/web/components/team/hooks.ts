@@ -22,16 +22,6 @@ export const useTeamIndex = (workspaceSlug: string) => {
     TEAM_SWR
   );
 
-  const refreshIndex = swr.mutate;
-  useEffect(() => {
-    if (!workspaceSlug) return;
-    const refresh = () => {
-      void refreshIndex();
-    };
-    window.addEventListener(TEAM_REFRESH_EVENT, refresh);
-    return () => window.removeEventListener(TEAM_REFRESH_EVENT, refresh);
-  }, [workspaceSlug, refreshIndex]);
-
   return swr;
 };
 
@@ -65,7 +55,6 @@ export const useTeamRefresh = (workspaceSlug: string, roomId?: string | null, pr
   useEffect(() => {
     if (!workspaceSlug) return;
     const onRefresh = () => {
-      void refreshTeamIndex(workspaceSlug);
       if (roomId) void refreshTeamRoom(workspaceSlug, roomId);
       if (profileId) void refreshTeamProfile(workspaceSlug, profileId);
     };

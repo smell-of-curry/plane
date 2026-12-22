@@ -21,11 +21,17 @@ test("people routes register TeamPage wrappers", () => {
   assert.match(read("app/(all)/[workspaceSlug]/(projects)/people/[roomId]/page.tsx"), /roomId=\{params.roomId\}/);
 });
 
-test("sidebar owns one EventSource, team:refresh, and the index SWR key", () => {
+test("workspace owns one EventSource, team:refresh, and the index SWR key", () => {
   const live = read("components/team-nav/live.tsx");
   const helpers = read("components/team-nav/helpers.ts");
   const sidebar = read("app/(all)/[workspaceSlug]/(projects)/sidebar.tsx");
   assert.match(sidebar, /TeamSidebarSections/);
+  const layout = read("app/(all)/[workspaceSlug]/(projects)/layout.tsx");
+  assert.match(layout, /<TeamLive /);
+  assert.match(layout, /<TeamNotificationEffects /);
+  assert.doesNotMatch(read("components/team-nav/use-team-index.ts"), /addEventListener/);
+  assert.match(sidebar, /<TeamNotifications /);
+  assert.match(read("components/team/conversation.tsx"), /createPortal\(actions, actionsHost\)/);
   assert.match(live, /new EventSource/);
   assert.match(live, /team:refresh|TEAM_REFRESH_EVENT/);
   assert.match(live, /addEventListener\("message"/);
@@ -66,8 +72,17 @@ test("opening a room replaces the directory and the composer keeps its tools tog
   assert.doesNotMatch(page, /Pick a conversation|md:w-80/);
   assert.match(page, /!roomId \? \(\s*<TeamSidebar/);
   const sidebar = read("components/team-nav/sidebar-sections.tsx");
+  const roomOptions = read("components/team-nav/room-options.tsx");
   assert.match(sidebar, /View all/);
+  assert.doesNotMatch(sidebar, /\{data &&[\s\S]*View all[\s\S]*MembersOutline[\s\S]*\)\s*\}\s*<\/>\s*\);/);
+  assert.match(sidebar, /people &&[\s\S]*View all/);
   assert.match(sidebar, /<PinButton/);
+  assert.match(sidebar, /<RoomOptions/);
+  assert.match(sidebar, /sidebarSectionUnread/);
+  assert.match(roomOptions, /ContextMenu/);
+  assert.match(roomOptions, /F10/);
+  assert.match(roomOptions, /saveSidebarHide/);
+  assert.match(read("components/team/sidebar.tsx"), /Show in sidebar/);
   assert.match(sidebar, /<Sortable/);
   const composer = read("components/team/conversation.tsx").split("data-composer").at(-1);
   assert.ok(composer.indexOf("Attach files") < composer.indexOf("Write a message"));

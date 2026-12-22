@@ -66,11 +66,23 @@ def reply_context(job):
                 "files": [{"name": f.name, "size": f.size} for f in row.files.all()[:8]],
             }
         )
-    if job.agent.role in ("manager", "asset") and room.kind == "direct" and not msg.author.is_bot:
+    if room.kind == "direct" and not msg.author.is_bot:
         from .coordination import shared_summary
 
-        summary = shared_summary(room.workspace_id, job.agent.profile.user_id, msg.author_id, room.project_id)
-        if len(compact(summary).encode()) <= 30000:
+        summary = shared_summary(
+            room.workspace_id,
+            job.agent.profile.user_id,
+            msg.author_id,
+            room.project_id,
+            query=msg.text,
+            assignments_only=job.agent.role not in ("manager", "asset"),
+        )
+        if summary:
+            # Always preserve assignment and project counts, even on large projects.
+            for key in ("updates", "work", "requests", "current_work"):
+                while summary.get(key) and len(compact(summary).encode()) > 30000:
+                    summary[key].pop()
+                    summary["truncated"] = True
             context["shared_project_summary"] = summary
     return context
 

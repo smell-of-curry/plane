@@ -6,11 +6,13 @@
 
 import json
 import os
+import re
 from datetime import datetime, time, timedelta, timezone as dt_timezone
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from plane.app.permissions.base import ROLE
@@ -56,7 +58,6 @@ PLAN_KEYS = {"planning", "investigation"}
 STALL_AFTER = timedelta(days=3)
 RECENT = timedelta(days=7)
 DAY = 8 * 60
-ISSUE_LIMIT = 200
 ASSET_KINDS = {"asset"}
 
 
@@ -121,8 +122,26 @@ def sweep():
     return processed
 
 
-def shared_summary(workspace_id, agent_id, member_id, project_id=None):
-    """DM context for a manager job. Overlap only. No private conversation text."""
+def _named_projects(available, query):
+    """Use text only to narrow an already authorized project list. Prefer the longest name at each position."""
+    aliases = {}
+    for project in available:
+        for value in (project.name, project.identifier):
+            label = " ".join(value.casefold().split())
+            if label:
+                aliases.setdefault(label, set()).add(project.id)
+    if not aliases or not query:
+        return available
+    options = "|".join(map(re.escape, sorted(aliases, key=len, reverse=True)))
+    matches = re.finditer(r"(?<!\w)(?:" + options + r")(?!\w)", " ".join(query.casefold().split()))
+    selected = {pid for match in matches for pid in aliases[match[0]]}
+    return [project for project in available if project.id in selected] if selected else available
+
+
+def shared_summary(workspace_id, agent_id, member_id, project_id=None, *, query="", assignments_only=False):
+    """Direct reply context, limited to projects in common. No private conversation text."""
+    from .work import shared_work
+
     try:
         workspace_id, agent_id, member_id = UUID(str(workspace_id)), UUID(str(agent_id)), UUID(str(member_id))
         project_id = UUID(str(project_id)) if project_id else None
@@ -147,21 +166,36 @@ def shared_summary(workspace_id, agent_id, member_id, project_id=None):
         overlap = {project_id}
     elif not overlap:
         return None
-    work, requests, updates = [], [], []
-    for pid in sorted(overlap, key=str):
-        project = Project.objects.filter(
-            pk=pid, workspace_id=workspace_id, deleted_at__isnull=True, archived_at__isnull=True
-        ).first()
-        if not project:
-            continue
-        assigned = IssueAssignee.objects.filter(assignee_id=member_id, project_id=pid, deleted_at__isnull=True).values(
-            "issue_id"
+    available = list(
+        Project.objects.filter(
+            pk__in=overlap, workspace_id=workspace_id, deleted_at__isnull=True, archived_at__isnull=True
+        ).order_by("pk")
+    )
+    selected = _named_projects(available, query)
+    current = shared_work(workspace_id, {agent_id: {project.id for project in selected}}).get(agent_id, [])
+    if assignments_only:
+        return {"current_work": current}
+    details, work, requests, updates = [], [], [], []
+    for project in selected:
+        pid = project.id
+        opened = _issues(project).exclude(state__group__in=CLOSED)
+        ids = list(opened.values_list("id", flat=True))
+        owners = _owners(project, ids)
+        details.append(
+            {
+                "id": str(pid),
+                "name": project.name,
+                "identifier": project.identifier,
+                "open": len(ids),
+                "missing_owners": sum(1 for key in ids if not owners[key]),
+            }
         )
-        for issue in _issues(project).filter(id__in=assigned).exclude(state__group__in=CLOSED)[:40]:
-            work.append(_card(issue))
+        assigned = [key for key, rows in owners.items() if any(row["id"] == str(member_id) for row in rows)]
+        for issue in opened.filter(id__in=assigned).select_related("project", "state").order_by("-updated_at")[:40]:
+            work.append(_card(issue, owners[issue.id]))
         for row in _open_requests(project).filter(recipient_id=member_id)[:20]:
-            requests.append(_request_card(row))
-        for row in Update.objects.filter(project_id=pid).order_by("-created_at")[:10]:
+            requests.append({**_request_card(row), "project_id": str(pid)})
+        for row in Update.objects.filter(project_id=pid).select_related("item__state").order_by("-created_at")[:10]:
             if row.item_id and not _live_item(row.item, pid):
                 continue
             updates.append(
@@ -176,7 +210,9 @@ def shared_summary(workspace_id, agent_id, member_id, project_id=None):
         "workspace_id": str(workspace_id),
         "agent_id": str(agent_id),
         "member_id": str(member_id),
-        "projects": [str(pid) for pid in sorted(overlap, key=str)],
+        "projects": [str(project.id) for project in selected],
+        "project_details": details,
+        "current_work": current,
         "work": work,
         "requests": requests,
         "updates": updates,
@@ -185,12 +221,31 @@ def shared_summary(workspace_id, agent_id, member_id, project_id=None):
 
 def _brief(scope):
     project = scope["project"]
-    issues = list(_issues(project).select_related("state", "project").order_by("sequence_id")[:ISSUE_LIMIT])
+    now = timezone.now()
+    issues = list(
+        _issues(project)
+        .filter(
+            ~Q(state__group__in=CLOSED) | Q(state__group=StateGroup.COMPLETED.value, completed_at__gte=now - RECENT)
+        )
+        .select_related("state", "project")
+        .only(
+            "id",
+            "sequence_id",
+            "name",
+            "updated_at",
+            "completed_at",
+            "project__identifier",
+            "state__group",
+            "state__name",
+        )
+        .order_by("sequence_id")
+    )
     ids = [issue.id for issue in issues]
     owners = _owners(project, ids)
-    steps = {step.issue_id: step for step in _steps(project).select_related("module", "issue", "issue__state")}
-    briefs = _briefs(project, ids)
-    now = timezone.now()
+    steps = {step.issue_id: step for step in _steps(project).select_related("module", "issue__project", "issue__state")}
+    plans = {s.module_id: s for s in steps.values() if s.key in PLAN_KEYS}
+    briefs = _briefs(project, set(ids) | steps.keys())
+    gaps = _dependency_gaps(project, steps, ids)
     open_issues = [issue for issue in issues if issue.state and issue.state.group not in CLOSED]
     stalled, missing_owners, missing_briefs, missing_deps = [], [], [], []
     for issue in open_issues:
@@ -200,9 +255,9 @@ def _brief(scope):
         if not owners.get(issue.id):
             missing_owners.append(card)
         step = steps.get(issue.id)
-        if step and _brief_missing(issue, step, briefs):
+        if step and _brief_missing(issue, step, briefs, plans):
             missing_briefs.append(card)
-        if _deps_missing(issue, step):
+        if issue.id in gaps:
             missing_deps.append(card)
     completed = [
         _card(issue, owners.get(issue.id, []))
@@ -393,38 +448,47 @@ def _briefs(project, ids):
     }
 
 
-def _brief_missing(issue, step, briefs):
+def _brief_missing(issue, step, briefs, plans):
     row = briefs.get(issue.id)
     if step.key in PLAN_KEYS or not row:
         return not row or not (row.outcome or "").strip() or not (row.acceptance or "").strip()
-    plan = next((item for item in _steps(issue.project).filter(module_id=step.module_id, key__in=PLAN_KEYS)), None)
+    plan = plans.get(step.module_id)
     if not plan:
         return False
-    source = briefs.get(plan.issue_id) or _briefs(issue.project, [plan.issue_id]).get(plan.issue_id)
+    source = briefs.get(plan.issue_id)
     return not source or not (source.outcome or "").strip() or not (source.acceptance or "").strip()
 
 
-def _deps_missing(issue, step):
-    from plane.teamflow.graph import meaningful_links
-
-    blockers = IssueRelation.objects.filter(
-        issue=issue, workspace_id=issue.workspace_id, relation_type="blocked_by", deleted_at__isnull=True
-    ).select_related("related_issue", "related_issue__state")
-    for row in blockers:
-        target = row.related_issue
-        if (
-            target.project_id != issue.project_id
-            or target.workspace_id != issue.workspace_id
-            or target.deleted_at
-            or target.archived_at
-            or target.is_draft
-            or not target.state_id
-            or target.state.group != StateGroup.COMPLETED.value
-        ):
-            return True
-    if step and not step.independent and not meaningful_links(step).exists():
-        return True
-    return False
+def _dependency_gaps(project, steps, ids):
+    # A missing/cross-project blocker is unresolved. Never return its contents.
+    completed = Issue.issue_objects.filter(
+        project_id=project.id,
+        workspace_id=project.workspace_id,
+        archived_at__isnull=True,
+        deleted_at__isnull=True,
+        is_draft=False,
+        state__group=StateGroup.COMPLETED.value,
+    )
+    relations = IssueRelation.objects.filter(workspace_id=project.workspace_id, deleted_at__isnull=True)
+    gaps = set(
+        relations.filter(issue_id__in=ids, relation_type="blocked_by")
+        .exclude(related_issue_id__in=completed.values("id"))
+        .values_list("issue_id", flat=True)
+    )
+    if steps:
+        # Mirror teamflow.graph.meaningful_links for all steps in one pass.
+        linked = set()
+        for source, target, kind in relations.filter(
+            issue_id__in=steps.keys(),
+            related_issue_id__in=steps.keys(),
+            relation_type__in=("blocked_by", "relates_to"),
+        ).values_list("issue_id", "related_issue_id", "relation_type"):
+            if steps[source].module_id == steps[target].module_id:
+                linked.add(source)
+                if kind == "relates_to":
+                    linked.add(target)
+        gaps.update(key for key, step in steps.items() if not step.independent and key not in linked)
+    return gaps
 
 
 def _qa_gaps(project, steps):
@@ -462,7 +526,9 @@ def _qa_gaps(project, steps):
 
 def _asset_needs(project, steps, owners):
     grouped = {}
-    for row in _open_requests(project).filter(kind="asset").select_related("recipient", "issue", "issue__state"):
+    for row in (
+        _open_requests(project).filter(kind="asset").select_related("recipient", "issue__project", "issue__state")
+    ):
         if row.recipient.is_bot:
             continue
         owner_id = str(row.recipient_id)

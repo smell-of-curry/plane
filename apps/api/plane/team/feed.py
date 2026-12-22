@@ -106,6 +106,7 @@ def sidebar(profile, directory, rooms, user):
         "sections": sections if _valid_sections(sections) else list(SIDEBAR_SECTIONS),
         "people": visible("people", available),
         "groups": visible("groups", groups),
+        "hidden": visible("hidden", groups),
         "pins": visible("pins", available),
     }
 
@@ -686,7 +687,7 @@ class SidebarView(TeamView):
     @transaction.atomic
     def post(self, request, slug, **kwargs):
         data = request.data
-        if not isinstance(data, dict) or not data or set(data) - {"sections", "people", "groups", "pin"}:
+        if not isinstance(data, dict) or not data or set(data) - {"sections", "people", "groups", "pin", "hide"}:
             raise ValidationError({"detail": "Invalid sidebar settings."})
         ws, user = self.workspace.id, request.user.id
         profile, _ = Profile.objects.select_for_update().get_or_create(workspace=self.workspace, user=request.user)
@@ -713,6 +714,23 @@ class SidebarView(TeamView):
             ):
                 raise ValidationError({"detail": f"Invalid {key}."})
             current[key] = values
+        if "hide" in data:
+            change = data["hide"]
+            if (
+                not isinstance(change, dict)
+                or not isinstance(change.get("room"), str)
+                or change["room"] not in allowed["groups"]
+                or not isinstance(change.get("hidden"), bool)
+            ):
+                raise ValidationError({"detail": "Choose a group from this workspace."})
+            room = change["room"]
+            hidden = current["hidden"]
+            if change["hidden"] and room not in hidden:
+                if len(hidden) >= SIDEBAR_LIMIT:
+                    raise ValidationError({"detail": "Restore a group before hiding another."})
+                hidden.append(room)
+            elif not change["hidden"] and room in hidden:
+                hidden.remove(room)
         profile.preferences = {**(profile.preferences or {}), "sidebar": current}
         profile.save(update_fields=["preferences"])
         if "pin" in data:

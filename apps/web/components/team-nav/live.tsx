@@ -31,18 +31,25 @@ export function TeamLive({ workspaceSlug }: Props) {
     let opened = false;
     let dropped = false;
 
+    // Every subscriber shares the same index. Coalesce bursts without delaying
+    // a busy room indefinitely or fetching once per visible sidebar/profile.
+    let pending: number | undefined;
     const onMessage = () => {
-      revalidate();
+      if (pending !== undefined) return;
+      pending = window.setTimeout(() => {
+        pending = undefined;
+        revalidate();
+      }, 100);
     };
     source.addEventListener("message", onMessage);
-    source.onopen = () => {
+    source.addEventListener("open", () => {
       if (opened && dropped) revalidate();
       opened = true;
       dropped = false;
-    };
-    source.onerror = () => {
+    });
+    source.addEventListener("error", () => {
       dropped = true;
-    };
+    });
 
     const onFocus = () => {
       void mutateRef.current();
@@ -51,6 +58,7 @@ export function TeamLive({ workspaceSlug }: Props) {
     window.addEventListener("focus", onFocus);
 
     return () => {
+      window.clearTimeout(pending);
       source.removeEventListener("message", onMessage);
       source.close();
       window.removeEventListener("focus", onFocus);
