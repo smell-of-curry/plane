@@ -4,29 +4,29 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { ComponentRef } from "react";
+import { useCallback, useEffect, useImperativeHandle, useRef, useState } from "react";
+import type { ComponentRef, Ref } from "react";
 import { Alert, Keyboard, ScrollView, TextInput, View } from "react-native";
 import { failure, sendMessage, sessionGeneration, teamPost } from "./api";
 import type { LocalDraft, Message, Outgoing, Room } from "./contracts";
-import { emptyDraft, loadDraft, saveDraft } from "./drafts";
+import { confirmClosedDraft, emptyDraft, loadDraft, onConfirmation, saveDraft } from "./drafts";
 import { FileDraft, PickFile } from "./files";
 import { beginSend, finishSend, mentions } from "./logic";
 import { Picker } from "./picker";
 import { useAction, useSession } from "./session";
 import { Button, Caption, IconButton, ui, useColors } from "./ui";
 
+export type ComposerHandle = { reply: (id: number) => void };
+
 export function Composer({
   room,
   replies,
-  replyTo,
-  clearReply,
+  ref,
   sent,
 }: {
   room: Room;
   replies: Message[];
-  replyTo?: Message;
-  clearReply: () => void;
+  ref: Ref<ComposerHandle>;
   sent: (message: Message) => void;
 }) {
   const c = useColors(),
@@ -39,6 +39,7 @@ export function Composer({
   const latest = useRef<LocalDraft | undefined>(undefined);
   const pending = useRef<LocalDraft | undefined>(undefined);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
+  const pendingReply = useRef<number | undefined>(undefined);
   const contacts = team.people.filter((p) => p.id !== team.me && room.members.includes(p.id));
   const typing = contacts.filter((p) => room.typing.includes(p.id)).map((p) => p.name);
   const active = contacts.filter((p) => room.working.includes(p.id)).map((p) => p.name);
@@ -66,24 +67,31 @@ export function Composer({
   );
   useEffect(() => {
     let mounted = true;
-    void loadDraft(team.me, room.id)
-      .then((stored) => {
-        if (!mounted) return undefined;
-        const restored = stored || emptyDraft();
-        latest.current = restored;
-        return setDraft(restored);
-      })
-      .catch(() => {
-        if (!mounted) return;
-        latest.current = emptyDraft();
-        setDraft(latest.current);
-        setSaving("An earlier draft could not be restored.");
-      });
+    const unsubscribe = onConfirmation((id) => {
+      if (latest.current?.unsent?.client_id === id) replace(finishSend(latest.current, true), true);
+    });
+    function restore(stored?: LocalDraft) {
+      if (!mounted) return;
+      const restored = stored || emptyDraft();
+      latest.current = restored;
+      if (pendingReply.current) {
+        replace({ ...restored, parent_id: pendingReply.current });
+        pendingReply.current = undefined;
+        requestAnimationFrame(() => field.current?.focus());
+      } else setDraft(restored);
+    }
+    void loadDraft(team.me, room.id).then(restore, () => {
+      if (!mounted) return;
+      restore();
+      setSaving("An earlier draft could not be restored.");
+    });
     return () => {
       mounted = false;
+      unsubscribe();
       flush();
+      latest.current = undefined;
     };
-  }, [team.me, room.id, flush]);
+  }, [team.me, room.id, flush, replace]);
   const send = useAction(
     async () => {
       const snapshot = latest.current;
@@ -98,6 +106,11 @@ export function Composer({
       const message = await sendMessage(room.id, { ...outgoing, mentions: mentions(outgoing.text, contacts) });
       if (current.current !== sessionGeneration()) return;
       if (latest.current?.unsent?.client_id === outgoing.client_id) replace(finishSend(latest.current, true), true);
+      else if (!latest.current) {
+        // The server has accepted this message. A storage failure can leave
+        // its original retry key on disk, but must not turn it into a new send.
+        void confirmClosedDraft(team.me, room.id, outgoing.client_id).catch(() => undefined);
+      }
       sent(message);
     },
     {
@@ -119,12 +132,20 @@ export function Composer({
     },
     [replace, problem]
   );
-  useEffect(() => {
-    if (!draft || !replyTo) return;
-    update({ parent_id: replyTo.id });
-    clearReply();
-    field.current?.focus();
-  }, [replyTo, draft, clearReply, update]);
+  useImperativeHandle(
+    ref,
+    () => ({
+      reply(id) {
+        if (!latest.current) {
+          pendingReply.current = id;
+          return;
+        }
+        update({ parent_id: id });
+        field.current?.focus();
+      },
+    }),
+    [update]
+  );
   if (!draft) return <Caption>Opening drafts…</Caption>;
   const parent = replies.find((m) => m.id === draft.parent_id);
   const query = /(?:^|\s)@([^\s@]*)$/.exec(draft.text);

@@ -19,7 +19,7 @@ permissions:
 jobs:
   simulator:
     name: iPhone navigation and messaging
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     timeout-minutes: 45
     env:
       EXPO_NO_TELEMETRY: 1
@@ -44,12 +44,13 @@ jobs:
             const devices = JSON.parse(require("fs").readFileSync(0)).devices;
             const phones = Object.entries(devices).filter(([os]) => /iOS-(26|27)-/.test(os))
               .sort(([a], [b]) => b.localeCompare(a)).flatMap(([, list]) => list.filter(d => d.name.startsWith("iPhone")));
-            console.log((phones.find(d => /^iPhone (16|17) Pro$/.test(d.name)) ?? phones[0]).udid);')
+            console.log((phones.find(d => /^iPhone (16 Pro|17( Pro)?)$/.test(d.name)) ?? phones[0]).udid);')
           echo "UDID=$udid" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl boot "$udid"
           open -a Simulator --args -CurrentDeviceUDID "$udid"
-          xcrun simctl bootstatus "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl list devices booted
       - name: Prebuild isolated simulator app
         run: |
           mkdir "$RUNNER_TEMP/plane"
@@ -76,14 +77,18 @@ jobs:
           server=$!
           trap 'kill "$server" || true' EXIT
           echo 'export FORCE_BUNDLING=1' >> ios/.xcode.env.local
+          set -o pipefail
           xcodebuild test -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
             -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
-            -resultBundlePath "$RUNNER_TEMP/Mobile.xcresult" -quiet
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 150 \
+            -resultBundlePath "$RUNNER_TEMP/Mobile.xcresult" 2>&1 | \
+            awk '/^Test |^Testing |^Build |^SwiftCompile .*NavigationTests|error:|^\*\*|^Keyboard gap|^Tab requests|^    t =/ {print substr($0, 1, 360); fflush()}'
       - name: Export simulator evidence
         if: always()
         run: |
           test ! -e "$RUNNER_TEMP/requests.log" || cat "$RUNNER_TEMP/requests.log"
           if [[ -d "$RUNNER_TEMP/Mobile.xcresult" ]]; then
+            xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Mobile.xcresult" > "$RUNNER_TEMP/summary.json"
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Mobile.xcresult" --output-path "$RUNNER_TEMP/screen-captures"
           fi
       - uses: actions/upload-artifact@v6
@@ -94,4 +99,6 @@ jobs:
           path: |
             ${{ runner.temp }}/screen-captures/*.png
             ${{ runner.temp }}/screen-captures/manifest.json
+            ${{ runner.temp }}/screen-captures/*measurement*.txt
+            ${{ runner.temp }}/summary.json
             ${{ runner.temp }}/requests.log

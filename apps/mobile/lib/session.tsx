@@ -80,7 +80,9 @@ export function useRead<T>(path: string, enabled = true) {
     queryFn: ({ signal }) => request<T>(path, { signal }),
     enabled: enabled && focused,
   });
-  return { ...result, data: denied(result.error) ? undefined : result.data };
+  // Subscribe to the displayed fields only. Fetch status changes during a silent
+  // refresh should not redraw every section on this screen.
+  return { data: denied(result.error) ? undefined : result.data, error: result.error };
 }
 
 export function useAction<T = void>(
@@ -106,14 +108,16 @@ export function useAction<T = void>(
       }
     },
   });
-  return {
-    busy: mutation.isPending,
-    run: (arg: T) => {
+  const { mutate } = mutation;
+  const run = useCallback(
+    (arg: T) => {
       if (locked.current) return;
       locked.current = true;
-      mutation.mutate(arg);
+      mutate(arg);
     },
-  };
+    [mutate]
+  );
+  return { busy: mutation.isPending, run };
 }
 
 async function unregisterPush() {

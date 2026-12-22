@@ -26,6 +26,14 @@ final class NavigationTests: XCTestCase {
         add(image)
     }
 
+    func record(_ text: String) {
+        print(text)
+        let result = XCTAttachment(string: text)
+        result.name = "measurement"
+        result.lifetime = .keepAlways
+        add(result)
+    }
+
     func tab(_ label: String) {
         app.tabBars.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch.tap()
     }
@@ -46,6 +54,7 @@ final class NavigationTests: XCTestCase {
     func belowHeader(_ control: XCUIElement) {
         visible(control)
         let bottom = app.navigationBars.firstMatch.frame.maxY
+        record("\(control.label) y = \(control.frame.minY), navigation ends at \(bottom)")
         XCTAssertGreaterThan(bottom, 0)
         XCTAssertGreaterThanOrEqual(control.frame.minY, bottom - 1, "\(control.label) intersects the navigation bar")
     }
@@ -66,7 +75,7 @@ final class NavigationTests: XCTestCase {
             visible(find("Check the preview"))
         }
         let repeated = try fixture("counts")
-        print("Tab requests \(initial) -> \(repeated)")
+        record("Tab requests \(initial) -> \(repeated), assignments y = \(original)")
         XCTAssertEqual(initial, repeated, "Returning to a fresh tab caused network traffic")
         _ = try fixture("publish")
         visible(find("Revised preview"))
@@ -89,7 +98,11 @@ final class NavigationTests: XCTestCase {
         visible(find("Filtered task"))
         capture("board")
         find("Filter by module").tap()
-        visible(find("Module", type: .button))
+        let filter = find("Inventory", type: .button)
+        belowHeader(filter)
+        filter.tap()
+        find("All modules", type: .button).tap()
+        visible(find("Open task"))
         app.navigationBars.firstMatch.buttons.firstMatch.tap()
         visible(find("All work items"))
         find("All work items").tap()
@@ -112,7 +125,7 @@ final class NavigationTests: XCTestCase {
         input.typeText("Sent from the simulator")
         capture("chat-typing")
         let gap = keyboard.frame.minY - input.frame.maxY
-        print("Keyboard gap \(gap), input \(input.frame), keyboard \(keyboard.frame)")
+        record("Keyboard gap \(gap), input \(input.frame), keyboard \(keyboard.frame)")
         XCTAssertTrue((-2...20).contains(gap))
         belowHeader(first)
         find("Send message").tap()
@@ -139,6 +152,29 @@ final class NavigationTests: XCTestCase {
         find("Conversation options").tap()
         visible(input)
         XCTAssertGreaterThan(input.frame.maxY, app.frame.height - 90)
+    }
+
+    func testSendingWhileChangingScreens() throws {
+        tab("People")
+        find("All set for the demo").tap()
+        let input = find("Message", type: .textView)
+        input.tap()
+        input.typeText("Slow send")
+        find("Send message").tap()
+        input.typeText("Next draft")
+        XCTAssertEqual(input.value as? String, "Next draft")
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        find("All set for the demo").tap()
+        visible(input)
+        XCTAssertEqual(input.value as? String, "Next draft")
+        let response = try fixture("confirm")
+        XCTAssertEqual(response["released"], 1)
+        visible(find("Slow send", type: .staticText))
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label == 'Retry'")).firstMatch.waitForNonExistence(timeout: 4))
+        XCTAssertEqual(input.value as? String, "Next draft")
+        find("Send message").tap()
+        visible(find("Next draft", type: .staticText))
+        XCTAssertEqual(try fixture("counts").filter { $0.key.hasPrefix("POST ") && $0.key.hasSuffix("/messages/") }.values.reduce(0,+), 2)
     }
 
     func testReadingEarlierHistory() throws {

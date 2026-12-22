@@ -13,6 +13,7 @@ import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { FlatList, Keyboard, KeyboardAvoidingView, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { denied, request, teamPost } from "../lib/api";
+import type { ComposerHandle } from "../lib/composer";
 import { Composer } from "../lib/composer";
 import type { History, Message, Room } from "../lib/contracts";
 import { teamRoot } from "../lib/deployment";
@@ -56,12 +57,12 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     client = useQueryClient();
   const [anchor, setAnchor] = useState(initialMessage);
   const [keyboard, setKeyboard] = useState(() => Keyboard.isVisible());
-  const [replyTo, setReplyTo] = useState<Message>();
+  const composer = useRef<ComposerHandle>(null);
   const [action, setAction] = useState<{ id: number; form: "menu" | "answer" }>();
   const [menu, setMenu] = useState(false),
     [search, setSearch] = useState(""),
     [query, setQuery] = useState("");
-  const [visible, setVisible] = useState<number[]>([]);
+  const [lastVisible, setLastVisible] = useState(0);
   const list = useRef<FlatList<Message>>(null);
   const ack = useRef(0);
   const jumped = useRef(0);
@@ -96,7 +97,8 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     getNextPageParam: (page) => (page.more ? page.messages[0]?.id : undefined),
   });
   const messages = useMemo(() => chronologicalMessages(history.data?.pages || []), [history.data]);
-  const selected = messages.find((m) => m.id === action?.id && !m.deleted);
+  const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
+  const selected = action && byId.get(action.id);
   const latest = messages.at(-1)?.id || 0;
   const settings = useAction<object>(
     async (value) => {
@@ -106,10 +108,10 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     { refresh: false }
   );
   const onViewable = useRef(({ viewableItems }: { viewableItems: readonly { item: Message }[] }) =>
-    setVisible(viewableItems.map((v) => v.item.id))
+    setLastVisible(viewableItems.at(-1)?.item.id ?? 0)
   );
   const config = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 350 });
-  const reading = focused && active && !offline && !anchor && !query && !!latest && visible.includes(latest);
+  const reading = focused && active && !offline && !anchor && !query && !!latest && lastVisible === latest;
   useEffect(() => {
     if (!reading || ack.current >= latest) return;
     ack.current = latest;
@@ -163,6 +165,9 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
       predicate: (cached) => !!cached.queryKey[3] || !!cached.queryKey[4],
       refetchType: "none",
     });
+    // A request started before the send could otherwise overwrite its result.
+    const fetching = client.isFetching({ queryKey: key, exact: true }) > 0;
+    if (fetching) void client.cancelQueries({ queryKey: key, exact: true });
     client.setQueryData<InfiniteData<History>>(key, (previous) => {
       if (!previous?.pages.length) return previous;
       const [page, ...earlier] = previous.pages;
@@ -170,6 +175,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
       return { ...previous, pages: [updated, ...earlier] };
     });
     newest();
+    if (fetching) void client.invalidateQueries({ queryKey: key, exact: true });
     void refreshTeam();
   }
   if (denied(history.error)) return <Empty title="Conversation unavailable" />;
@@ -301,7 +307,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
             renderItem={({ item }) => (
               <MessageRow
                 message={item}
-                parent={item.parent_id ? messages.find((m) => m.id === item.parent_id) : undefined}
+                parent={item.parent_id ? byId.get(item.parent_id) : undefined}
                 show={(form) => setAction({ id: item.id, form })}
                 highlight={anchor === item.id}
                 jump={(id) => {
@@ -310,32 +316,26 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
                   setAnchor(id);
                   jumped.current = 0;
                 }}
-                reply={() => setReplyTo(item)}
+                reply={() => composer.current?.reply(item.id)}
               />
             )}
           />
-          {!anchor && !query && room.unread > 0 && !visible.includes(latest) ? (
+          {!anchor && !query && room.unread > 0 && latest !== lastVisible ? (
             <Button small label={room.unread + " unread · Latest"} icon="arrow-down" onPress={newest} />
           ) : null}
-          {selected && action ? (
+          {selected && !selected.deleted && action ? (
             <MessageActions
               room={room}
               message={selected}
               initial={action.form}
               close={() => setAction(undefined)}
-              reply={() => setReplyTo(selected)}
+              reply={() => composer.current?.reply(selected.id)}
             />
           ) : null}
         </>
       )}
       <View style={{ paddingBottom: keyboard ? 6 : Math.max(6, insets.bottom) }}>
-        <Composer
-          room={room}
-          replies={messages}
-          replyTo={replyTo}
-          clearReply={() => setReplyTo(undefined)}
-          sent={sent}
-        />
+        <Composer room={room} replies={messages} ref={composer} sent={sent} />
       </View>
     </KeyboardAvoidingView>
   );

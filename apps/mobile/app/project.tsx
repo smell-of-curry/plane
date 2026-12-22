@@ -5,8 +5,8 @@
  */
 
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
-import { FlatList, View } from "react-native";
+import { memo, useCallback, useMemo, useState } from "react";
+import { FlatList, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import type { Module, Project } from "../lib/contracts";
 import { projectRoot } from "../lib/deployment";
@@ -23,14 +23,22 @@ export default function ProjectHome() {
 
 function Modules({ project }: { project: Project }) {
   const router = useRouter();
-  const c = useColors();
   const { refresh } = useSession();
   const pull = usePullRefresh(refresh);
   const [search, setSearch] = useState("");
   const { data, error } = useRead<Module[]>(projectRoot(project.id) + "modules/");
   const needle = search.toLowerCase().trim();
-  const matches = data?.filter((m) => m.name.toLowerCase().includes(needle));
+  const matches = useMemo(
+    () => (needle ? data?.filter((m) => m.name.toLowerCase().includes(needle)) : data),
+    [data, needle]
+  );
   const board = "/board?project=" + project.id;
+  const renderModule = useCallback(
+    ({ item, index }: { item: Module; index: number }) => (
+      <ModuleRow item={item} board={board} first={index === 0} last={index === (matches?.length ?? 0) - 1} />
+    ),
+    [board, matches?.length]
+  );
   return (
     <SafeAreaView edges={["left", "right", "bottom"]} style={ui.flex}>
       <Stack.Screen
@@ -78,33 +86,47 @@ function Modules({ project }: { project: Project }) {
             />
           )
         }
-        renderItem={({ item, index }) => (
-          <View
-            style={{
-              overflow: "hidden",
-              borderTopLeftRadius: index === 0 ? 14 : 0,
-              borderTopRightRadius: index === 0 ? 14 : 0,
-              borderBottomLeftRadius: index === (matches?.length ?? 0) - 1 ? 14 : 0,
-              borderBottomRightRadius: index === (matches?.length ?? 0) - 1 ? 14 : 0,
-            }}
-          >
-            <Row
-              title={item.name}
-              subtitle={moduleSummary(item)}
-              left={
-                item.status === "completed" ? (
-                  <Icon name="checkmark-circle" color={c.positive} />
-                ) : item.status === "in-progress" ? (
-                  <Icon name="time-outline" />
-                ) : (
-                  <Icon name="layers-outline" color={c.secondary} />
-                )
-              }
-              onPress={() => router.push(board + "&module=" + item.id)}
-            />
-          </View>
-        )}
+        renderItem={renderModule}
       />
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  row: { overflow: "hidden" },
+  first: { borderTopLeftRadius: 14, borderTopRightRadius: 14 },
+  last: { borderBottomLeftRadius: 14, borderBottomRightRadius: 14 },
+});
+
+const ModuleRow = memo(function ModuleRow({
+  item,
+  board,
+  first,
+  last,
+}: {
+  item: Module;
+  board: string;
+  first: boolean;
+  last: boolean;
+}) {
+  const c = useColors();
+  const router = useRouter();
+  return (
+    <View style={[styles.row, first && styles.first, last && styles.last]}>
+      <Row
+        title={item.name}
+        subtitle={moduleSummary(item)}
+        left={
+          item.status === "completed" ? (
+            <Icon name="checkmark-circle" color={c.positive} />
+          ) : item.status === "in-progress" ? (
+            <Icon name="time-outline" />
+          ) : (
+            <Icon name="layers-outline" color={c.secondary} />
+          )
+        }
+        onPress={() => router.push(board + "&module=" + item.id)}
+      />
+    </View>
+  );
+});

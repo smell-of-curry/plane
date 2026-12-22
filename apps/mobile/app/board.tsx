@@ -6,11 +6,11 @@
 
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { FlatList, Modal, Pressable, useWindowDimensions, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { denied, request } from "../lib/api";
-import type { Issue, IssuePage, Module, Project, State } from "../lib/contracts";
+import type { Issue, IssuePage, Module, Person, Project, State } from "../lib/contracts";
 import { itemRoot, projectRoot } from "../lib/deployment";
 import { isId, issueRoute, itemTitle } from "../lib/logic";
 import { Picker } from "../lib/picker";
@@ -42,7 +42,7 @@ export default function Board() {
 }
 function Kanban({ project, initialModule }: { project: Project; initialModule?: string }) {
   const c = useColors(),
-    { refresh, offline } = useSession(),
+    { team, refresh, offline } = useSession(),
     router = useRouter();
   const width = Math.min(useWindowDimensions().width - 36, 385);
   const [selected, setSelected] = useState<Issue>(),
@@ -53,7 +53,11 @@ function Kanban({ project, initialModule }: { project: Project; initialModule?: 
   const states = useRead<State[]>(projectRoot(project.id) + "states/");
   const modules = useRead<Module[]>(projectRoot(project.id) + "modules/");
   const board = useRef<FlatList<State>>(null);
-  const columns = states.data?.filter((state) => state.group !== "triage").toSorted((a, b) => a.sequence - b.sequence);
+  const columns = useMemo(
+    () => states.data?.filter((state) => state.group !== "triage").toSorted((a, b) => a.sequence - b.sequence),
+    [states.data]
+  );
+  const people = useMemo(() => new Map(team.people.map((person) => [person.id, person])), [team.people]);
   const move = useAction<State>(async (state) => {
     if (!selected) return;
     await request(itemRoot(project.id, selected.id), { method: "PATCH", body: { state_id: state.id } });
@@ -65,12 +69,38 @@ function Kanban({ project, initialModule }: { project: Project; initialModule?: 
     const timer = setTimeout(() => setQuery(search.trim()), 360);
     return () => clearTimeout(timer);
   }, [search]);
-  const add = (state?: string) => {
-    const params = new URLSearchParams({ project: project.id });
-    if (state) params.set("state", state);
-    if (module[0]) params.set("module", module[0]);
-    router.push("/create?" + params.toString());
-  };
+  const add = useCallback(
+    (state?: string) => {
+      const params = new URLSearchParams({ project: project.id });
+      if (state) params.set("state", state);
+      if (module[0]) params.set("module", module[0]);
+      router.push("/create?" + params.toString());
+    },
+    [module, project.id, router]
+  );
+  const renderColumn = useCallback(
+    ({ item }: { item: State }) => (
+      <Column
+        project={project}
+        people={people}
+        modules={modules.data}
+        filter={module[0] || ""}
+        state={item}
+        width={width}
+        query={query}
+        move={setSelected}
+        add={add}
+      />
+    ),
+    [project, people, modules.data, module, width, query, add]
+  );
+  const { run, busy } = move;
+  const renderDestination = useCallback(
+    ({ item }: { item: State }) => (
+      <Destination state={item} current={item.id === selected?.state_id} disabled={offline || busy} move={run} />
+    ),
+    [selected?.state_id, offline, busy, run]
+  );
   return (
     <SafeAreaView edges={["bottom", "left", "right"]} style={ui.flex}>
       <Stack.Screen
@@ -134,18 +164,7 @@ function Kanban({ project, initialModule }: { project: Project; initialModule?: 
           initialNumToRender={2}
           windowSize={4}
           showsHorizontalScrollIndicator={false}
-          renderItem={({ item }) => (
-            <Column
-              project={project}
-              modules={modules.data || []}
-              filter={module[0] || ""}
-              state={item}
-              width={width}
-              query={query}
-              move={setSelected}
-              add={() => add(item.id)}
-            />
-          )}
+          renderItem={renderColumn}
         />
       )}
       <Modal
@@ -159,29 +178,41 @@ function Kanban({ project, initialModule }: { project: Project; initialModule?: 
             <Heading title="Move to" right={<Button label="Cancel" small onPress={() => setSelected(undefined)} />} />
             <Body lines={2}>{selected?.name}</Body>
           </View>
-          <FlatList
-            data={columns || []}
-            keyExtractor={(s) => s.id}
-            renderItem={({ item }) => (
-              <Row
-                title={item.name}
-                left={<Icon name="ellipse" color={item.color} size={14} />}
-                selected={item.id === selected?.state_id}
-                disabled={offline || move.busy || item.id === selected?.state_id}
-                onPress={() => move.run(item)}
-              />
-            )}
-          />
+          <FlatList data={columns || []} keyExtractor={(s) => s.id} renderItem={renderDestination} />
         </SafeAreaView>
       </Modal>
     </SafeAreaView>
   );
 }
 
+const Destination = memo(function Destination({
+  state,
+  current,
+  disabled,
+  move,
+}: {
+  state: State;
+  current: boolean;
+  disabled: boolean;
+  move: (state: State) => void;
+}) {
+  return (
+    <Row
+      title={state.name}
+      left={<Icon name="ellipse" color={state.color} size={14} />}
+      selected={current}
+      disabled={disabled || current}
+      onPress={() => move(state)}
+    />
+  );
+});
+
+const noModules: Module[] = [];
 function Column({
   project,
+  people,
   state,
-  modules,
+  modules = noModules,
   width,
   query,
   filter,
@@ -190,16 +221,15 @@ function Column({
 }: {
   project: Project;
   state: State;
-  modules: Module[];
+  people: ReadonlyMap<string, Person>;
+  modules?: Module[];
   width: number;
   query: string;
   filter: string;
   move: (issue: Issue) => void;
-  add: () => void;
+  add: (state: string) => void;
 }) {
-  const { team, refresh } = useSession(),
-    router = useRouter(),
-    c = useColors();
+  const { team, refresh } = useSession();
   const pull = usePullRefresh(refresh);
   const focused = useIsFocused();
   const rows = useInfiniteQuery({
@@ -215,10 +245,19 @@ function Column({
     },
     getNextPageParam: (page) => (page.next_page_results ? page.next_cursor : undefined),
   });
-  const issues =
-    rows.data && !denied(rows.error)
-      ? [...new Map(rows.data.pages.flatMap((page) => page.results).map((item) => [item.id, item])).values()]
-      : undefined;
+  const issues = useMemo(
+    () =>
+      rows.data && !denied(rows.error)
+        ? [...new Map(rows.data.pages.flatMap((page) => page.results).map((item) => [item.id, item])).values()]
+        : undefined,
+    [rows.data, rows.error]
+  );
+  const renderIssue = useCallback(
+    ({ item }: { item: Issue }) => (
+      <WorkItem item={item} project={project} modules={modules} people={people} move={move} />
+    ),
+    [project, modules, people, move]
+  );
   return (
     <View style={{ width, paddingHorizontal: 5, gap: 7 }}>
       <View style={ui.row}>
@@ -234,7 +273,7 @@ function Column({
             {rows.hasNextPage ? "+" : ""}
           </Caption>
         ) : null}
-        <IconButton label={"Add to " + state.name} icon="add" onPress={add} />
+        <IconButton label={"Add to " + state.name} icon="add" onPress={() => add(state.id)} />
       </View>
       {!issues ? (
         <Load error={rows.error} retry={refresh} />
@@ -253,39 +292,56 @@ function Column({
               <Button label="Load more" busy={rows.isFetchingNextPage} onPress={() => void rows.fetchNextPage()} />
             ) : undefined
           }
-          renderItem={({ item }) => {
-            const owners = team.people.filter((p) => item.assignee_ids?.includes(p.id));
-            return (
-              <Card>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityHint="Hold to move this item"
-                  onLongPress={() => move(item)}
-                  onPress={() => router.push(issueRoute(project.id, item.id))}
-                  style={({ pressed }) => [ui.inset, ui.compact, { backgroundColor: pressed ? c.tint : c.surface }]}
-                >
-                  <Caption>
-                    {project.identifier}-{item.sequence_id}
-                    {item.priority !== "none" ? " · " + item.priority : ""}
-                  </Caption>
-                  <Body strong lines={3}>
-                    {itemTitle(item, modules)}
-                  </Body>
-                  <View style={ui.row}>
-                    {owners.slice(0, 3).map((p) => (
-                      <Avatar key={p.id} size={24} person={p} />
-                    ))}
-                    <View style={ui.flex}>
-                      <Caption lines={1}>{owners.length ? owners.map((p) => p.name).join(", ") : "Unassigned"}</Caption>
-                    </View>
-                    <IconButton icon="arrow-forward-circle-outline" label="Move work item" onPress={() => move(item)} />
-                  </View>
-                </Pressable>
-              </Card>
-            );
-          }}
+          renderItem={renderIssue}
         />
       )}
     </View>
   );
 }
+
+const WorkItem = memo(function WorkItem({
+  item,
+  project,
+  modules,
+  people,
+  move,
+}: {
+  item: Issue;
+  project: Project;
+  modules: Module[];
+  people: ReadonlyMap<string, Person>;
+  move: (issue: Issue) => void;
+}) {
+  const router = useRouter();
+  const c = useColors();
+  const owners = (item.assignee_ids ?? []).map((id) => people.get(id)).filter((owner) => owner !== undefined);
+  const moveItem = () => move(item);
+  return (
+    <Card>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityHint="Hold to move this item"
+        onLongPress={moveItem}
+        onPress={() => router.push(issueRoute(project.id, item.id))}
+        style={({ pressed }) => [ui.inset, ui.compact, { backgroundColor: pressed ? c.tint : c.surface }]}
+      >
+        <Caption>
+          {project.identifier}-{item.sequence_id}
+          {item.priority !== "none" ? " · " + item.priority : ""}
+        </Caption>
+        <Body strong lines={3}>
+          {itemTitle(item, modules)}
+        </Body>
+        <View style={ui.row}>
+          {owners.slice(0, 3).map((p) => (
+            <Avatar key={p.id} size={24} person={p} />
+          ))}
+          <View style={ui.flex}>
+            <Caption lines={1}>{owners.length ? owners.map((p) => p.name).join(", ") : "Unassigned"}</Caption>
+          </View>
+          <IconButton icon="arrow-forward-circle-outline" label="Move work item" onPress={moveItem} />
+        </View>
+      </Pressable>
+    </Card>
+  );
+});

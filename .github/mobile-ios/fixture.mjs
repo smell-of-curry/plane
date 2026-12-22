@@ -54,6 +54,7 @@ const thread = [message(1, "Morning team", me), message(2, direct.preview)];
 const archive = Array.from({ length: 45 }, (_, i) => message(21 + i, "Progress report " + (i + 1), peer, group.id));
 const item = { id: uuid(7), identifier: "DEMO-7", project_id: project, name: "Check the preview", state: "Backlog" };
 const prefix = "/api/workspaces/example/";
+let confirmSend;
 const streams = new Set();
 const counts = {};
 const server = createServer(async (req, res) => {
@@ -64,7 +65,15 @@ const server = createServer(async (req, res) => {
     res.end(JSON.stringify(value));
   };
   if (path === "/counts") return send(counts);
+  if (path === "/confirm") {
+    const released = confirmSend ? 1 : 0;
+    confirmSend?.();
+    confirmSend = undefined;
+    return send({ released });
+  }
   if (path === "/reset") {
+    confirmSend?.();
+    confirmSend = undefined;
     thread.length = 2;
     archive.length = 45;
     direct.preview = thread[1].text;
@@ -144,6 +153,10 @@ const server = createServer(async (req, res) => {
       }
       const rows = target === direct ? thread : archive;
       if (req.method === "POST") {
+        if (body.text === "Slow send")
+          await new Promise((resolve) => {
+            confirmSend = resolve;
+          });
         const next = message(rows.at(-1).id + 1, body.text, me, target.id);
         rows.push(next);
         target.preview = next.text;
