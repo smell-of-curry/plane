@@ -13,14 +13,24 @@ from plane.teamqa.connectors import (
     Unavailable,
     _record_pr,
     _run_receipt,
+    beta_matches,
+    beta_review,
     clean,
     links_for,
     load_artifact,
     origin,
     project_settings,
 )
-from plane.teamqa.notices import _remind, working_minutes
-from plane.teamqa.preview import _dependencies, _match_server, _resolve_resource, _validate_pins, identity, observe
+from plane.teamqa.notices import _notifications_enabled, _remind, working_minutes
+from plane.teamqa.preview import (
+    _dependencies,
+    _match_beta_server,
+    _match_server,
+    _resolve_resource,
+    _validate_pins,
+    identity,
+    observe,
+)
 
 
 pytestmark = pytest.mark.unit
@@ -262,3 +272,122 @@ def test_due_claims_and_lead_escalation_respect_local_working_days():
         clock.return_value = friday.replace(day=21)
         _remind(review, build, [row], active, testers, {}, 120, {})
         assert any(c.args[1] == "coverage" and c.args[3] == "lead" for c in post.call_args_list)
+
+
+BETA = {"beh": "c" * 40, "res": "d" * 40}
+BETA_PRS = {
+    "beh": {**BEH, "state": "merged", "preview": False, "merge_sha": BETA["beh"], "number": 937, "role": "beh"},
+    "res": {**RES, "state": "merged", "merge_sha": BETA["res"], "number": 98, "role": "res"},
+}
+BETA_SERVER = {
+    "type": "beta",
+    "name": "BETA",
+    "status": "running",
+    "branch": "main",
+    "resBranch": "main",
+    "behRevision": BETA["beh"],
+    "resRevision": BETA["res"][:7],
+    "updatedAt": SERVER["updatedAt"],
+}
+
+
+def test_beta_review_is_opt_in_per_issue_and_notifications_are_separate():
+    config = {**CONFIG, "notifications": True, "beta_reviews": {"issue": BETA}}
+    review = SimpleNamespace(issue_id="issue")
+    build = SimpleNamespace(evidence={"server": "BETA", **BETA})
+    assert beta_review(config, "other-issue") is None
+    assert beta_review(config, "issue") == BETA
+    assert beta_matches(config, "issue", build.evidence)
+    assert not beta_matches(config, "other-issue", build.evidence)
+    assert not beta_matches(config, "issue", {**build.evidence, "beh": BEH["head"]})
+    assert not _notifications_enabled(review, build, config)
+    config["beta_reviews"]["issue"] = {**BETA, "notifications": True}
+    assert _notifications_enabled(review, build, config)
+    assert not _notifications_enabled(review, build, {**config, "notifications": False})
+    config["beta_reviews"]["issue"] = {**BETA, "res": "d" * 7}
+    with pytest.raises(Unavailable):
+        beta_review(config, "issue")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"type": "pr"},
+        {"name": "PR-937"},
+        {"status": "starting"},
+        {"branch": "feature"},
+        {"resBranch": None},
+        {"resBranch": "feature"},
+        {"behRevision": BEH["head"]},
+        {"updatedAt": "2026-12-21T13:00:00"},
+    ],
+)
+def test_beta_never_accepts_a_different_or_incomplete_deployment(change):
+    with pytest.raises(Unavailable):
+        _match_beta_server([{**BETA_SERVER, **change}], BETA_PRS, BETA)
+
+
+def test_beta_requires_both_linked_merged_prs_at_the_approved_sha():
+    assert _match_beta_server([SERVER, BETA_SERVER], BETA_PRS, BETA) == BETA_SERVER
+    with pytest.raises(Unavailable):
+        _match_beta_server([BETA_SERVER, BETA_SERVER], BETA_PRS, BETA)
+    with pytest.raises(Unavailable):
+        _match_beta_server([BETA_SERVER], {"beh": BETA_PRS["beh"]}, BETA)
+    with pytest.raises(Unavailable):
+        _match_beta_server([BETA_SERVER], {**BETA_PRS, "beh": BEH}, BETA)
+    with pytest.raises(Unavailable):
+        _match_beta_server([BETA_SERVER], {**BETA_PRS, "res": {**BETA_PRS["res"], "merge_sha": RES["head"]}}, BETA)
+    with pytest.raises(Unavailable):
+        _match_server([BETA_SERVER], BETA_PRS, CONFIG)
+
+
+def test_beta_observation_rechecks_exact_packs_and_pins_and_receipts_without_artifacts():
+    stamp = int(datetime.fromisoformat(BETA_SERVER["updatedAt"]).timestamp() * 1000)
+    pins = {"data": "e" * 40, "showdown": "file:source.tgz", "sdk": "f" * 40, "archive_integrity": "sha512-1"}
+    run = {
+        "key": "beta",
+        "runId": "run-beta-123457",
+        "status": "passed",
+        "startedAtMs": stamp + 500,
+        "artifacts": [{"kind": "screenshot", "bytes": 10}],
+        "totals": {"passed": 102},
+    }
+    refs = [("beh", 937), ("res", 98)]
+    with (
+        patch("plane.teamqa.preview._record_pr", side_effect=lambda client, config, role, *args: BETA_PRS[role]),
+        patch("plane.teamqa.preview._pins", return_value=pins) as read_pins,
+        patch(
+            "plane.teamqa.preview._json",
+            side_effect=[{"servers": [BETA_SERVER]}, {"sha": BETA["res"]}, {"runs": [run]}],
+        ) as request,
+    ):
+        report, reason = observe(CONFIG, refs, {}, beta=BETA)
+        assert not reason
+        assert report["server"] == "BETA" and report["join"].endswith("BETA")
+        assert report["beh"] == BETA["beh"] and report["res"] == BETA["res"]
+        assert report["run"]["id"] == run["runId"]
+        assert report["run"]["coverage"] == "time only"
+        assert report["run"]["artifacts"] == []
+        assert report["pins"] == pins
+        read_pins.assert_called_once_with(request.call_args.args[0], CONFIG, BETA["beh"])
+        assert request.call_args.args[1:] == ("MANAGER", "/dev-servers/beta/tests")
+        request.side_effect = [
+            {"servers": [BETA_SERVER]},
+            {"sha": BETA["res"]},
+            {"runs": [{**run, "startedAtMs": stamp - 1}]},
+        ]
+        refreshed, reason = observe(CONFIG, refs, report, quick=True, beta=BETA)
+        assert not reason and refreshed["run"] == {}
+        assert read_pins.call_count == 2
+        request.side_effect = [{"servers": [BETA_SERVER]}, {"sha": BETA["res"][:7] + "e" * 33}]
+        _, reason = observe(CONFIG, refs, report, quick=True, beta=BETA)
+        assert reason
+        request.side_effect = [{"servers": [BETA_SERVER]}, {"sha": BETA["res"]}]
+        read_pins.return_value = {"data": pins["data"]}
+        _, reason = observe(CONFIG, refs, report, quick=True, beta=BETA)
+        assert "dependency pins" in reason
+    assert not _run_receipt([{**run, "key": "pr-937"}], BETA_SERVER)
+    assert not _run_receipt([{**run, "behRevision": BEH["head"]}], BETA_SERVER)
+    assert not _run_receipt([{**run, "resRevision": RES["head"][:7]}], BETA_SERVER)
+    exact = _run_receipt([{**run, "behRevision": BETA["beh"], "resRevision": BETA_SERVER["resRevision"]}], BETA_SERVER)
+    assert exact["coverage"] == "pack revisions"

@@ -14,7 +14,7 @@ from plane.team.models import Profile
 from plane.teamflow.access import active_members
 
 from .access import feature, module_links, roster, scoped_reviews, unavailable
-from .connectors import clean, project_settings
+from .connectors import Unavailable, beta_review, clean, project_settings
 from .models import Build, Check, Notice
 from .outcomes import release_stale_claims
 from .service import still_current
@@ -56,6 +56,18 @@ def _available(profile):
 def _qualified(profile, checks):
     devices = {str(item).casefold() for item in ((profile and profile.devices) or [])}
     return any(c.spec["platform"] == "Any" or c.spec["platform"].casefold() in devices for c in checks)
+
+
+def _notifications_enabled(review, build, config):
+    if config.get("notifications") is not True:
+        return False
+    if build.evidence.get("server") != "BETA":
+        return True
+    try:
+        entry = beta_review(config, review.issue_id)
+    except Unavailable:
+        return False
+    return bool(entry and entry.get("notifications") is True)
 
 
 def _delay(config):
@@ -265,7 +277,7 @@ def still_needed(alert):
     config = project_settings(review.project_id)
     active = {item.member_id: item.member for item in active_members(review.project).select_related("member")}
     qa = _lead_ids(review, "qa", active)
-    if config.get("notifications") is not True or not qa or uid not in active:
+    if not _notifications_enabled(review, build, config) or not qa or uid not in active:
         return False
     if purpose.startswith("failure-"):
         for row in build.records.filter(action__in=["failed", "blocked"], test_case__revised_at=None).select_related(
@@ -315,7 +327,7 @@ def coordinate(build_id):
         return
     release_stale_claims(review, build)
     config = project_settings(review.project_id)
-    if config.get("notifications") is not True:
+    if not _notifications_enabled(review, build, config):
         return
     active = {item.member_id: item.member for item in active_members(review.project).select_related("member")}
     testers = {item.member_id: item.member for item in roster(review.issue)}

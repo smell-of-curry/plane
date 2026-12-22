@@ -17,7 +17,7 @@ from plane.team.access import projects, refresh as broadcast
 from plane.teamflow.access import active_members, can_control
 from plane.teamflow.models import FlowStep, StepStatus
 
-from .connectors import project_settings
+from .connectors import Unavailable, beta_matches, project_settings
 from .models import Review
 
 
@@ -171,6 +171,11 @@ def unavailable(review):
         return reason
     if review.reason:
         return review.reason
+    try:
+        if not beta_matches(project_settings(review.project_id), review.issue_id, review.observation):
+            return "The BETA review configuration changed. Recheck the deployed build."
+    except Unavailable as exc:
+        return str(exc)
     if not review.checked_at or timezone.now() - review.checked_at > timedelta(minutes=5):
         return "Recheck the preview before continuing."
     return ""

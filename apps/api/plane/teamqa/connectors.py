@@ -20,6 +20,7 @@ SHA = re.compile(r"[0-9a-f]{40}")
 SLUG = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}")
 RES_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 RUN = re.compile(r"run-pr-[1-9][0-9]*-[0-9]+")
+BETA_RUN = re.compile(r"run-beta-[0-9]+")
 MAX_BODY = 16 * 1024 * 1024
 MAX_ARTIFACT = 256 * 1024 * 1024
 
@@ -43,6 +44,28 @@ def project_settings(project_id):
     except (ValueError, AttributeError, TypeError):
         pass
     return {}
+
+
+def beta_review(config, issue_id):
+    """Only operator settings can opt a specific Review into shared BETA testing."""
+    reviews = config.get("beta_reviews", {})
+    if not isinstance(reviews, dict):
+        raise Unavailable("BETA review configuration is incomplete.")
+    if str(issue_id) not in reviews:
+        return None
+    entry = reviews[str(issue_id)]
+    if not isinstance(entry, dict) or not all(
+        isinstance(entry.get(role), str) and SHA.fullmatch(entry[role]) for role in ("beh", "res")
+    ):
+        raise Unavailable("BETA review requires exact BEH and RES merge revisions.")
+    return entry
+
+
+def beta_matches(config, issue_id, evidence):
+    entry = beta_review(config, issue_id)
+    if entry is None:
+        return evidence.get("server") != "BETA"
+    return evidence.get("server") == "BETA" and all(evidence.get(role) == entry[role] for role in ("beh", "res"))
 
 
 def origin(service):
@@ -254,10 +277,12 @@ def _run_receipt(runs, server):
         deployed = datetime.fromisoformat(server["updatedAt"]).timestamp() * 1000
     except (ValueError, KeyError, TypeError):
         return {}
-    key = f"pr-{server['prNumber']}"
+    beta = server.get("type") == "beta" and server.get("name") == "BETA"
+    key = "beta" if beta else f"pr-{server['prNumber']}"
+    run_pattern = BETA_RUN if beta else RUN
     for run in sorted(runs, key=lambda row: row.get("startedAtMs", 0), reverse=True):
         run_id = run.get("runId", "")
-        if not RUN.fullmatch(run_id) or not run_id.startswith(f"run-{key}-") or run.get("key") != key:
+        if not run_pattern.fullmatch(run_id) or not run_id.startswith(f"run-{key}-") or run.get("key") != key:
             continue
         if run.get("startedAtMs", 0) < deployed:
             continue
@@ -279,7 +304,9 @@ def _run_receipt(runs, server):
                 for test in run.get("tests") or []
                 if test.get("status") in ("failed", "skipped")
             ][:40],
-            "artifacts": [
+            "artifacts": []
+            if beta
+            else [
                 {"index": i, "kind": item["kind"]}
                 for i, item in enumerate(run.get("artifacts") or [])
                 if item.get("kind") in ("screenshot", "video") and 0 < item.get("bytes", 0) <= MAX_ARTIFACT

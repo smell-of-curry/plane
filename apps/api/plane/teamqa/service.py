@@ -9,7 +9,7 @@ from plane.db.models import Issue, IssueLink
 from plane.teamflow.models import Brief, FlowStep
 
 from .access import Conflict, pause_reason, review_step, scope, scoped_reviews, signal
-from .connectors import Unavailable, digest, links_for, project_settings
+from .connectors import Unavailable, beta_matches, beta_review, digest, links_for, project_settings
 from .models import Build, Check, Record, Review
 from .preview import identity, observe
 
@@ -122,7 +122,8 @@ def refresh(issue_id, *, quick=False):
     refs = []
     try:
         refs = _references(review.issue)
-        report, reason = observe(config, refs, review.observation, quick)
+        beta = beta_review(config, issue_id)
+        report, reason = observe(config, refs, review.observation, quick, beta)
     except Unavailable as exc:
         report, reason = {"prs": []}, str(exc)
     with transaction.atomic():
@@ -133,7 +134,11 @@ def refresh(issue_id, *, quick=False):
             return review.builds.filter(superseded_at=None).first() if not review.reason else None
         if not reason:
             try:
-                if refs != _references(review.issue) or _plan(review.issue) != plan:
+                if (
+                    refs != _references(review.issue)
+                    or _plan(review.issue) != plan
+                    or beta != beta_review(project_settings(review.project_id), issue_id)
+                ):
                     reason = "The plan or linked pull requests changed. Check the preview again."
             except Unavailable as exc:
                 reason = str(exc)
@@ -162,6 +167,8 @@ def still_current(review, build):
     if review.reason or review.observation.get("plan") != _plan(review.issue):
         return False
     try:
+        if not beta_matches(project_settings(review.project_id), review.issue_id, build.evidence):
+            return False
         refs = _references(review.issue)
     except Unavailable:
         return False
