@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { useState } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { Controller, useForm } from "react-hook-form";
@@ -90,9 +91,7 @@ export function ActionsColumn(props: NameProps) {
             }
           />
           <MenuContent side="bottom" align="end">
-            {!rowData.member.is_bot && canManageTeamProfile && (
-              <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />
-            )}
+            {canManageTeamProfile && <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />}
             {(isAdmin || id === currentUser?.id) && (
               <MenuItem
                 variant="danger"

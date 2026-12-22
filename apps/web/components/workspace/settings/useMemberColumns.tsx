@@ -61,7 +61,7 @@ export const useMemberColumns = () => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
-          canManageTeamProfile={isAdmin}
+          canManageTeamProfile={isAdmin && teamRoles.get(rowData.member.id)?.human === true}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
         />
@@ -116,10 +116,10 @@ export const useMemberColumns = () => {
       tdRender: (rowData: RowData) =>
         !isSuspended(rowData) && (
           <MemberTeamRole
-            label={teamRoles.get(rowData.member.id)}
+            label={teamRoles.get(rowData.member.id)?.label}
             slug={workspaceSlug.toString()}
             userId={rowData.member.id}
-            editable={isAdmin && !rowData.member.is_bot}
+            editable={isAdmin && teamRoles.get(rowData.member.id)?.human === true}
           />
         ),
     },
@@ -156,7 +156,7 @@ export const useMemberColumns = () => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
-          canManageTeamProfile={isAdmin}
+          canManageTeamProfile={isAdmin && teamRoles.get(rowData.member.id)?.human === true}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
         />

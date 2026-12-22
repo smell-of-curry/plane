@@ -645,3 +645,11 @@ def test_workspace_admin_can_manage_member_profile_but_not_bot_or_other_roles(te
         slug=workspace.slug, user_id=str(team_env["bot"].id),
     )
     assert bot.status_code == 404
+    guest = team_env["guest"]
+    unavailable = _call(
+        ProfileView, team_env["me"], "POST", f"/profile/{guest.id}/", data={"role": "Lead"},
+        slug=workspace.slug, user_id=str(guest.id),
+    )
+    assert unavailable.status_code == 404
+    assert not Profile.objects.filter(workspace=workspace, user=guest).exists()
+    assert WorkspaceMember.objects.get(workspace=workspace, member=teammate).role == 15

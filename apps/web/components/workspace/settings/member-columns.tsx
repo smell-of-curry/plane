@@ -103,9 +103,7 @@ export function ActionsColumn(props: NameProps) {
             }
           />
           <MenuContent side="bottom" align="end">
-            {!rowData.member.is_bot && canManageTeamProfile && (
-              <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />
-            )}
+            {canManageTeamProfile && <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />}
             {(isAdmin || id === currentUser?.id) && (
               <MenuItem
                 icon={<Icon icon={DeleteOutline} />}

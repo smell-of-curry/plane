@@ -21,13 +21,14 @@ export function useMemberTeamRoles(slug: string) {
     allowPermissions([EUserPermissions.ADMIN, EUserPermissions.MEMBER], EUserPermissionsLevel.WORKSPACE, slug);
   const { data } = useTeamIndex(enabled ? slug : undefined);
   return useMemo(() => {
-    const labels = new Map<string, string>();
+    const labels = new Map<string, { label: string; human: boolean }>();
     if (enabled && data && data.me === viewer?.id) {
       for (const person of data.people) {
         const role = person.role.trim();
-        if (role || person.automated) {
-          labels.set(person.id, [person.automated && "Agent", role].filter(Boolean).join(" · "));
-        }
+        labels.set(person.id, {
+          label: [person.automated && "Agent", role].filter(Boolean).join(" · "),
+          human: !person.automated,
+        });
       }
     }
     return labels;

@@ -80,7 +80,7 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
-          canManageTeamProfile={canManageTeamProfile}
+          canManageTeamProfile={canManageTeamProfile && teamRoles.get(rowData.member.id)?.human === true}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
         />
@@ -136,10 +136,10 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
       content: "Team role",
       tdRender: (rowData: RowData) => (
         <MemberTeamRole
-          label={teamRoles.get(rowData.member.id)}
+          label={teamRoles.get(rowData.member.id)?.label}
           slug={workspaceSlug.toString()}
           userId={rowData.member.id}
-          editable={canManageTeamProfile && !rowData.member.is_bot}
+          editable={canManageTeamProfile && teamRoles.get(rowData.member.id)?.human === true}
         />
       ),
     },
@@ -163,7 +163,7 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
           rowData={rowData}
           workspaceSlug={workspaceSlug}
           isAdmin={isAdmin}
-          canManageTeamProfile={canManageTeamProfile}
+          canManageTeamProfile={canManageTeamProfile && teamRoles.get(rowData.member.id)?.human === true}
           currentUser={currentUser}
           setRemoveMemberModal={setRemoveMemberModal}
         />

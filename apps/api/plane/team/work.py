@@ -23,7 +23,7 @@ from .models import Agent, Job, Request
 PRIORITY = {
     state: rank
     for rank, state in enumerate(
-        ("running", "waiting", "failed", "queued", "recovering", "held", "delivered", "assigned", "paused", "manual")
+        ("running", "waiting", "failed", "queued", "recovering", "held", "delivered", "paused", "manual", "assigned")
     )
 }
 OPEN_CHECKS = {
@@ -82,7 +82,7 @@ def _cards(opened, workspace_id, requested):
         issue.id: {
             **item(issue, module_name=names.get(issue.id, "")),
             "project": issue.project.name,
-            "updated_at": issue.updated_at,
+            "updated_at": issue.updated_at.isoformat(),
         }
         for issue in opened.filter(pk__in=requested)
         .select_related("project", "state")

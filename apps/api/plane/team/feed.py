@@ -16,13 +16,13 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, Project, User, WorkspaceMember
+from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, Project
 from plane.db.models.state import StateGroup
 from plane.db.models.project import ROLE
 
 from .access import TeamView, active, item, project_ids, projects, refresh, visible_rooms
 
-from .models import Agent, Device, Message, Profile, Update
+from .models import Agent, Audit, Device, Message, Profile, Update
 
 SIDEBAR_SECTIONS = ("navigation", "favorites", "projects", "groups", "people")
 SIDEBAR_LIMIT = 500
@@ -637,18 +637,23 @@ class ProfileView(TeamView):
             }
         )
 
+    @transaction.atomic
     def post(self, request, slug, **kwargs):
         target_id = kwargs.get("user_id")
         target = request.user
         if target_id is not None and str(target_id) != str(request.user.id):
             if request.user.is_bot or self.membership.role != ROLE.ADMIN.value:
                 raise PermissionDenied("Workspace admin access required.")
-            target = User.objects.filter(id=target_id, is_bot=False, is_active=True).first()
-            if target is None or not WorkspaceMember.objects.filter(
-                workspace=self.workspace, member=target, is_active=True
-            ).exists():
+            membership = (
+                active(self.workspace.pk)
+                .select_related("member")
+                .filter(member_id=_uuid(target_id), member__is_bot=False)
+                .first()
+            )
+            if membership is None:
                 raise NotFound("Profile unavailable.")
-        profile = _profile(self.workspace, target)
+            target = membership.member
+        profile, _ = Profile.objects.select_for_update().get_or_create(workspace=self.workspace, user=target)
         updates = []
         for field, limit in PROFILE_FIELDS.items():
             if field not in request.data:
@@ -676,7 +681,15 @@ class ProfileView(TeamView):
             updates.append("devices")
         if updates:
             profile.save(update_fields=updates)
-            refresh(self.workspace.id, [target.id])
+            if target.pk != request.user.pk:
+                Audit.objects.create(
+                    workspace=self.workspace,
+                    actor=request.user,
+                    action="team_profile",
+                    target=str(target.pk),
+                    detail={"fields": sorted(updates)},
+                )
+            refresh(self.workspace.id, [target.pk, request.user.pk])
         roster = {row["id"]: row for row in people(self.workspace.id, request.user.id)}
         person = roster.get(str(target.id))
         if person is None:
