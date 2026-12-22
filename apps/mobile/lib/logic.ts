@@ -225,6 +225,12 @@ export function chronologicalMessages(pages: { messages: Message[] }[]) {
   return messages;
 }
 
+// Both numbers are in window coordinates. Android may have already resized
+// some or all of this view, even with the same soft-input mode.
+export function keyboardOverlap(viewBottom: number, keyboardTop: number) {
+  return keyboardTop > 0 ? Math.max(0, viewBottom - keyboardTop) : 0;
+}
+
 // Short conversations start at the top. On longer ones use the list's measured
 // content and viewport, including any "Earlier messages" header.
 export function latestOffset(content: number, viewport: number) {

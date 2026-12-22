@@ -30,7 +30,8 @@ test("review demo fixtures are local synthetic data for each showcase path", () 
   assert.equal(demoFixture(projectRoot + "modules/")[0].name, "Mobile review");
   assert.equal(demoFixture(team + "qa/")[0].pending, 1);
   assert.equal(demoFixture(team + "qa/")[0].id, issueId);
-  assert.equal(demoFixture(team + "qa/")[0].name, "iOS demo path");
+  assert.equal(demoFixture(team + "qa/")[0].name, "Welcome screen");
+  assert.equal(demoFixture(team + "qa/" + issueId + "/").build.checks[0].platform, "Mobile");
 });
 
 test("demo fixtures follow real mobile GET path shapes", () => {

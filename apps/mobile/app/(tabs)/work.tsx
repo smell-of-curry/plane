@@ -97,7 +97,7 @@ export default function Work() {
                     : row.needs_answer
                       ? "Waiting for a lead"
                       : row.pending
-                        ? row.pending + " checks remaining"
+                        ? row.pending + (row.pending === 1 ? " check remaining" : " checks remaining")
                         : "Ready for review"
                 }
                 onPress={() => router.push(issueRoute(row.project_id, row.id, true))}

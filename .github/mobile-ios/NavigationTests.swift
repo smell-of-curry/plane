@@ -342,7 +342,7 @@ final class NavigationTests: XCTestCase {
         visible(find("Try again", type: .button))
         let failed = try fixture("counts")
         find("Try a demo", type: .button).tap()
-        visible(find("Local demo · fictional sample data"))
+        visible(find("Demo · sample data"))
         tab("Projects")
         find("Atlas Mobile").tap()
         visible(find("Mobile review"))
@@ -368,8 +368,11 @@ final class NavigationTests: XCTestCase {
             XCTFail("Demo tabs never appeared. \(app.debugDescription)")
             return
         }
-        visible(find("Local demo · fictional sample data"))
+        visible(find("Demo · sample data"))
         XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Server Updates'")).firstMatch.exists)
+        tab("Your work")
+        visible(find("1 check remaining"))
+        capture("demo-work")
         tab("Projects")
         find("Atlas Mobile").tap()
         belowHeader(find("Find a module"))

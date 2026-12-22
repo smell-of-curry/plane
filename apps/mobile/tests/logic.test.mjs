@@ -25,6 +25,7 @@ import {
   localUrl,
   mentions,
   chronologicalMessages,
+  keyboardOverlap,
   latestOffset,
   nearLatest,
   moduleSummary,
@@ -164,6 +165,15 @@ test("chat reads downwards and keeps the new copy when history pages overlap", (
     chronologicalMessages([{ messages: [{ id: 41 }, latest] }, { messages: [{ id: 40 }, { id: 42, text: "old" }] }]),
     [{ id: 40 }, { id: 41 }, latest]
   );
+});
+test("chat clears the Android keyboard only by the amount still covered", () => {
+  // Observed on Android 9 at 2x. The keyboard begins at 578px, the stable
+  // navigation bar at 1104px and the edge-to-edge window ends at 1200px.
+  assert.equal(keyboardOverlap(1200 / 2, 578 / 2), 311);
+  assert.equal(keyboardOverlap(1104 / 2, 578 / 2), 263);
+  assert.equal(keyboardOverlap(289, 289), 0);
+  assert.equal(keyboardOverlap(250, 289), 0);
+  assert.equal(keyboardOverlap(600, 0), 0);
 });
 test("chat follows measured content through first layout, keyboard changes and growing rows", () => {
   assert.equal(latestOffset(0, 650), null);

@@ -6,11 +6,13 @@
 
 import Ionicons from "@react-native-vector-icons/ionicons";
 import type { ComponentProps, ReactNode } from "react";
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { KeyboardEvent } from "react-native";
 import {
   ActivityIndicator,
   Alert,
   Image,
+  Keyboard,
   Platform,
   Pressable,
   RefreshControl,
@@ -25,7 +27,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { failure } from "./api";
 import type { Person } from "./contracts";
 import { origin } from "./deployment";
-import { localUrl } from "./logic";
+import { keyboardOverlap, localUrl } from "./logic";
 
 const light = {
   background: "#F7F8FA",
@@ -118,6 +120,51 @@ export function usePullRefresh(refresh?: () => Promise<void>) {
   return { refreshing, onRefresh };
 }
 
+// Measure the outside of the padded view, so adding the inset does not
+// change the measurement. The header and demo banner sit outside this view.
+export function useKeyboardSpace(enabled: boolean) {
+  const frame = useRef<View>(null);
+  // Zero means Android already resized the view. Only a hidden keyboard
+  // needs the system navigation inset below the composer.
+  const [inset, setInset] = useState<number | undefined>(() =>
+    enabled && Platform.OS === "ios" ? Keyboard.metrics()?.height : undefined
+  );
+  const measure = useCallback(() => {
+    if (!enabled || Platform.OS !== "android") return;
+    const top = Keyboard.metrics()?.screenY;
+    const view = frame.current;
+    if (top == null) {
+      setInset(undefined);
+      return;
+    }
+    view?.measureInWindow((_, y, _width, height) => {
+      if (frame.current === view && Keyboard.metrics()?.screenY === top) {
+        setInset(keyboardOverlap(y + height, top));
+      }
+    });
+  }, [enabled]);
+  useEffect(() => {
+    if (!enabled) return;
+    const ios = Platform.OS === "ios";
+    const update = (event: KeyboardEvent) => {
+      if (!ios) return measure();
+      Keyboard.scheduleLayoutAnimation(event);
+      setInset(event.endCoordinates.height);
+    };
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", update);
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", (event) => {
+      if (ios) Keyboard.scheduleLayoutAnimation(event);
+      setInset(undefined);
+    });
+    measure();
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [enabled, measure]);
+  return { frame, measure, inset: enabled ? (inset ?? 0) : 0, visible: enabled && inset !== undefined };
+}
+
 export function Screen({
   children,
   refresh,
@@ -131,13 +178,17 @@ export function Screen({
 }) {
   const c = useColors(),
     insets = useSafeAreaInsets(),
-    pull = usePullRefresh(refresh);
+    pull = usePullRefresh(refresh),
+    space = useKeyboardSpace(keyboard && Platform.OS === "android");
   return (
     <View
+      ref={space.frame}
+      onLayout={space.measure}
       style={{
         flex: 1,
         backgroundColor: c.background,
         paddingTop: tab ? insets.top : 0,
+        paddingBottom: space.inset,
         paddingLeft: insets.left,
         paddingRight: insets.right,
       }}

@@ -462,9 +462,7 @@ function SessionGate({ children }: { children: ReactNode }) {
               ]}
             >
               <View style={ui.flex}>
-                <Body strong lines={1}>
-                  Local demo · fictional sample data
-                </Body>
+                <Body strong>Demo · sample data</Body>
               </View>
               <Button small label="Exit demo" onPress={exitDemo} />
             </View>

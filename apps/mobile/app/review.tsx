@@ -115,8 +115,10 @@ function TestPlan({
         <Card pad>
           <Body strong>Review results</Body>
           <Caption>
-            {progress.exceptions ? progress.exceptions + " accepted exceptions. " : ""}Approval applies only to this
-            preview. Release decisions stay separate.
+            {progress.exceptions
+              ? progress.exceptions + (progress.exceptions === 1 ? " accepted exception. " : " accepted exceptions. ")
+              : ""}
+            Approval applies only to this preview. Release decisions stay separate.
           </Caption>
           {progress.resourcePending ? <Caption>Approval needs a successful resource pack build.</Caption> : null}
           <Button
@@ -127,7 +129,11 @@ function TestPlan({
             onPress={() =>
               Alert.alert(
                 "Approve this preview?",
-                build.server + " · " + build.checks.length + " checks · " + progress.exceptions + " exceptions",
+                [
+                  build.server,
+                  build.checks.length + (build.checks.length === 1 ? " check" : " checks"),
+                  progress.exceptions + (progress.exceptions === 1 ? " exception" : " exceptions"),
+                ].join(" · "),
                 [
                   { text: "Cancel", style: "cancel" },
                   { text: "Approve QA", onPress: () => approval.run(build.id) },

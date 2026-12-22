@@ -8,8 +8,8 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
-import { FlatList, Keyboard, Platform, View } from "react-native";
+import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import { FlatList, Keyboard, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { denied, request, teamPost } from "../lib/api";
 import type { ComposerHandle } from "../lib/composer";
@@ -19,7 +19,7 @@ import { teamRoot } from "../lib/deployment";
 import { chronologicalMessages, isId, issueRoute, latestOffset, nearLatest, visibleName } from "../lib/logic";
 import { MessageActions, MessageRow } from "../lib/message";
 import { useAction, useSession } from "../lib/session";
-import { Button, Caption, Empty, Field, IconButton, Load, ui, useColors } from "../lib/ui";
+import { Button, Caption, Empty, Field, IconButton, Load, ui, useColors, useKeyboardSpace } from "../lib/ui";
 
 export default function Chat() {
   const { room, message } = useLocalSearchParams<{ room: string; message?: string }>();
@@ -53,7 +53,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     insets = useSafeAreaInsets(),
     client = useQueryClient();
   const [anchor, setAnchor] = useState(initialMessage);
-  const [keyboardHeight, setKeyboardHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
+  const space = useKeyboardSpace(true);
   const composer = useRef<ComposerHandle>(null);
   const [action, setAction] = useState<{ id: number; form: "menu" | "answer" }>();
   const [menu, setMenu] = useState(false),
@@ -68,23 +68,6 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   const listSize = useRef({ content: 0, viewport: 0 });
   const retries = useRef(0);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  useEffect(() => {
-    const ios = Platform.OS === "ios";
-    // Both stacks end at the window bottom. The native header and the optional
-    // demo banner affect the top only. Android already resizes the window.
-    function move(event: KeyboardEvent, height: number) {
-      if (ios) Keyboard.scheduleLayoutAnimation(event);
-      setKeyboardHeight(height);
-    }
-    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (event) =>
-      move(event, event.endCoordinates.height)
-    );
-    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", (event) => move(event, 0));
-    return () => {
-      show.remove();
-      hide.remove();
-    };
-  }, []);
   useEffect(() => {
     retries.current = 0;
     return () => clearTimeout(retry.current);
@@ -194,13 +177,15 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   if (denied(history.error)) return <Empty title="Conversation unavailable" />;
   return (
     <View
+      ref={space.frame}
+      onLayout={space.measure}
       style={[
         ui.flex,
         {
           backgroundColor: c.surface,
           paddingLeft: insets.left,
           paddingRight: insets.right,
-          paddingBottom: Platform.OS === "ios" ? keyboardHeight : 0,
+          paddingBottom: space.inset,
         },
       ]}
     >
@@ -324,7 +309,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
           ) : null}
         </>
       )}
-      <View style={{ paddingBottom: keyboardHeight > 0 ? 6 : Math.max(6, insets.bottom) }}>
+      <View style={{ paddingBottom: space.visible ? 6 : Math.max(6, insets.bottom) }}>
         <Composer room={room} replies={messages} ref={composer} sent={sent} />
       </View>
     </View>
