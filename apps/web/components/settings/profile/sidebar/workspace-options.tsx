@@ -10,7 +10,7 @@ import { observer } from "mobx-react";
 import { List } from "@makeplane/propel/components/list";
 import { WorkspaceAvatar } from "@makeplane/propel/components/workspace-avatar";
 import { useTranslation } from "@plane/i18n";
-import { getFileURL } from "@plane/utils";
+import { getFileURL, singleWorkspaceSlug } from "@plane/utils";
 // components
 import { SettingsSidebarItem } from "@/components/settings/sidebar/item";
 import { SettingsSidebarSectionHeading } from "@/components/settings/sidebar/section-heading";
@@ -37,22 +37,24 @@ export const ProfileSettingsSidebarWorkspaceOptions = observer(function ProfileS
             isActive={false}
           />
         ))}
-        <div className="mt-1.5">
-          <SettingsSidebarItem
-            as="link"
-            href="/create-workspace/"
-            icon={PlusCircleOutline}
-            label={t("create_workspace")}
-            isActive={false}
-          />
-          <SettingsSidebarItem
-            as="link"
-            href="/invitations/"
-            icon={MailOutline}
-            label={t("workspace_invites")}
-            isActive={false}
-          />
-        </div>
+        {!singleWorkspaceSlug && (
+          <div className="mt-1.5">
+            <SettingsSidebarItem
+              as="link"
+              href="/create-workspace/"
+              icon={PlusCircleOutline}
+              label={t("create_workspace")}
+              isActive={false}
+            />
+            <SettingsSidebarItem
+              as="link"
+              href="/invitations/"
+              icon={MailOutline}
+              label={t("workspace_invites")}
+              isActive={false}
+            />
+          </div>
+        )}
       </List>
     </div>
   );
