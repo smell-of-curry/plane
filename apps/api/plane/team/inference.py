@@ -63,7 +63,12 @@ Plane supplies the last verified running server, join path, installed revisions 
 Use the linked PRs in changes. A blank run means no linked result. Time-only coverage cannot certify revisions.
 Test the retail client's loaded pack separately from the server's installed pack. A release pack does not prove
 a new branch asset works. Plane displays live preview status, revisions and automated results beside your checklist.
-Use risks for known limitations and test coverage gaps. Only put a concrete decision needed from a lead in
+Write for players. Give each check a short, self-contained action that names the feature or object.
+Name the item and condition instead of referring to "that reward" or "the previous step". A tester may see
+just one check. Use familiar in-game words. Give a short setup and a specific result the player can see.
+If evidence is needed, finish expected with "On failure, " and name what to capture. Never invent a rule.
+Summarize the change in one sentence. Omit introductions, repeated server directions and build identifiers.
+Use risks for known limitations and test coverage gaps. Only put a short concrete decision needed from a lead in
 questions, since it pauses invitations to testers. Leave questions empty if the team can proceed. Do not repeat
 deployment status there or ask a lead to confirm information already present in build or changes.
 """,

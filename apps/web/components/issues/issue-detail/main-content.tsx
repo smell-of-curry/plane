@@ -15,6 +15,8 @@ import { useTranslation } from "@plane/i18n";
 import type { TNameDescriptionLoader } from "@plane/types";
 import { EFileAssetType, EIssueServiceType } from "@plane/types";
 // components
+import { ReviewQA } from "@/components/team-qa/issue-widget";
+import { useTeamIssueAccess } from "@/components/team-qa/access";
 import { DescriptionVersionsRoot } from "@/components/core/description-versions";
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { IssueTypeSwitcher } from "@/components/issues/issue-type-switcher";
@@ -60,6 +62,7 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
   const { t } = useTranslation();
   const windowSize = useSize();
   const { data: currentUser } = useUser();
+  const canUseTeam = useTeamIssueAccess(workspaceSlug, projectId);
   const { getUserDetails } = useMember();
   const {
     issue: { getIssueById, getIsFetchingIssueDetails },
@@ -81,6 +84,8 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
   if (!issue || !issue.project_id) return <></>;
 
   const isPeekModeActive = Boolean(peekIssue);
+  const reviewAbove =
+    !!currentUser && canUseTeam && !isArchived && !issue.archived_at && issue.name.trim().toLowerCase() === "review";
 
   // `description_html` only arrives with the work item details, so its absence means they are still
   // loading or failed to load. The editor reads `initialValue` once, so it mounts only once it's here.
@@ -147,6 +152,17 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
           issueOperations={issueOperations}
           disabled={isArchived || !isEditable}
         />
+
+        {reviewAbove && (
+          <ReviewQA
+            key={`${workspaceSlug}:${projectId}:${issueId}:${currentUser.id}`}
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            issueId={issueId}
+            issueServiceType={EIssueServiceType.ISSUES}
+            disabled={!isEditable}
+          />
+        )}
 
         {descriptionState === "loading" ? (
           <Loader className="space-y-2">
@@ -224,6 +240,7 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
       </div>
 
       <IssueDetailWidgets
+        reviewAbove={reviewAbove}
         workspaceSlug={workspaceSlug}
         projectId={projectId}
         issueId={issueId}

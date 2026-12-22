@@ -83,7 +83,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: corepack enable && pnpm install --frozen-lockfile
-      - run: node --test packages/utils/tests/workspace-path.test.mjs apps/web/components/team-nav/*.test.mjs
+      - run: node --test packages/utils/tests/workspace-path.test.mjs apps/web/components/team-nav/*.test.mjs apps/web/components/team-qa/*.test.mjs
       - run: pnpm turbo run build --filter=web^... --filter=live^... --concurrency=2
       - run: |
           echo "export default {}" > "$RUNNER_TEMP/team.mjs"

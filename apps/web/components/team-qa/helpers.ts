@@ -4,11 +4,11 @@
  * See the LICENSE file for details.
  */
 
-import type { Entry, QueueItem, TestCase, TestStatus } from "./types";
+import type { Build, Entry, QueueItem, Review, TestCase, TestStatus } from "./types";
 
 export const stateLabels: Record<TestStatus, string> = {
-  untested: "Untested",
-  claimed: "Claimed",
+  untested: "Not started",
+  claimed: "In progress",
   passed: "Passed",
   failed: "Failed",
   blocked: "Blocked",
@@ -42,6 +42,71 @@ export function queue(items: QueueItem[]) {
 
 export function selectable(status: TestStatus) {
   return status === "untested" || status === "blocked" || status === "retest";
+}
+
+export function canEditChecks(review: Review, build: Build) {
+  return (
+    review.can_test &&
+    review.tracking &&
+    !review.paused &&
+    build.available &&
+    !build.approved_at &&
+    !build.superseded_at
+  );
+}
+
+export function canStart(review: Review, build: Build) {
+  return canEditChecks(review, build) && !build.questions;
+}
+
+export function checkActions(review: Review, build: Build, item: TestCase) {
+  const mine = ownsCheck(item, review.me);
+  const open = canEditChecks(review, build);
+  const closed = !!(build.approved_at || build.superseded_at);
+  return {
+    start: canStart(review, build) && selectable(item.status),
+    record: open && mine,
+    manage: open && review.can_manage,
+    release: review.can_test && !closed && item.status === "claimed" && (mine || review.can_manage),
+    history: review.can_test && closed,
+  };
+}
+
+export function ownsCheck(item: TestCase, me: string) {
+  return item.status === "claimed" && item.tester_id === me;
+}
+
+export function matchesCheck(item: TestCase, state: string, device: string, me: string, available: boolean) {
+  if (device && item.platform !== "Any" && item.platform !== device) return false;
+  if (state === "mine") return ownsCheck(item, me);
+  if (state === "available") return available && selectable(item.status);
+  if (state === "attention") return ["failed", "blocked", "retest"].includes(item.status);
+  if (state === "passed") return item.status === "passed";
+  return true;
+}
+
+export function checkDevices(checks: TestCase[]) {
+  return [...new Set(checks.map((item) => item.platform).filter((device) => device !== "Any"))];
+}
+
+export function testingState(review: Review, build: Build) {
+  if (build.superseded_at) return "past";
+  if (build.approved_at) return "approved";
+  if (review.paused) return "paused";
+  if (!build.available || !review.tracking) return "unavailable";
+  if (build.questions) return "question";
+  if (!build.checks.length) return "empty";
+  if (progress(build.checks).ready) return "complete";
+  if (!review.can_test) return "readonly";
+  if (build.checks.some((row) => ownsCheck(row, review.me))) return "mine";
+  if (build.checks.some((row) => selectable(row.status))) return "ready";
+  return "taken";
+}
+
+/** Only separate an explicit instruction. Preserve the entire original expectation otherwise. */
+export function expectedSteps(text: string) {
+  const split = text.match(/^([\s\S]+?[.!?])\s+(On failure,\s+[\s\S]+)$/i);
+  return split ? { expectation: split[1], evidence: split[2] } : { expectation: text, evidence: "" };
 }
 
 /** The API returns decisions newest first, scoped to the selected build. */
