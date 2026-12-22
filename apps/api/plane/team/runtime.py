@@ -16,6 +16,7 @@ from .access import visible_rooms
 from .inference import Invalid, compact
 from .messages import posted, resolve
 from .models import Job, Message, Request, Room
+from .reply_facts import check_project_reply, in_scope, status_answer
 from .rooms import create_room
 
 MAX_TURNS = 18
@@ -83,16 +84,31 @@ def reply_context(job):
                 while summary.get(key) and len(compact(summary).encode()) > 30000:
                     summary[key].pop()
                     summary["truncated"] = True
+            summary["agent_assignments"] = summary.pop("current_work")
+            if "work" in summary:
+                summary["requester_assignments"] = summary.pop("work")
+            if summary["explicit_project"]:
+                conversation = context["conversation"]
+                context["conversation"] = [
+                    row for row in conversation[:-1] if in_scope(row["text"], summary)
+                ] + conversation[-1:]
             context["shared_project_summary"] = summary
     return context
 
 
 @transaction.atomic
-def reply(job, output):
+def reply(job, output, summary=None):
     text = field(output, "text", 8000)
     room = Room.objects.select_for_update().get(pk=job.message.room_id)
     check(job)
     actor = job.agent.profile.user_id
+    if summary:
+        from .coordination import _overlap
+
+        # The DM can remain open after the sender loses access to one shared project.
+        current = _overlap(room.workspace_id, job.agent, job.message.author_id)
+        if not set(summary["projects"]).issubset(map(str, current)):
+            raise Stale()
     question = (
         Request.objects.select_for_update().filter(message=job.message, recipient_id=actor, resolved_at=None).first()
     )
@@ -388,10 +404,16 @@ def perform(job):
     else:
         raise Invalid()
     check(job)
+    if job.kind == "reply":
+        summary = data.get("shared_project_summary")
+        status = status_answer(job.message.text, summary)
+        if status:
+            return True, reply(job, {"text": status}, summary)
+        answer = inference.decide(job, data, turn)
+        check(job)
+        return True, reply(job, check_project_reply(answer, summary), summary)
     answer = inference.decide(job, data, turn)
     check(job)
-    if job.kind == "reply":
-        return True, reply(job, answer)
     if job.kind == "qa":
         review = Checklist(data=answer)
         if not review.is_valid() or not review.validated_data["checks"]:
