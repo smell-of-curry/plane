@@ -74,6 +74,9 @@ jobs:
           plane/tests/contract/app/test_page_order_by_allowlist_app.py
           plane/tests/contract/app/test_page_duplicate_project_scope_app.py
           plane/tests/contract/app/test_project_design_boards.py
+          plane/tests/contract/api/test_external_id_patch.py
+          plane/tests/contract/api/test_issue_comment_external_id_scope.py
+          plane/tests/contract/app/test_profile_comment_submit_shortcut_app.py
   browser:
     name: Navigation, workflow and live updates
     runs-on: ubuntu-24.04
@@ -89,6 +92,7 @@ jobs:
       - run: pnpm turbo run build --filter=web^... --filter=live^... --concurrency=2
       - run: |
           echo "export default {}" > "$RUNNER_TEMP/team.mjs"
+          pnpm --filter @plane/editor exec vitest run src/extensions/__tests__/enter-key.test.ts
           pnpm --filter web exec vitest run --config "$RUNNER_TEMP/team.mjs" components/team/helpers.test.ts components/team-flow/templates.test.ts
           pnpm --filter live exec vitest run tests/lib/team-events-compression.test.ts tests/controllers/team-events.test.ts tests/services/team-stream.service.test.ts
       - run: pnpm --filter live check:types
