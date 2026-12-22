@@ -41,6 +41,7 @@ type OpenRequestRow = ReturnType<typeof myOpenRequests>[number];
 
 function useTeamSidebarDirectory(index: TeamIndex, query: string, tab: SidebarTab) {
   const needle = query.trim().toLowerCase();
+  const byId = useMemo(() => new Map(index.people.map((person) => [person.id, person] as const)), [index.people]);
   const contacts = useMemo(() => filterPeople(index.people, query, index.me), [index.people, index.me, query]);
   const hiddenFromSidebar = useMemo(() => hiddenSidebarRooms(index.sidebar), [index.sidebar]);
   const rooms = useMemo(() => {
@@ -53,11 +54,11 @@ function useTeamSidebarDirectory(index: TeamIndex, query: string, tab: SidebarTa
           room.unread ||
           hiddenFromSidebar.has(room.id)) &&
         (!needle ||
-          roomDisplayName(room, index.people, index.me).toLowerCase().includes(needle) ||
+          roomDisplayName(room, byId, index.me).toLowerCase().includes(needle) ||
           room.preview.toLowerCase().includes(needle) ||
           (room.kind === "direct" && room.members.some((id) => matching.has(id))))
     );
-  }, [index, needle, contacts, hiddenFromSidebar]);
+  }, [index, needle, contacts, hiddenFromSidebar, byId]);
   const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
   const pins = new Set(index.sidebar?.pins);
   const agents = contacts.filter((person) => person.automated);
@@ -68,22 +69,23 @@ function useTeamSidebarDirectory(index: TeamIndex, query: string, tab: SidebarTa
       .map((room) => [room.members.find((id) => id !== index.me), room] as const)
   );
   const people = contacts.filter((person) => !inChats.has(person.id));
+  const existingProjects = new Set(rooms.filter((room) => room.kind === "project").map((room) => room.project_id));
   const projects = needle
     ? index.projects.filter(
         (project) =>
-          !rooms.some((room) => room.kind === "project" && room.project_id === project.id) &&
-          `${project.identifier} ${project.name}`.toLowerCase().includes(needle)
+          !existingProjects.has(project.id) && `${project.identifier} ${project.name}`.toLowerCase().includes(needle)
       )
     : [];
   const requests = myOpenRequests(index).filter(
     (row) =>
       !needle ||
       row.text.toLowerCase().includes(needle) ||
-      personName(index.people, row.author_id).toLowerCase().includes(needle)
+      personName(byId, row.author_id).toLowerCase().includes(needle)
   );
 
   return {
     agents,
+    byId,
     directByPerson,
     hiddenFromSidebar,
     people,
@@ -97,7 +99,7 @@ function useTeamSidebarDirectory(index: TeamIndex, query: string, tab: SidebarTa
 
 type SidebarRequestButtonProps = {
   row: OpenRequestRow;
-  people: TeamIndex["people"];
+  people: ReadonlyMap<string, TeamPerson>;
   onOpenRequest: (roomId: string, messageId: number) => void;
 };
 
@@ -120,19 +122,17 @@ function SidebarRequestButton(props: SidebarRequestButtonProps) {
 type SidebarConversationRowProps = {
   workspaceSlug: string;
   room: TeamRoom;
+  byId: ReadonlyMap<string, TeamPerson>;
   index: TeamIndex;
   hiddenFromSidebar: Set<string>;
   onSelectRoom: (room: TeamRoom) => void;
 };
 
 function SidebarConversationRow(props: SidebarConversationRowProps) {
-  const { workspaceSlug, room, index, hiddenFromSidebar, onSelectRoom } = props;
-  const name = roomDisplayName(room, index.people, index.me);
+  const { workspaceSlug, room, index, byId, hiddenFromSidebar, onSelectRoom } = props;
+  const name = roomDisplayName(room, byId, index.me);
   const sidebarHidden = hiddenFromSidebar.has(room.id);
-  const other =
-    room.kind === "direct"
-      ? index.people.find((person) => person.id !== index.me && room.members.includes(person.id))
-      : null;
+  const other = room.kind === "direct" ? byId.get(room.members.find((id) => id !== index.me) ?? "") : null;
 
   return (
     <div className={sidebarRow}>
@@ -296,7 +296,7 @@ export function TeamSidebar(props: SidebarProps) {
           <section>
             <h2 className={sidebarHeading}>Requests</h2>
             {directory.requests.map((row) => (
-              <SidebarRequestButton key={row.id} row={row} people={index.people} onOpenRequest={onOpenRequest} />
+              <SidebarRequestButton key={row.id} row={row} people={directory.byId} onOpenRequest={onOpenRequest} />
             ))}
           </section>
         )}
@@ -309,6 +309,7 @@ export function TeamSidebar(props: SidebarProps) {
                 workspaceSlug={workspaceSlug}
                 room={room}
                 index={index}
+                byId={directory.byId}
                 hiddenFromSidebar={directory.hiddenFromSidebar}
                 onSelectRoom={onSelectRoom}
               />

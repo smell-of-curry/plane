@@ -65,9 +65,12 @@ export const shouldResolveDeepLink = (
   failedKey: string | null
 ) => Boolean(!roomId && (user || project) && failedKey !== resolveAttemptKey(user, project));
 
-export const personById = (people: TeamPerson[], id: string) => people.find((person) => person.id === id);
+type PersonLookup = TeamPerson[] | ReadonlyMap<string, TeamPerson>;
 
-export const personName = (people: TeamPerson[], id: string, fallback = "Someone") =>
+export const personById = (people: PersonLookup, id: string) =>
+  Array.isArray(people) ? people.find((person) => person.id === id) : people.get(id);
+
+export const personName = (people: PersonLookup, id: string, fallback = "Someone") =>
   personById(people, id)?.name || fallback;
 
 export const filterPeople = (people: TeamPerson[], query: string, excludeId?: string) => {
@@ -100,7 +103,7 @@ export const roomContextLabel = (room: TeamRoom, projects: TeamProject[] = []) =
 
 export const mentionsMe = (message: TeamMessage, me: string) => !message.deleted && message.mentions.includes(me);
 
-export const roomDisplayName = (room: TeamRoom, people: TeamPerson[], me: string) => {
+export const roomDisplayName = (room: TeamRoom, people: PersonLookup, me: string) => {
   if (room.name) return room.name;
   if (room.kind === "direct") {
     const otherId = room.members.find((id) => id !== me) ?? room.members[0];
