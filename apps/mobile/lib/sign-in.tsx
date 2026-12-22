@@ -89,7 +89,7 @@ export function SignIn({ onSuccess, onDemo }: { onSuccess: (team: Team) => void;
             disabled={!canSubmit}
             onPress={proceed}
           />
-          <Button variant="quiet" label="Try a demo" onPress={onDemo} />
+          <Button variant="quiet" label="Try a demo" disabled={busy} onPress={onDemo} />
           <Caption>Explore a local sample workspace. No account or network changes.</Caption>
           {mode ? (
             <Button

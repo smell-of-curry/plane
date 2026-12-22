@@ -379,14 +379,17 @@ function SessionGate({ children }: { children: ReactNode }) {
   const insets = useSafeAreaInsets();
   const demoQueryClient = useMemo(() => new QueryClient(), []);
   function startDemo() {
+    // A retry started just before this tap must not finish inside the demo.
+    void client.cancelQueries({ queryKey: INDEX, exact: true });
     setDemoMode(true);
     setDemo(true);
   }
   const exitDemo = useCallback(() => {
     setDemoMode(false);
     demoQueryClient.clear();
+    void client.invalidateQueries({ queryKey: INDEX, exact: true, refetchType: "none" });
     setDemo(false);
-  }, [demoQueryClient]);
+  }, [client, demoQueryClient]);
   const demoContext = useMemo(
     () => ({
       team: demoTeam,

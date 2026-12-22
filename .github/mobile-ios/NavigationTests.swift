@@ -347,10 +347,14 @@ final class NavigationTests: XCTestCase {
         find("Atlas Mobile").tap()
         visible(find("Mobile review"))
         XCTAssertEqual(failed, try fixture("counts"))
-        _ = try fixture("reset?signedout")
-        find("Exit demo", type: .button).tap()
-        visible(find("Sign in to Plane"))
-        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        _ = try fixture("reset")
+        let exit = find("Exit demo", type: .button)
+        exit.tap()
+        XCTAssertTrue(exit.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 20))
+        tab("Projects")
+        visible(find("Server Updates"))
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Atlas Mobile'")).firstMatch.exists)
     }
 
     func testDemoSignedOut() throws {
