@@ -49,7 +49,6 @@ export default function Chat() {
 
 function Conversation({ room, initialMessage }: { room: Room; initialMessage: number }) {
   const { team, refresh, refreshTeam, offline, active } = useSession(),
-    router = useRouter(),
     focused = useIsFocused(),
     c = useColors(),
     insets = useSafeAreaInsets(),
@@ -187,7 +186,6 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     void refreshTeam();
   }
   if (denied(history.error)) return <Empty title="Conversation unavailable" />;
-  const peer = room.kind === "direct" ? room.members.find((id) => id !== team.me) : undefined;
   return (
     <KeyboardAvoidingView
       style={[ui.flex, { backgroundColor: c.surface, paddingLeft: insets.left, paddingRight: insets.right }]}
@@ -211,56 +209,18 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
         }}
       />
       {menu ? (
-        <View style={[ui.inset, ui.stack, { backgroundColor: c.background }]}>
-          <Field
-            value={search}
-            onChangeText={setSearch}
-            maxLength={200}
-            returnKeyType="search"
-            placeholder="Search this conversation"
-            onSubmitEditing={() => {
-              following.current = !search.trim();
-              setQuery(search.trim());
-              setAnchor(0);
-              setMenu(false);
-            }}
-          />
-          <View style={ui.wrap}>
-            <Button
-              small
-              label={room.pinned ? "Unpin" : "Pin"}
-              disabled={offline || settings.busy}
-              onPress={() => settings.run({ pinned: !room.pinned })}
-            />
-            <Button
-              small
-              label={room.muted ? "Unmute" : "Mute"}
-              disabled={offline || settings.busy}
-              onPress={() => settings.run({ muted: !room.muted })}
-            />
-            {room.kind === "group" && room.can_manage ? (
-              <Button small label="Group" onPress={() => router.push("/group?room=" + room.id)} />
-            ) : null}
-            {peer ? <Button small label="Profile" onPress={() => router.push("/profile?user=" + peer)} /> : null}
-            {room.project_id ? (
-              <Button
-                small
-                label={room.issue_id ? "Work item" : "Board"}
-                onPress={() =>
-                  router.push(
-                    room.issue_id ? issueRoute(room.project_id!, room.issue_id) : "/board?project=" + room.project_id
-                  )
-                }
-              />
-            ) : null}
-          </View>
-          <Caption lines={2}>
-            {team.people
-              .filter((p) => room.members.includes(p.id))
-              .map((p) => p.name)
-              .join(", ")}
-          </Caption>
-        </View>
+        <ConversationOptions
+          room={room}
+          settings={settings}
+          search={search}
+          setSearch={setSearch}
+          onSearch={(text) => {
+            following.current = !text;
+            setQuery(text);
+            setAnchor(0);
+            setMenu(false);
+          }}
+        />
       ) : null}
       {anchor || query ? <Button label="Back to latest messages" small icon="arrow-down" onPress={newest} /> : null}
       {!history.data ? (
@@ -356,5 +316,71 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
         <Composer room={room} replies={messages} ref={composer} sent={sent} />
       </View>
     </KeyboardAvoidingView>
+  );
+}
+
+function ConversationOptions({
+  room,
+  settings,
+  search,
+  setSearch,
+  onSearch,
+}: {
+  room: Room;
+  settings: { busy: boolean; run: (value: object) => void };
+  search: string;
+  setSearch: (value: string) => void;
+  onSearch: (text: string) => void;
+}) {
+  const { team, offline } = useSession();
+  const c = useColors();
+  const router = useRouter();
+  const peer = room.kind === "direct" ? room.members.find((id) => id !== team.me) : undefined;
+  return (
+    <View style={[ui.inset, ui.stack, { backgroundColor: c.background }]}>
+      <Field
+        value={search}
+        onChangeText={setSearch}
+        maxLength={200}
+        returnKeyType="search"
+        placeholder="Search this conversation"
+        onSubmitEditing={() => onSearch(search.trim())}
+      />
+      <View style={ui.wrap}>
+        <Button
+          small
+          label={room.pinned ? "Unpin" : "Pin"}
+          disabled={offline || settings.busy}
+          onPress={() => settings.run({ pinned: !room.pinned })}
+        />
+        <Button
+          small
+          label={room.muted ? "Unmute" : "Mute"}
+          disabled={offline || settings.busy}
+          onPress={() => settings.run({ muted: !room.muted })}
+        />
+        {room.kind === "group" && room.can_manage ? (
+          <Button small label="Group" onPress={() => router.push("/group?room=" + room.id)} />
+        ) : null}
+        {peer ? <Button small label="Profile" onPress={() => router.push("/profile?user=" + peer)} /> : null}
+        {room.project_id ? (
+          <Button
+            small
+            label={room.issue_id ? "Work item" : "Board"}
+            onPress={() =>
+              router.push(
+                room.issue_id ? issueRoute(room.project_id!, room.issue_id) : "/board?project=" + room.project_id
+              )
+            }
+          />
+        ) : null}
+      </View>
+      <Caption lines={2}>
+        {team.people
+          .filter((p) => room.members.includes(p.id))
+          .map((p) => p.name)
+          .join(", ")}
+      </Caption>
+    </View>
   );
 }
