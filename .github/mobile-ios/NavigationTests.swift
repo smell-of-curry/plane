@@ -9,8 +9,8 @@ final class NavigationTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app.terminate()
-        if name.contains("testDemoSignedOut") {
-            _ = try fixture("reset?signedout")
+        if name.contains("testDemo") {
+            _ = try fixture(name.contains("Unavailable") ? "reset?unavailable" : "reset?signedout")
             app.launch()
             let welcome = app.descendants(matching: .any).matching(
                 NSPredicate(format: "label CONTAINS[c] %@", "Try a demo")
@@ -336,6 +336,21 @@ final class NavigationTests: XCTestCase {
         visible(find("New group message"))
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
         XCTAssertEqual(try fixture("counts")["read:66"], 1)
+    }
+
+    func testDemoWhenPlaneUnavailable() throws {
+        visible(find("Try again", type: .button))
+        let failed = try fixture("counts")
+        find("Try a demo", type: .button).tap()
+        visible(find("Local demo · fictional sample data"))
+        tab("Projects")
+        find("Atlas Mobile").tap()
+        visible(find("Mobile review"))
+        XCTAssertEqual(failed, try fixture("counts"))
+        _ = try fixture("reset?signedout")
+        find("Exit demo", type: .button).tap()
+        visible(find("Sign in to Plane"))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
     }
 
     func testDemoSignedOut() throws {

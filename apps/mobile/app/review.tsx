@@ -232,12 +232,7 @@ function TestingStatus({
 }
 
 function LeadDecision({ build, manage, issue, mine }: { build: Build; manage: boolean; issue: string; mine: boolean }) {
-  const { offline } = useSession();
-  const [answer, setAnswer] = useState("");
   const [shown, setShown] = useState(false);
-  const submit = useAction<string>((text) =>
-    teamPost("qa/" + issue + "/", { action: "clarify", build_id: build.id, answer: text })
-  );
   if (!build.questions) {
     const decision = latestAnswer(build.records);
     if (!decision) return null;
@@ -251,7 +246,7 @@ function LeadDecision({ build, manage, issue, mine }: { build: Build; manage: bo
       </Card>
     );
   }
-  const current = build.available && !build.superseded_at && !build.approved_at;
+  const canAnswer = manage && build.available && !build.superseded_at && !build.approved_at;
   const when = build.lead_asked_at && relativeDate(build.lead_asked_at);
   return (
     <Card pad>
@@ -263,33 +258,43 @@ function LeadDecision({ build, manage, issue, mine }: { build: Build; manage: bo
           : "You can read the steps now. A lead needs to answer before testing starts."}
       </Caption>
       <Button
-        label={shown ? "Hide question" : manage && current ? "Review and answer" : "View the question"}
+        label={shown ? "Hide question" : canAnswer ? "Review and answer" : "View the question"}
         small
         onPress={() => setShown(!shown)}
       />
       {shown ? <Body>{build.questions}</Body> : null}
-      {shown && current && manage ? (
-        <>
-          <Field
-            label="Answer for testers"
-            multiline
-            maxLength={2000}
-            value={answer}
-            onChangeText={setAnswer}
-            editable={!submit.busy}
-            placeholder="What should the team expect on this build?"
-          />
-          <Caption>Saving this answer opens the checks to testers. Eligible testers may be notified.</Caption>
-          <Button
-            label="Save answer"
-            variant="primary"
-            busy={submit.busy}
-            disabled={offline || !answer.trim()}
-            onPress={() => submit.run(answer.trim())}
-          />
-        </>
-      ) : null}
+      {canAnswer ? <LeadAnswerForm issue={issue} buildId={build.id} shown={shown} /> : null}
     </Card>
+  );
+}
+
+function LeadAnswerForm({ issue, buildId, shown }: { issue: string; buildId: string; shown: boolean }) {
+  const { offline } = useSession();
+  const [answer, setAnswer] = useState("");
+  const submit = useAction<string>((text) =>
+    teamPost("qa/" + issue + "/", { action: "clarify", build_id: buildId, answer: text })
+  );
+  if (!shown) return null;
+  return (
+    <>
+      <Field
+        label="Answer for testers"
+        multiline
+        maxLength={2000}
+        value={answer}
+        onChangeText={setAnswer}
+        editable={!submit.busy}
+        placeholder="What should the team expect on this build?"
+      />
+      <Caption>Saving this answer opens the checks to testers. Eligible testers may be notified.</Caption>
+      <Button
+        label="Save answer"
+        variant="primary"
+        busy={submit.busy}
+        disabled={offline || !answer.trim()}
+        onPress={() => submit.run(answer.trim())}
+      />
+    </>
   );
 }
 

@@ -378,6 +378,10 @@ function SessionGate({ children }: { children: ReactNode }) {
   const [demo, setDemo] = useState(false);
   const insets = useSafeAreaInsets();
   const demoQueryClient = useMemo(() => new QueryClient(), []);
+  function startDemo() {
+    setDemoMode(true);
+    setDemo(true);
+  }
   const exitDemo = useCallback(() => {
     setDemoMode(false);
     demoQueryClient.clear();
@@ -470,16 +474,15 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (closing || team === undefined)
     return (
       <View style={{ flex: 1, justifyContent: "center", backgroundColor: c.background }}>
-        <Load error={error} retry={() => void refetch()} />
+        <Load error={error} retry={() => void refetch()}>
+          {!closing && <Button variant="quiet" label="Try a demo" onPress={startDemo} />}
+        </Load>
       </View>
     );
   if (!team)
     return (
       <SignIn
-        onDemo={() => {
-          setDemoMode(true);
-          setDemo(true);
-        }}
+        onDemo={startDemo}
         onSuccess={(value) => {
           client.setQueryData(INDEX, value);
         }}

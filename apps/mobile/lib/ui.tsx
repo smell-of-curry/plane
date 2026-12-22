@@ -425,14 +425,19 @@ export function Empty({
     </View>
   );
 }
-export function Load({ error, retry }: { error: unknown; retry: () => void }) {
+export function Load({ error, retry, children }: { error: unknown; retry: () => void; children?: ReactNode }) {
   const c = useColors();
   if (error)
     return (
       <Empty
         icon="cloud-offline-outline"
         title={failure(error)}
-        action={<Button label="Try again" onPress={retry} />}
+        action={
+          <>
+            <Button label="Try again" onPress={retry} />
+            {children}
+          </>
+        }
       />
     );
   return (

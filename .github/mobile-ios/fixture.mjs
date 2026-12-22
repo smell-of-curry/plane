@@ -87,6 +87,7 @@ const prefix = "/api/workspaces/example/";
 let keyboardTop = 0;
 let confirmSend;
 let signedOut = false;
+let unavailable = false;
 const streams = new Set();
 const counts = {};
 const server = createServer(async (req, res) => {
@@ -131,6 +132,7 @@ const server = createServer(async (req, res) => {
     group.unread = 0;
     item.name = "Check the preview";
     signedOut = url.searchParams.has("signedout");
+    unavailable = url.searchParams.has("unavailable");
     for (const key of Object.keys(counts)) delete counts[key];
     return send({});
   }
@@ -160,6 +162,7 @@ const server = createServer(async (req, res) => {
   counts[key] = (counts[key] || 0) + 1;
   if (path === "/auth/get-csrf-token/") return send({ csrf_token: "demo" });
   if (path === "team/index/") {
+    if (unavailable) return send({}, 503);
     if (signedOut) return send({ detail: "Authentication credentials were not provided." }, 401);
     return send(team);
   }
