@@ -120,7 +120,7 @@ function TestPlan({
           </Caption>
           {progress.resourcePending ? <Caption>Approval needs a successful resource pack build.</Caption> : null}
           <Button
-            label="Approve QA"
+            label="Approve testing"
             variant="primary"
             busy={approval.busy}
             disabled={offline || !progress.canApprove}
@@ -277,9 +277,9 @@ function LeadDecision({ build, manage, issue, mine }: { build: Build; manage: bo
             editable={!submit.busy}
             placeholder="What should the team expect on this build?"
           />
-          <Caption>Recording an answer opens new claims and lets the QA team receive invitations.</Caption>
+          <Caption>Saving this answer opens the checks to testers. Eligible testers may be notified.</Caption>
           <Button
-            label="Record answer"
+            label="Save answer"
             variant="primary"
             busy={submit.busy}
             disabled={offline || !answer.trim()}

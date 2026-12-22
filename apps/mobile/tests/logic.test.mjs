@@ -109,6 +109,22 @@ test("browse links open the resolver screen for configured and short paths", () 
   ])
     assert.equal(route(path), "/");
 });
+test("QA links go straight to the checklist without encoding a decision", () => {
+  const reviewTarget = "/review?project=" + project + "&issue=" + issue;
+  const notice = { slug: "team", project_id: project, issue_id: issue, kind: "qa" };
+  assert.equal(pushRoute(notice, "team"), reviewTarget);
+  assert.equal(pushRoute(notice, "other"), null);
+  assert.equal(pushRoute({ ...notice, issue_id: "bad" }, "team"), null);
+  assert.equal(pushRoute({ ...notice, kind: "assignment" }, "team"), issueRoute(project, issue));
+  assert.equal(route("/team/projects/" + project + "/issues/" + issue + "/#qa"), reviewTarget);
+  for (const path of ["/team/browse/ABC-7/", "/browse/ABC-7/"]) {
+    assert.equal(route(path + "#qa"), "/browse?item=ABC-7&view=qa");
+    assert.equal(route(path + "?action=approve#qa"), "/browse?item=ABC-7&view=qa");
+    assert.equal(route(path + "#other"), "/browse?item=ABC-7");
+  }
+  assert.equal(route("/other/browse/ABC-7/#qa"), "/");
+  assert.equal(issueRoute("bad", issue, true), "/projects");
+});
 test("other workspaces and embedded credentials cannot redirect", () => {
   for (const path of [
     "https://other.example.com/team/people/" + room,

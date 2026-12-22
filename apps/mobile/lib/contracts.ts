@@ -159,7 +159,14 @@ export type Flow = {
   can_control: boolean;
   can_edit: boolean;
 };
-export type ReviewSummary = { id: string; project_id: string; name: string; available: boolean; pending: number };
+export type ReviewSummary = {
+  id: string;
+  project_id: string;
+  name: string;
+  available: boolean;
+  pending: number;
+  needs_answer?: boolean;
+};
 export type Release = {
   id: string;
   version: string;

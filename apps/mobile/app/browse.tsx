@@ -13,7 +13,7 @@ import { useRead, useSession } from "../lib/session";
 import { Empty, Load } from "../lib/ui";
 
 export default function Browse() {
-  const { item } = useLocalSearchParams<{ item?: string }>();
+  const { item, view } = useLocalSearchParams<{ item?: string; view?: string }>();
   const router = useRouter();
   const { refresh } = useSession();
   const ref = typeof item === "string" ? parseWorkItemRef(item) : null;
@@ -21,10 +21,8 @@ export default function Browse() {
   const { data, error } = useRead<Issue>(path, !!ref);
   useEffect(() => {
     if (!data?.id || !data?.project_id) return;
-    const target = issueRoute(data.project_id, data.id);
-    if (target.startsWith("/item?")) router.replace(target);
-    else router.replace("/projects");
-  }, [data, router]);
+    router.replace(issueRoute(data.project_id, data.id, view === "qa"));
+  }, [data, router, view]);
   if (!ref) return <Empty title="Work item unavailable" hint="This link is not valid for this workspace." />;
   if (!data) return <Load error={error} retry={refresh} />;
   return <Load error={undefined} retry={refresh} />;

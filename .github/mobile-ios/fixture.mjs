@@ -59,6 +59,7 @@ const review = {
   project_id: project,
   available: true,
   pending: 2,
+  needs_answer: true,
   identifier: "DEMO-18",
 };
 const pendingCheck = { players: 1, status: "untested", tester_id: null, tester: null, bug: null };
@@ -109,6 +110,18 @@ const server = createServer(async (req, res) => {
     confirmSend?.();
     confirmSend = undefined;
     keyboardTop = 0;
+    team.alerts = url.searchParams.has("notice")
+      ? [
+          {
+            id: uuid(25),
+            text: "Arcade needs a decision",
+            project_id: project,
+            issue_id: review.id,
+            kind: "qa",
+            created_at: date,
+          },
+        ]
+      : [];
     thread.length = 2;
     direct.id = url.searchParams.has("delayed") ? uuid(14) : room;
     for (const entry of thread) entry.room_id = direct.id;
@@ -153,8 +166,8 @@ const server = createServer(async (req, res) => {
       enabled: true,
       name: review.name,
       issue_id: review.id,
-      can_test: false,
-      can_manage: false,
+      can_test: true,
+      can_manage: true,
       can_release: false,
       history: [],
       build: {

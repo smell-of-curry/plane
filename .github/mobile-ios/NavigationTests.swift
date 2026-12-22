@@ -10,7 +10,8 @@ final class NavigationTests: XCTestCase {
         continueAfterFailure = false
         app.terminate()
         // Relaunch preserves Keychain drafts. Exercise pending sends in their own room.
-        _ = try fixture(name.contains("testSendingWhileChangingScreens") ? "reset?delayed" : "reset")
+        let reset = name.contains("testQANotification") ? "reset?notice" : "reset"
+        _ = try fixture(name.contains("testSendingWhileChangingScreens") ? "reset?delayed" : reset)
         app.launch()
         guard app.tabBars.firstMatch.waitForExistence(timeout: 40) else {
             capture("missing-tabs")
@@ -92,6 +93,16 @@ final class NavigationTests: XCTestCase {
         visible(find("Revised preview"))
         XCTAssertEqual(heading.frame.minY, original, accuracy: 2)
         capture("your-work")
+    }
+
+    func testQANotification() throws {
+        tab("Your work")
+        find("Arcade needs a decision").tap()
+        belowHeader(find("Waiting for a lead"))
+        visible(find("What to test"))
+        find("Review and answer", type: .button).tap()
+        visible(find("Which rewards are available?"))
+        XCTAssertFalse(try fixture("counts").keys.contains { $0.hasPrefix("POST team/qa/") })
     }
 
     func testReviewChecklist() throws {

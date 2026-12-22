@@ -29,8 +29,10 @@ const messageParam = (id: unknown) => {
 export function roomRoute(id: string, message?: number | string | null) {
   return isId(id) ? "/chat?room=" + id + messageParam(message) : "/people";
 }
-export function issueRoute(project: string, issue: string) {
-  return isId(project) && isId(issue) ? "/item?project=" + project + "&issue=" + issue : "/projects";
+export function issueRoute(project: string, issue: string, openChecks = false) {
+  if (!isId(project) || !isId(issue)) return "/projects";
+  const screen = openChecks ? "/review" : "/item";
+  return screen + "?project=" + project + "&issue=" + issue;
 }
 /** Project identifier and numeric sequence, matching browse URLs and the work-items lookup route. */
 export function parseWorkItemRef(segment: string): string | null {
@@ -38,19 +40,20 @@ export function parseWorkItemRef(segment: string): string | null {
   const match = /^([^-]+)-(\d+)$/.exec(token);
   return match ? match[1] + "-" + match[2] : null;
 }
-export function browseRoute(workItem: string) {
+export function browseRoute(workItem: string, openChecks = false) {
   const ref = parseWorkItemRef(workItem);
-  return ref ? "/browse?item=" + encodeURIComponent(ref) : "/";
+  return ref ? "/browse?item=" + encodeURIComponent(ref) + (openChecks ? "&view=qa" : "") : "/";
 }
 export function pushRoute(data: Record<string, unknown>, slug: string): string | null {
   if (data.slug !== slug) return null;
   if (isId(data.room_id)) return roomRoute(data.room_id, Number(data.message_id));
-  if (isId(data.project_id) && isId(data.issue_id)) return issueRoute(data.project_id, data.issue_id);
+  if (isId(data.project_id) && isId(data.issue_id))
+    return issueRoute(data.project_id, data.issue_id, data.kind === "qa");
   return null;
 }
 
 function workspaceWebPath(parts: string[], url: URL): string | null {
-  if (parts[0] === "browse" && parts[1]) return browseRoute(parts[1]);
+  if (parts[0] === "browse" && parts[1]) return browseRoute(parts[1], url.hash === "#qa");
   if (parts[0] === "people") {
     if (isId(parts[1])) return roomRoute(parts[1], url.searchParams.get("message"));
     const user = url.searchParams.get("user");
@@ -60,7 +63,7 @@ function workspaceWebPath(parts: string[], url: URL): string | null {
     return "/people";
   }
   if (parts[0] === "projects" && isId(parts[1])) {
-    if (parts[2] === "issues" && isId(parts[3])) return issueRoute(parts[1], parts[3]);
+    if (parts[2] === "issues" && isId(parts[3])) return issueRoute(parts[1], parts[3], url.hash === "#qa");
     if (parts[2] === "issues") return "/board?project=" + parts[1];
     if (parts[2] === "modules" && isId(parts[3])) return "/board?project=" + parts[1] + "&module=" + parts[3];
     return "/project?project=" + parts[1];
