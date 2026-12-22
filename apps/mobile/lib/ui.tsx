@@ -5,7 +5,7 @@
  */
 
 import Ionicons from "@react-native-vector-icons/ionicons";
-import type { ComponentProps, ReactNode } from "react";
+import type { ComponentProps, ComponentRef, ReactNode } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { KeyboardEvent } from "react-native";
 import {
@@ -123,7 +123,7 @@ export function usePullRefresh(refresh?: () => Promise<void>) {
 // Measure the outside of the padded view, so adding the inset does not
 // change the measurement. The header and demo banner sit outside this view.
 export function useKeyboardSpace(enabled: boolean) {
-  const frame = useRef<View>(null);
+  const frame = useRef<ComponentRef<typeof View>>(null);
   // Zero means Android already resized the view. Only a hidden keyboard
   // needs the system navigation inset below the composer.
   const [inset, setInset] = useState<number | undefined>(() =>
