@@ -68,6 +68,12 @@ export const HelpMenuRoot = observer(function HelpMenuRoot() {
             onClick={() => window.open("https://go.plane.so/p-docs", "_blank")}
           />
           <MenuItem
+            label="Mobile apps"
+            onClick={() => {
+              window.location.href = `/${window.location.pathname.split("/")[1]}/mobile-apps`;
+            }}
+          />
+          <MenuItem
             icon={<Icon icon={UserAltOutline} tint="secondary" />}
             label={t("contact_sales")}
             onClick={() => window.open(TALK_TO_SALES_URL, "_blank", "noopener,noreferrer")}
