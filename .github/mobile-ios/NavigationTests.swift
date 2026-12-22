@@ -12,7 +12,7 @@ final class NavigationTests: XCTestCase {
         // Relaunch preserves Keychain drafts. Exercise pending sends in their own room.
         _ = try fixture(name.contains("testSendingWhileChangingScreens") ? "reset?delayed" : "reset")
         app.launch()
-        guard app.tabBars.firstMatch.waitForExistence(timeout: 15) else {
+        guard app.tabBars.firstMatch.waitForExistence(timeout: 40) else {
             capture("missing-tabs")
             XCTFail("App state \(app.state.rawValue). Tabs never appeared. \(app.debugDescription)")
             return
@@ -163,6 +163,7 @@ final class NavigationTests: XCTestCase {
         visible(sent)
         XCTAssertGreaterThan(sent.frame.minY, second.frame.maxY)
         XCTAssertLessThan(sent.frame.maxY, input.frame.minY)
+        capture("chat-sent")
         waitForKeyboard(visible: true)
         find("Conversation options").tap()
         let search = find("Search this conversation")
@@ -206,6 +207,36 @@ final class NavigationTests: XCTestCase {
         find("Send message").tap()
         visible(find("Next draft", type: .staticText))
         XCTAssertEqual(try fixture("counts").filter { $0.key.hasPrefix("POST ") && $0.key.hasSuffix("/messages/") }.values.reduce(0,+), 2)
+    }
+
+    func testMultilineMessageWithHistory() throws {
+        tab("People")
+        find("Release room").tap()
+        let latest = find("Progress report 45")
+        visible(latest)
+        let input = find("Message", type: .textView)
+        let singleLine = input.frame.height
+        input.tap()
+        guard waitForKeyboard(visible: true) != nil else { return }
+        input.typeText("Ready for review\nI checked the layout\nand the keyboard.")
+        guard let keyboard = waitForKeyboard(visible: true) else { return }
+        let gap = keyboard.minY - input.frame.maxY
+        record("Multiline keyboard gap \(gap), input \(input.frame), keyboard \(keyboard)")
+        capture("long-chat")
+        XCTAssertGreaterThan(input.frame.height, singleLine)
+        XCTAssertTrue((-2...20).contains(gap))
+        visible(latest)
+        XCTAssertLessThanOrEqual(latest.frame.maxY, input.frame.minY)
+        find("Send message").tap()
+        let sent = find("Ready for review", type: .staticText)
+        visible(sent)
+        waitForKeyboard(visible: true)
+        XCTAssertLessThanOrEqual(sent.frame.maxY, input.frame.minY)
+        XCTAssertGreaterThanOrEqual(sent.frame.minY, app.navigationBars.firstMatch.frame.maxY)
+        find("Conversation options").tap()
+        waitForKeyboard(visible: false)
+        belowHeader(find("Search this conversation"))
+        visible(sent)
     }
 
     func testReadingEarlierHistory() throws {

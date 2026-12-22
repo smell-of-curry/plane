@@ -19,8 +19,8 @@ permissions:
 jobs:
   simulator:
     name: iPhone navigation and messaging
-    runs-on: macos-26
-    timeout-minutes: 45
+    runs-on: macos-26-intel
+    timeout-minutes: 85
     env:
       EXPO_NO_TELEMETRY: 1
       CI: 1
@@ -34,7 +34,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
       - name: Prepare iOS simulator
-        timeout-minutes: 9
+        timeout-minutes: 21
         run: |
           # Use the Xcode Simulator that supports per-device software keyboard preferences.
           export DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer
@@ -89,9 +89,9 @@ jobs:
           fi
           xcodebuild test "${options[@]}" -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
             -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
-            -test-timeouts-enabled YES -default-test-execution-time-allowance 150 \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
             -resultBundlePath "$RUNNER_TEMP/Mobile.xcresult" 2>&1 | \
-            awk '/^Test |^Testing |^Build |^SwiftCompile .*NavigationTests|error:|^\*\*|^Keyboard gap|^Tab requests|^    t =/ {print substr($0, 1, 360); fflush()}'
+            awk '/^Test |^Testing |^Build |^SwiftCompile .*NavigationTests|error:|^\*\*|^Keyboard gap|^Multiline keyboard gap|^Expected keyboard|^Tab requests|^    t =/ {print substr($0, 1, 360); fflush()}'
       - name: Export simulator evidence
         id: export
         if: always()
