@@ -18,31 +18,13 @@ import { Button, Caption, IconButton, ui, useColors } from "./ui";
 
 export type ComposerHandle = { reply: (id: number) => void };
 
-export function Composer({
-  room,
-  replies,
-  ref,
-  sent,
-}: {
-  room: Room;
-  replies: Message[];
-  ref: Ref<ComposerHandle>;
-  sent: (message: Message) => void;
-}) {
-  const c = useColors(),
-    { team, offline } = useSession();
+function useRoomDraft(me: string, roomId: string) {
   const [draft, setDraft] = useState<LocalDraft>();
-  const [problem, setProblem] = useState("");
   const [saving, setSaving] = useState("");
-  const [options, setOptions] = useState(false);
-  const lastTyped = useRef(0);
   const latest = useRef<LocalDraft | undefined>(undefined);
   const pending = useRef<LocalDraft | undefined>(undefined);
   const field = useRef<ComponentRef<typeof TextInput>>(null);
   const pendingReply = useRef<number | undefined>(undefined);
-  const contacts = team.people.filter((p) => p.id !== team.me && room.members.includes(p.id));
-  const typing = contacts.filter((p) => room.typing.includes(p.id)).map((p) => p.name);
-  const active = contacts.filter((p) => room.working.includes(p.id)).map((p) => p.name);
   const current = useRef(sessionGeneration());
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flush = useCallback(() => {
@@ -50,10 +32,10 @@ export function Composer({
     if (!pending.current || current.current !== sessionGeneration()) return;
     const unsaved = pending.current;
     pending.current = undefined;
-    void saveDraft(team.me, room.id, unsaved)
+    void saveDraft(me, roomId, unsaved)
       .then(() => setSaving(""))
       .catch(() => setSaving("Couldn’t save this draft on your phone."));
-  }, [team.me, room.id]);
+  }, [me, roomId]);
   const replace = useCallback(
     (next: LocalDraft, immediate = false) => {
       latest.current = next;
@@ -80,7 +62,7 @@ export function Composer({
         requestAnimationFrame(() => field.current?.focus());
       } else setDraft(restored);
     }
-    void loadDraft(team.me, room.id).then(restore, () => {
+    void loadDraft(me, roomId).then(restore, () => {
       if (!mounted) return;
       restore();
       setSaving("An earlier draft could not be restored.");
@@ -91,7 +73,30 @@ export function Composer({
       flush();
       latest.current = undefined;
     };
-  }, [team.me, room.id, flush, replace]);
+  }, [me, roomId, flush, replace]);
+  return { draft, saving, latest, field, pendingReply, current, flush, replace };
+}
+
+export function Composer({
+  room,
+  replies,
+  ref,
+  sent,
+}: {
+  room: Room;
+  replies: Message[];
+  ref: Ref<ComposerHandle>;
+  sent: (message: Message) => void;
+}) {
+  const c = useColors(),
+    { team, offline } = useSession();
+  const { draft, saving, latest, field, pendingReply, current, flush, replace } = useRoomDraft(team.me, room.id);
+  const [problem, setProblem] = useState("");
+  const [options, setOptions] = useState(false);
+  const lastTyped = useRef(0);
+  const contacts = team.people.filter((p) => p.id !== team.me && room.members.includes(p.id));
+  const typing = contacts.filter((p) => room.typing.includes(p.id)).map((p) => p.name);
+  const active = contacts.filter((p) => room.working.includes(p.id)).map((p) => p.name);
   const send = useAction(
     async () => {
       const snapshot = latest.current;
@@ -130,7 +135,7 @@ export function Composer({
       setProblem("");
       replace(next);
     },
-    [replace, problem]
+    [latest, replace, problem]
   );
   useImperativeHandle(
     ref,
@@ -144,7 +149,7 @@ export function Composer({
         field.current?.focus();
       },
     }),
-    [update]
+    [field, latest, pendingReply, update]
   );
   if (!draft) return <Caption>Opening drafts…</Caption>;
   const parent = replies.find((m) => m.id === draft.parent_id);

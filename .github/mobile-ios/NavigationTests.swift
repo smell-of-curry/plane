@@ -11,7 +11,11 @@ final class NavigationTests: XCTestCase {
         app.terminate()
         _ = try fixture("reset")
         app.launch()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), app.debugDescription)
+        guard app.tabBars.firstMatch.waitForExistence(timeout: 15) else {
+            capture("missing-tabs")
+            XCTFail("App state \(app.state.rawValue). Tabs never appeared. \(app.debugDescription)")
+            return
+        }
     }
 
     func fixture(_ path: String) throws -> [String: Int] {
@@ -20,7 +24,7 @@ final class NavigationTests: XCTestCase {
     }
 
     func capture(_ name: String) {
-        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        let image = XCTAttachment(data: XCUIScreen.main.screenshot().pngRepresentation, uniformTypeIdentifier: "public.png")
         image.name = name
         image.lifetime = .keepAlways
         add(image)

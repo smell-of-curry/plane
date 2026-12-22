@@ -99,7 +99,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   const messages = useMemo(() => chronologicalMessages(history.data?.pages || []), [history.data]);
   const byId = useMemo(() => new Map(messages.map((m) => [m.id, m])), [messages]);
   const selected = action && byId.get(action.id);
-  const latest = messages.at(-1)?.id || 0;
+  const latest = messages[messages.length - 1]?.id || 0;
   const settings = useAction<object>(
     async (value) => {
       await teamPost(path, value);
@@ -108,7 +108,7 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     { refresh: false }
   );
   const onViewable = useRef(({ viewableItems }: { viewableItems: readonly { item: Message }[] }) =>
-    setLastVisible(viewableItems.at(-1)?.item.id ?? 0)
+    setLastVisible(viewableItems[viewableItems.length - 1]?.item.id ?? 0)
   );
   const config = useRef({ itemVisiblePercentThreshold: 1, minimumViewTime: 350 });
   const reading = focused && active && !offline && !anchor && !query && !!latest && lastVisible === latest;

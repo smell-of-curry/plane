@@ -274,10 +274,9 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
   useEffect(() => {
     void Notifications.setBadgeCountAsync(unread).catch(() => undefined);
   }, [unread]);
-  const allowed = team.rooms
-    .map((room) => room.id)
-    .toSorted()
-    .join(",");
+  const roomIds = team.rooms.map((room) => room.id);
+  roomIds.sort();
+  const allowed = roomIds.join(",");
   useEffect(() => {
     void forgetDrafts(team.me, allowed.split(",")).catch(() =>
       Alert.alert("Couldn’t clean old drafts", "Check storage access on this phone.")

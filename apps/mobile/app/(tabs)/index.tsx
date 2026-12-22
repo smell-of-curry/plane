@@ -46,7 +46,8 @@ export default function Home() {
       if (acknowledged.current === post.id) acknowledged.current = undefined;
     });
   }, [focused, active, data, offline]);
-  const unread = team.rooms.filter((room) => room.unread > 0 && !room.muted).toSorted(compareRooms);
+  const unread = team.rooms.filter((room) => room.unread > 0 && !room.muted);
+  unread.sort(compareRooms);
   const attention = team.requests.length + (team.alerts?.length || 0);
   const posts = data?.posts.filter((p) => team.projects.some((entry) => entry.id === p.project_id));
   return (

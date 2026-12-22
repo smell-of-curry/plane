@@ -19,7 +19,7 @@ permissions:
 jobs:
   simulator:
     name: iPhone navigation and messaging
-    runs-on: macos-26-intel
+    runs-on: xcode-27
     timeout-minutes: 45
     env:
       EXPO_NO_TELEMETRY: 1
@@ -34,6 +34,7 @@ jobs:
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
       - name: Prepare iOS simulator
+        timeout-minutes: 6
         run: |
           if [[ -d /Applications/Xcode_27.1.app ]]; then
             sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
@@ -48,7 +49,7 @@ jobs:
           echo "UDID=$udid" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl boot "$udid"
-          open -a Simulator --args -CurrentDeviceUDID "$udid"
+          open "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl list devices booted
       - name: Prebuild isolated simulator app
@@ -78,7 +79,11 @@ jobs:
           trap 'kill "$server" || true' EXIT
           echo 'export FORCE_BUNDLING=1' >> ios/.xcode.env.local
           set -o pipefail
-          xcodebuild test -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
+          options=()
+          if xcodebuild -help 2>&1 | grep 'collect-test-diagnostics ' >/dev/null; then
+            options+=(-collect-test-diagnostics never)
+          fi
+          xcodebuild test "${options[@]}" -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
             -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 150 \
             -resultBundlePath "$RUNNER_TEMP/Mobile.xcresult" 2>&1 | \
@@ -87,9 +92,25 @@ jobs:
         if: always()
         run: |
           test ! -e "$RUNNER_TEMP/requests.log" || cat "$RUNNER_TEMP/requests.log"
+          if [[ -n "$UDID" && -f "$RUNNER_TEMP/requests.log" ]]; then
+            xcrun simctl spawn "$UDID" log show --last 20m --style compact \
+              --predicate 'process == "PlaneWorkspace" && (eventMessage CONTAINS[c] "TypeError" OR eventMessage CONTAINS[c] "Unhandled JS Exception" OR eventMessage CONTAINS[c] "Fatal error")' \
+              | grep -viE 'https?:|token|secret|keychain|credentials' | tail -10 | cut -c1-260 || true
+          fi
           if [[ -d "$RUNNER_TEMP/Mobile.xcresult" ]]; then
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Mobile.xcresult" > "$RUNNER_TEMP/summary.json"
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Mobile.xcresult" --output-path "$RUNNER_TEMP/screen-captures"
+            node <<'JS'
+          const fs = require("node:fs");
+          const captures = process.env.RUNNER_TEMP + "/screen-captures/";
+          const manifest = JSON.parse(fs.readFileSync(captures + "manifest.json"));
+          for (const test of manifest) {
+            for (const a of test.attachments) {
+              if (/^measurement/.test(a.suggestedHumanReadableName) && /^[a-fA-F\d-]+\.txt$/.test(a.exportedFileName))
+                console.log(fs.readFileSync(captures + a.exportedFileName, "utf8").slice(0, 1500));
+            }
+          }
+          JS
           fi
       - uses: actions/upload-artifact@v6
         if: always()
@@ -99,6 +120,5 @@ jobs:
           path: |
             ${{ runner.temp }}/screen-captures/*.png
             ${{ runner.temp }}/screen-captures/manifest.json
-            ${{ runner.temp }}/screen-captures/*measurement*.txt
             ${{ runner.temp }}/summary.json
             ${{ runner.temp }}/requests.log

@@ -140,7 +140,9 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
     chats: Row[] = [],
     directory: Row[] = [],
     projects: Row[] = [];
-  for (const room of [...team.rooms].toSorted(compareRooms)) {
+  const orderedRooms = [...team.rooms];
+  orderedRooms.sort(compareRooms);
+  for (const room of orderedRooms) {
     const peer = room.kind === "direct" ? room.members.find((id) => id !== team.me) : undefined;
     if (peer) direct.set(peer, room);
     if (mode === "directory") continue;
@@ -168,7 +170,8 @@ export function peopleEntries(team: Team, query: string, mode: "all" | "chats" |
   function section(title: string, items: Row[]) {
     if (!items.length) return;
     rows.push({ kind: "heading", title });
-    for (const item of items.toSorted((a, b) => rank(a.id) - rank(b.id))) rows.push(item.entry);
+    items.sort((a, b) => rank(a.id) - rank(b.id));
+    for (const item of items) rows.push(item.entry);
   }
   section("Pinned", pinned);
   section("Conversations", chats);
@@ -213,7 +216,9 @@ export function finishSend(draft: LocalDraft, confirmed: boolean): LocalDraft {
 export function chronologicalMessages(pages: { messages: Message[] }[]) {
   const unique = new Map<number, Message>();
   for (const page of pages) for (const item of page.messages) if (!unique.has(item.id)) unique.set(item.id, item);
-  return [...unique.values()].toSorted((a, b) => a.id - b.id);
+  const messages = [...unique.values()];
+  messages.sort((a, b) => a.id - b.id);
+  return messages;
 }
 
 // Follow a live conversation until the reader scrolls back into history.

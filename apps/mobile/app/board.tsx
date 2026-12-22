@@ -53,10 +53,11 @@ function Kanban({ project, initialModule }: { project: Project; initialModule?: 
   const states = useRead<State[]>(projectRoot(project.id) + "states/");
   const modules = useRead<Module[]>(projectRoot(project.id) + "modules/");
   const board = useRef<FlatList<State>>(null);
-  const columns = useMemo(
-    () => states.data?.filter((state) => state.group !== "triage").toSorted((a, b) => a.sequence - b.sequence),
-    [states.data]
-  );
+  const columns = useMemo(() => {
+    const ordered = states.data?.filter((state) => state.group !== "triage");
+    ordered?.sort((a, b) => a.sequence - b.sequence);
+    return ordered;
+  }, [states.data]);
   const people = useMemo(() => new Map(team.people.map((person) => [person.id, person])), [team.people]);
   const move = useAction<State>(async (state) => {
     if (!selected) return;
