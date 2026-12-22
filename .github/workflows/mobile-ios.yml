@@ -19,7 +19,7 @@ permissions:
 jobs:
   simulator:
     name: iPhone navigation and messaging
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 45
     env:
       EXPO_NO_TELEMETRY: 1
@@ -36,23 +36,24 @@ jobs:
       - name: Prepare iOS simulator
         timeout-minutes: 9
         run: |
-          if [[ -d /Applications/Xcode_27.1.app ]]; then
-            sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
-          fi
+          # Use the Xcode Simulator that supports per-device software keyboard preferences.
+          export DEVELOPER_DIR=/Applications/Xcode_26.5.app/Contents/Developer
+          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
           xcodebuild -version
           xcrun simctl list runtimes
           # Match a 402 × 874 iPhone. The precreated devices can default to
           # a foldable or to a newer beta runtime than the selected Xcode.
           runtime=$(xcrun simctl list runtimes -j | node -e '
             const ios = JSON.parse(require("fs").readFileSync(0)).runtimes
-              .filter((os) => os.name.startsWith("iOS ") && os.isAvailable)
+              .filter((os) => os.name.startsWith("iOS ") && os.version.startsWith("26.") && os.isAvailable)
               .sort((a, b) => b.version.localeCompare(a.version, "en", { numeric: true }));
-            console.log((ios.find(os => os.version === "27.0") ?? ios[0]).identifier);')
+            console.log(ios[0].identifier);')
           udid=$(xcrun simctl create "Plane iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro "$runtime")
           echo "UDID=$udid" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
+          defaults write com.apple.iphonesimulator DevicePreferences -dict-add "$udid" '{ConnectHardwareKeyboard = 0;}'
           xcrun simctl boot "$udid"
-          open -a Simulator --args -CurrentDeviceUDID "$udid" || echo "Using the headless simulator"
+          open "$DEVELOPER_DIR/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl list devices booted
       - name: Prebuild isolated simulator app

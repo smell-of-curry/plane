@@ -9,7 +9,8 @@ final class NavigationTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app.terminate()
-        _ = try fixture("reset")
+        // Relaunch preserves Keychain drafts. Exercise pending sends in their own room.
+        _ = try fixture(name.contains("testSendingWhileChangingScreens") ? "reset?delayed" : "reset")
         app.launch()
         guard app.tabBars.firstMatch.waitForExistence(timeout: 15) else {
             capture("missing-tabs")
@@ -119,6 +120,25 @@ final class NavigationTests: XCTestCase {
         visible(find("Open task"))
     }
 
+    // Simulator can expose an accessibility keyboard below the screen when a
+    // hardware keyboard is attached. Existence alone cannot validate this layout.
+    @discardableResult
+    func waitForKeyboard(visible: Bool) -> CGRect? {
+        let bounds = app.frame
+        let deadline = Date(timeIntervalSinceNow: 6)
+        repeat {
+            let frame = app.keyboards.allElementsBoundByIndex.map { $0.frame }.first {
+                $0.intersection(bounds).height > 120 && $0.maxY <= bounds.maxY + 5
+            }
+            if (frame != nil) == visible { return frame }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        } while Date() < deadline
+        let frames = app.keyboards.allElementsBoundByIndex.map { $0.frame }
+        record("Expected keyboard visible \(visible), frames \(frames), screen \(bounds)")
+        XCTFail("Unexpected software keyboard visibility")
+        return nil
+    }
+
     func testChat() throws {
         tab("People")
         find("All set for the demo").tap()
@@ -130,12 +150,12 @@ final class NavigationTests: XCTestCase {
         capture("short-chat")
         let input = find("Message", type: .textView)
         input.tap()
-        let keyboard = app.keyboards.firstMatch
-        XCTAssertTrue(keyboard.waitForExistence(timeout: 5))
+        guard waitForKeyboard(visible: true) != nil else { return }
         input.typeText("Sent from the simulator")
         capture("chat-typing")
-        let gap = keyboard.frame.minY - input.frame.maxY
-        record("Keyboard gap \(gap), input \(input.frame), keyboard \(keyboard.frame)")
+        guard let keyboard = waitForKeyboard(visible: true) else { return }
+        let gap = keyboard.minY - input.frame.maxY
+        record("Keyboard gap \(gap), input \(input.frame), keyboard \(keyboard)")
         XCTAssertTrue((-2...20).contains(gap))
         belowHeader(first)
         find("Send message").tap()
@@ -143,11 +163,11 @@ final class NavigationTests: XCTestCase {
         visible(sent)
         XCTAssertGreaterThan(sent.frame.minY, second.frame.maxY)
         XCTAssertLessThan(sent.frame.maxY, input.frame.minY)
-        XCTAssertTrue(keyboard.exists)
+        waitForKeyboard(visible: true)
         find("Conversation options").tap()
         let search = find("Search this conversation")
         belowHeader(search)
-        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 4))
+        waitForKeyboard(visible: false)
         visible(find("Mute"))
         visible(find("Profile"))
         capture("chat-options")
@@ -170,6 +190,7 @@ final class NavigationTests: XCTestCase {
         let input = find("Message", type: .textView)
         input.tap()
         input.typeText("Slow send")
+        XCTAssertEqual(input.value as? String, "Slow send")
         find("Send message").tap()
         input.typeText("Next draft")
         XCTAssertEqual(input.value as? String, "Next draft")

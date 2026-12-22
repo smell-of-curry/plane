@@ -75,6 +75,8 @@ const server = createServer(async (req, res) => {
     confirmSend?.();
     confirmSend = undefined;
     thread.length = 2;
+    direct.id = url.searchParams.has("delayed") ? uuid(14) : room;
+    for (const entry of thread) entry.room_id = direct.id;
     archive.length = 45;
     direct.preview = thread[1].text;
     group.unread = 0;
@@ -153,7 +155,7 @@ const server = createServer(async (req, res) => {
       }
       const rows = target === direct ? thread : archive;
       if (req.method === "POST") {
-        if (body.text === "Slow send")
+        if (target.id === uuid(14) && rows.length === 2)
           await new Promise((resolve) => {
             confirmSend = resolve;
           });
