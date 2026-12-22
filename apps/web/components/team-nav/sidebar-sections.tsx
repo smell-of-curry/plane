@@ -144,7 +144,7 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
       trigger={
         <span className="flex items-center gap-2 text-body-xs-semibold whitespace-nowrap text-tertiary">
           {people ? "People" : "Groups"}
-          <UnreadBadge count={count} />
+          {(!singleWorkspaceSlug || open === false) && <UnreadBadge count={count} />}
         </span>
       }
     >

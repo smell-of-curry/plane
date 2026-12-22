@@ -36,7 +36,7 @@ export function useMemberTeamRoles(slug: string) {
 export function MemberTeamRole({ label }: { label?: string }) {
   if (!label) return null;
   return (
-    <span className="block max-w-44 truncate text-body-xs-regular text-secondary" title={label}>
+    <span className="block w-36 text-body-xs-regular wrap-anywhere whitespace-normal text-secondary" title={label}>
       Team role · {label}
     </span>
   );

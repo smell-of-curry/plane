@@ -152,7 +152,7 @@ function SidebarConversationRow(props: SidebarConversationRowProps) {
             {faces.map((face, i) => (
               <span
                 key={face.id}
-                className={cn("absolute rounded-full ring-2 ring-surface-1", i ? "right-0 bottom-0" : "top-0 left-0")}
+                className={cn("absolute rounded-full bg-surface-1 p-px", i ? "right-0 bottom-0" : "top-0 left-0")}
               >
                 <Avatar
                   size="sm"
