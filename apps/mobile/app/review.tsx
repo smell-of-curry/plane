@@ -12,7 +12,7 @@ import { teamPost } from "../lib/api";
 import type { Check, PendingFile, Review } from "../lib/contracts";
 import { teamRoot } from "../lib/deployment";
 import { Attachment, attachments, FileDraft, PickFile, upload } from "../lib/files";
-import { checkAction, isId, issueRoute, latestAnswer, reviewProgress } from "../lib/logic";
+import { checkAction, isId, issueRoute, latestAnswer, relativeDate, reviewProgress } from "../lib/logic";
 import { Picker } from "../lib/picker";
 import { Approvals } from "../lib/approvals";
 import { useAction, useRead, useSession } from "../lib/session";
@@ -252,10 +252,12 @@ function LeadDecision({ build, manage, issue, mine }: { build: Build; manage: bo
     );
   }
   const current = build.available && !build.superseded_at && !build.approved_at;
+  const when = build.lead_asked_at && relativeDate(build.lead_asked_at);
   return (
     <Card pad>
-      <Body strong>Waiting for a lead</Body>
+      <Body strong>{when ? "Question sent to a lead" : "Waiting for a lead"}</Body>
       <Caption>
+        {when ? `Sent · ${when}. ` : ""}
         {mine
           ? "You can finish your checks. New ones need an answer first."
           : "You can read the steps now. A lead needs to answer before testing starts."}

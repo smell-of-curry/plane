@@ -111,7 +111,7 @@ final class NavigationTests: XCTestCase {
     func testQANotification() throws {
         tab("Your work")
         find("Arcade needs a decision").tap()
-        belowHeader(find("Waiting for a lead"))
+        belowHeader(find("Question sent to a lead"))
         visible(find("What to test"))
         find("Review and answer", type: .button).tap()
         visible(find("Which rewards are available?"))
@@ -197,7 +197,23 @@ final class NavigationTests: XCTestCase {
         record("System keyboard top \(reported), key grid \(keys.minY)")
         XCTAssertGreaterThan(reported, app.frame.height / 3)
         XCTAssertTrue((-2...70).contains(keys.minY - reported))
-        return reported - input.frame.maxY
+        // A keyboard element can exist while UIKit and the composer are still
+        // moving. Require two consecutive, stationary, unobstructed frames.
+        let settledBy = Date(timeIntervalSinceNow: 5)
+        var previous = CGRect.null
+        repeat {
+            let frame = input.frame
+            let gap = reported - frame.maxY
+            if !frame.isEmpty && (-2...20).contains(gap) && !previous.isNull &&
+                abs(previous.maxY - frame.maxY) < 1 && abs(previous.height - frame.height) < 1 {
+                XCTAssertTrue(input.isHittable)
+                return gap
+            }
+            previous = frame
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.15))
+        } while Date() < settledBy
+        XCTFail("Composer did not settle above keyboard at \(reported). Last frame \(previous)")
+        return reported - previous.maxY
     }
 
     func testChat() throws {
@@ -211,15 +227,19 @@ final class NavigationTests: XCTestCase {
         capture("short-chat")
         let input = find("Message", type: .textView)
         input.tap()
-        guard waitForKeyboard(visible: true) != nil else { return }
+        guard let opening = waitForKeyboard(visible: true) else { return }
+        _ = try keyboardGap(input, opening)
         input.typeText("Sent from the simulator")
-        capture("chat-typing")
         guard let keyboard = waitForKeyboard(visible: true) else { return }
         let gap = try keyboardGap(input, keyboard)
         record("Keyboard gap \(gap), input \(input.frame), keyboard \(keyboard)")
         XCTAssertTrue((-2...20).contains(gap))
         belowHeader(first)
-        find("Send message").tap()
+        capture("chat-typing")
+        let send = find("Send message")
+        visible(send)
+        XCTAssertLessThanOrEqual(send.frame.maxY, input.frame.maxY + gap + 2)
+        send.tap()
         let sent = find("Sent from the simulator", type: .staticText)
         visible(sent)
         XCTAssertGreaterThan(sent.frame.minY, second.frame.maxY)
@@ -278,7 +298,8 @@ final class NavigationTests: XCTestCase {
         let input = find("Message", type: .textView)
         let singleLine = input.frame.height
         input.tap()
-        guard waitForKeyboard(visible: true) != nil else { return }
+        guard let opening = waitForKeyboard(visible: true) else { return }
+        _ = try keyboardGap(input, opening)
         input.typeText("Ready for review\nI checked the layout\nand the keyboard.")
         guard let keyboard = waitForKeyboard(visible: true) else { return }
         let gap = try keyboardGap(input, keyboard)
@@ -341,9 +362,17 @@ final class NavigationTests: XCTestCase {
         visible(find("The latest build is ready for review."))
         let input = find("Message", type: .textView)
         input.tap()
-        guard waitForKeyboard(visible: true) != nil else { return }
+        guard let opening = waitForKeyboard(visible: true) else { return }
+        _ = try keyboardGap(input, opening)
         input.typeText("Sent from the local demo")
-        find("Send message").tap()
+        guard let keyboard = waitForKeyboard(visible: true) else { return }
+        let gap = try keyboardGap(input, keyboard)
+        let send = find("Send message")
+        visible(send)
+        record("Demo keyboard gap \(gap), input \(input.frame), send \(send.frame)")
+        XCTAssertLessThanOrEqual(send.frame.maxY, input.frame.maxY + gap + 2)
+        capture("demo-keyboard")
+        send.tap()
         visible(find("Sent from the local demo", type: .staticText))
         capture("demo-chat")
         XCTAssertEqual(signedOut, try fixture("counts"), "Demo mode caused network traffic")

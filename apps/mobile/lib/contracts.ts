@@ -234,6 +234,7 @@ export type Review = {
     change: string;
     risks: string;
     questions: string;
+    lead_asked_at?: string | null;
     prs?: { role: string; ci: string }[];
     records?: ReviewRecord[];
     approved_at: string | null;

@@ -7,10 +7,9 @@
 import type { InfiniteData } from "@tanstack/react-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
-import { useHeaderHeight } from "expo-router/react-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
-import { FlatList, Keyboard, KeyboardAvoidingView, Platform, View } from "react-native";
+import type { KeyboardEvent, NativeScrollEvent, NativeSyntheticEvent } from "react-native";
+import { FlatList, Keyboard, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { denied, request, teamPost } from "../lib/api";
 import type { ComposerHandle } from "../lib/composer";
@@ -52,10 +51,9 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     focused = useIsFocused(),
     c = useColors(),
     insets = useSafeAreaInsets(),
-    headerHeight = useHeaderHeight(),
     client = useQueryClient();
   const [anchor, setAnchor] = useState(initialMessage);
-  const [keyboard, setKeyboard] = useState(() => Keyboard.isVisible());
+  const [keyboardHeight, setKeyboardHeight] = useState(() => Keyboard.metrics()?.height ?? 0);
   const composer = useRef<ComposerHandle>(null);
   const [action, setAction] = useState<{ id: number; form: "menu" | "answer" }>();
   const [menu, setMenu] = useState(false),
@@ -72,8 +70,16 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
     const ios = Platform.OS === "ios";
-    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", () => setKeyboard(true));
-    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", () => setKeyboard(false));
+    // Both stacks end at the window bottom. The native header and the optional
+    // demo banner affect the top only. Android already resizes the window.
+    function move(event: KeyboardEvent, height: number) {
+      if (ios) Keyboard.scheduleLayoutAnimation(event);
+      setKeyboardHeight(height);
+    }
+    const show = Keyboard.addListener(ios ? "keyboardWillShow" : "keyboardDidShow", (event) =>
+      move(event, event.endCoordinates.height)
+    );
+    const hide = Keyboard.addListener(ios ? "keyboardWillHide" : "keyboardDidHide", (event) => move(event, 0));
     return () => {
       show.remove();
       hide.remove();
@@ -187,10 +193,16 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   }
   if (denied(history.error)) return <Empty title="Conversation unavailable" />;
   return (
-    <KeyboardAvoidingView
-      style={[ui.flex, { backgroundColor: c.surface, paddingLeft: insets.left, paddingRight: insets.right }]}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-      keyboardVerticalOffset={headerHeight}
+    <View
+      style={[
+        ui.flex,
+        {
+          backgroundColor: c.surface,
+          paddingLeft: insets.left,
+          paddingRight: insets.right,
+          paddingBottom: Platform.OS === "ios" ? keyboardHeight : 0,
+        },
+      ]}
     >
       <Stack.Screen
         options={{
@@ -312,10 +324,10 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
           ) : null}
         </>
       )}
-      <View style={{ paddingBottom: keyboard ? 6 : Math.max(6, insets.bottom) }}>
+      <View style={{ paddingBottom: keyboardHeight > 0 ? 6 : Math.max(6, insets.bottom) }}>
         <Composer room={room} replies={messages} ref={composer} sent={sent} />
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 

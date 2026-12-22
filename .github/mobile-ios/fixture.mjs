@@ -185,6 +185,7 @@ const server = createServer(async (req, res) => {
         change: "A player can use the arcade.",
         risks: "Internal build note.",
         questions: "Which rewards are available?",
+        lead_asked_at: team.alerts.length ? date : null,
         reason: "",
         records: [],
         approved_at: null,
