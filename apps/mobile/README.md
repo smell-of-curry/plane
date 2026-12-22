@@ -63,4 +63,6 @@ Switch among all four tabs several times. Your work should keep its position and
 
 In a short conversation, confirm the first message is below the title. With the keyboard open, type several lines, send and start a second message. Check the draft after leaving and reopening. Open conversation options, search and return to the latest messages. Repeat in landscape and verify that the keyboard, controls and message list remain separate.
 
+Open a review from Your work. With a lead question open, filter by device and expand a check. Verify the instructions, expected outcome and evidence guidance are readable. No check starts until the question is answered and a tester chooses Start check.
+
 On the board, move an item and check the change on the web. Claim a QA check, report a failure with evidence, switch to an updated preview and verify earlier results remain accessible. Confirm a tester cannot approve QA without permission. Test an eligible approval as a lead on a disposable review. Check light and dark appearances on small and large displays.

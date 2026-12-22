@@ -13,6 +13,7 @@ import type {
   Outgoing,
   Person,
   Project,
+  Review,
   ReviewRecord,
   Room,
   Team,
@@ -221,6 +222,13 @@ export function chronologicalMessages(pages: { messages: Message[] }[]) {
   return messages;
 }
 
+// Short conversations start at the top. On longer ones use the list's measured
+// content and viewport, including any "Earlier messages" header.
+export function latestOffset(content: number, viewport: number) {
+  if (viewport <= 0 || content <= 0) return null;
+  return Math.max(0, content - viewport);
+}
+
 // Follow a live conversation until the reader scrolls back into history.
 export function nearLatest(content: number, viewport: number, offset: number) {
   return content - (offset + viewport) <= 44;
@@ -270,6 +278,30 @@ export function checkAction(check: Check, me: string, canTest: boolean, availabl
   if (check.status === "claimed") return check.tester_id === me ? "result" : null;
   if (questions) return null;
   return ["untested", "retest", "blocked"].includes(check.status) ? "claim" : null;
+}
+export function reviewProgress(build: NonNullable<Review["build"]>, me: string, canTest: boolean) {
+  const checks = build.checks;
+  const passed = checks.filter(({ status }) => status === "passed").length;
+  const exceptions = checks.filter(({ status }) => status === "exception").length;
+  const pending = checks.length - passed - exceptions;
+  const current = !build.approved_at && !build.superseded_at;
+  const canWork = current && build.available && canTest;
+  const mine = canWork && checks.some((check) => check.status === "claimed" && check.tester_id === me);
+  const canStart =
+    canWork && !build.questions && checks.some((check) => checkAction(check, me, true, true) === "claim");
+  const resourcePending = !!build.prs?.some((p) => p.role === "res" && p.ci !== "success");
+  const complete = checks.length > 0 && pending === 0;
+  return {
+    passed,
+    exceptions,
+    current,
+    mine,
+    canStart,
+    resourcePending,
+    complete,
+    canApprove: canWork && complete && !resourcePending && !build.questions,
+    devices: [...new Set(checks.map((check) => check.platform).filter((device) => device !== "Any"))],
+  };
 }
 export const validHour = (time: string) => !time || /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
 export function quiet(time: string, start: string, end: string) {

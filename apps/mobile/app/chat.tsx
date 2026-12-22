@@ -8,7 +8,7 @@ import type { InfiniteData } from "@tanstack/react-query";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Stack, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useHeaderHeight } from "expo-router/react-navigation";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NativeScrollEvent, NativeSyntheticEvent } from "react-native";
 import { FlatList, Keyboard, KeyboardAvoidingView, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -17,7 +17,7 @@ import type { ComposerHandle } from "../lib/composer";
 import { Composer } from "../lib/composer";
 import type { History, Message, Room } from "../lib/contracts";
 import { teamRoot } from "../lib/deployment";
-import { chronologicalMessages, isId, issueRoute, nearLatest, visibleName } from "../lib/logic";
+import { chronologicalMessages, isId, issueRoute, latestOffset, nearLatest, visibleName } from "../lib/logic";
 import { MessageActions, MessageRow } from "../lib/message";
 import { useAction, useSession } from "../lib/session";
 import { Button, Caption, Empty, Field, IconButton, Load, ui, useColors } from "../lib/ui";
@@ -67,6 +67,8 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
   const ack = useRef(0);
   const jumped = useRef(0);
   const following = useRef(!initialMessage);
+  const manualScroll = useRef(false);
+  const listSize = useRef({ content: 0, viewport: 0 });
   const retries = useRef(0);
   const retry = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   useEffect(() => {
@@ -131,28 +133,34 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
     }, 100);
     return () => clearTimeout(timer);
   }, [messages, anchor]);
+  // A virtualized list can report a new size before its last cell has a
+  // frame. scrollToEnd estimates that cell and may leave the first page showing.
+  const followLatest = useCallback(() => {
+    if (!following.current || anchor || query) return;
+    const { content, viewport } = listSize.current;
+    const offset = latestOffset(content, viewport);
+    if (offset !== null) list.current?.scrollToOffset({ offset, animated: false });
+  }, [anchor, query]);
   useEffect(() => {
-    // A cached search or deep link can have the same content height as the live
-    // page, so returning to the conversation needs an explicit scroll as well.
-    if (!anchor && !query && following.current && latest) {
-      const frame = requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
-      return () => cancelAnimationFrame(frame);
-    }
-  }, [anchor, query, latest]);
+    if (!focused || !latest || !following.current || anchor || query) return;
+    // Re-apply after native layout even when a cached search and live timeline
+    // have identical sizes. A user drag cancels following immediately.
+    const frame = requestAnimationFrame(followLatest);
+    return () => cancelAnimationFrame(frame);
+  }, [anchor, query, latest, focused, followLatest, lastVisible]);
   function trackPosition({ nativeEvent: event }: NativeSyntheticEvent<NativeScrollEvent>) {
+    if (!manualScroll.current) return;
     following.current = nearLatest(event.contentSize.height, event.layoutMeasurement.height, event.contentOffset.y);
   }
-  function followLatest() {
-    if (following.current && !anchor && !query) list.current?.scrollToEnd({ animated: false });
-  }
   function newest() {
+    manualScroll.current = false;
     following.current = true;
     setSearch("");
     setQuery("");
     setAnchor(0);
     setMenu(false);
     jumped.current = 0;
-    if (!anchor && !query) list.current?.scrollToEnd({ animated: true });
+    followLatest();
   }
   function sent(message: Message) {
     // Append the server-confirmed message without blocking the composer on a
@@ -268,12 +276,22 @@ function Conversation({ room, initialMessage }: { room: Room; initialMessage: nu
             contentInsetAdjustmentBehavior="never"
             maintainVisibleContentPosition={{ minIndexForVisible: 0 }}
             onScrollBeginDrag={() => {
+              manualScroll.current = true;
               following.current = false;
             }}
             onScrollEndDrag={trackPosition}
-            onMomentumScrollEnd={trackPosition}
-            onContentSizeChange={followLatest}
-            onLayout={followLatest}
+            onMomentumScrollEnd={(event) => {
+              trackPosition(event);
+              manualScroll.current = false;
+            }}
+            onContentSizeChange={(_, height) => {
+              listSize.current.content = height;
+              followLatest();
+            }}
+            onLayout={(event) => {
+              listSize.current.viewport = event.nativeEvent.layout.height;
+              followLatest();
+            }}
             keyExtractor={(m) => String(m.id)}
             initialNumToRender={15}
             keyboardDismissMode="on-drag"

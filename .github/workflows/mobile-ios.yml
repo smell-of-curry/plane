@@ -61,6 +61,12 @@ jobs:
           mkdir "$RUNNER_TEMP/plane"
           cp -R apps/mobile/. "$RUNNER_TEMP/plane/"
           cd "$RUNNER_TEMP/plane"
+          # Report only the system keyboard's top edge. XCTest exposes the keys
+          # below the prediction strip as its keyboard frame on some runtimes.
+          cp "$GITHUB_WORKSPACE/.github/mobile-ios/keyboard.js" ./test-keyboard.js
+          printf '%s\n' 'import "../test-keyboard";' > layout.tsx
+          cat app/_layout.tsx >> layout.tsx
+          mv layout.tsx app/_layout.tsx
           npm ci --no-audit --no-fund
           mv app.config.js app.base.js
           cat > app.config.js <<'JS'

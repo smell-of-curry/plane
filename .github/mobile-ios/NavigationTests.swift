@@ -94,6 +94,25 @@ final class NavigationTests: XCTestCase {
         capture("your-work")
     }
 
+    func testReviewChecklist() throws {
+        tab("Your work")
+        find("Arcade update").tap()
+        belowHeader(find("Waiting for a lead"))
+        visible(find("What to test"))
+        visible(find("Open the shop."))
+        capture("review-checklist")
+        find("Mobile", type: .button).tap()
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Open the shop.'")).firstMatch.exists)
+        find("Tap a covered tile.", type: .button).tap()
+        let expectationText = find("Only one tile turns over.")
+        if !expectationText.isHittable { app.swipeUp() }
+        visible(expectationText)
+        XCTAssertTrue(find("If it goes wrong").exists)
+        capture("review-steps")
+        XCTAssertFalse(app.buttons["Start check"].exists)
+        XCTAssertFalse(try fixture("counts").keys.contains { $0.hasPrefix("POST team/qa/") })
+    }
+
     func testProjectNavigation() throws {
         tab("Projects")
         find("Server Updates").tap()
@@ -139,6 +158,24 @@ final class NavigationTests: XCTestCase {
         return nil
     }
 
+    // XCTest may omit the QuickType strip in app.keyboards. Use iOS's
+    // keyboard notification for the top edge, plus a separate hit-test of the
+    // actual software keyboard. Never accept an off-screen or missing frame.
+    func keyboardGap(_ input: XCUIElement, _ keys: CGRect) throws -> CGFloat {
+        let deadline = Date(timeIntervalSinceNow: 5)
+        var top = 0
+        repeat {
+            top = try fixture("keyboard")["top"] ?? 0
+            if top > 0 { break }
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.1))
+        } while Date() < deadline
+        let reported = CGFloat(top)
+        record("System keyboard top \(reported), key grid \(keys.minY)")
+        XCTAssertGreaterThan(reported, app.frame.height / 3)
+        XCTAssertTrue((-2...70).contains(keys.minY - reported))
+        return reported - input.frame.maxY
+    }
+
     func testChat() throws {
         tab("People")
         find("All set for the demo").tap()
@@ -154,7 +191,7 @@ final class NavigationTests: XCTestCase {
         input.typeText("Sent from the simulator")
         capture("chat-typing")
         guard let keyboard = waitForKeyboard(visible: true) else { return }
-        let gap = keyboard.minY - input.frame.maxY
+        let gap = try keyboardGap(input, keyboard)
         record("Keyboard gap \(gap), input \(input.frame), keyboard \(keyboard)")
         XCTAssertTrue((-2...20).contains(gap))
         belowHeader(first)
@@ -220,7 +257,7 @@ final class NavigationTests: XCTestCase {
         guard waitForKeyboard(visible: true) != nil else { return }
         input.typeText("Ready for review\nI checked the layout\nand the keyboard.")
         guard let keyboard = waitForKeyboard(visible: true) else { return }
-        let gap = keyboard.minY - input.frame.maxY
+        let gap = try keyboardGap(input, keyboard)
         record("Multiline keyboard gap \(gap), input \(input.frame), keyboard \(keyboard)")
         capture("long-chat")
         XCTAssertGreaterThan(input.frame.height, singleLine)

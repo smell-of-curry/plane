@@ -12,6 +12,7 @@ import {
   hasDraft,
   browseRoute,
   checkAction,
+  reviewProgress,
   latestAnswer,
   compareRooms,
   peopleEntries,
@@ -24,6 +25,7 @@ import {
   localUrl,
   mentions,
   chronologicalMessages,
+  latestOffset,
   nearLatest,
   moduleSummary,
   parseWorkItemRef,
@@ -146,6 +148,14 @@ test("chat reads downwards and keeps the new copy when history pages overlap", (
     chronologicalMessages([{ messages: [{ id: 41 }, latest] }, { messages: [{ id: 40 }, { id: 42, text: "old" }] }]),
     [{ id: 40 }, { id: 41 }, latest]
   );
+});
+test("chat follows measured content through first layout, keyboard changes and growing rows", () => {
+  assert.equal(latestOffset(0, 650), null);
+  assert.equal(latestOffset(1900, 0), null);
+  assert.equal(latestOffset(310, 650), 0);
+  assert.equal(latestOffset(1900, 650), 1250);
+  assert.equal(latestOffset(1900, 341), 1559);
+  assert.equal(latestOffset(2110, 341), 1769);
 });
 test("only readers near the newest message follow the moving end of a chat", () => {
   assert.equal(nearLatest(310, 640, 0), true);
@@ -299,4 +309,45 @@ test("explicit room order beats recency, unused project shortcuts only appear in
   assert.equal(peopleEntries(team, "Server", "all").filter((r) => r.kind === "project").length, 0);
   assert.equal(peopleEntries(team, "Server", "all")[1].room.id, "empty");
   assert.equal(peopleEntries(team, "missing", "all").length, 0);
+});
+
+test("a preview shows personal checks during a hold without letting anyone start a new one", () => {
+  const build = {
+    available: true,
+    questions: "Which level?",
+    checks: [
+      { status: "claimed", platform: "PC", tester_id: me },
+      { status: "untested", platform: "Mobile" },
+      { status: "passed", platform: "Any" },
+    ],
+  };
+  const result = reviewProgress(build, me, true);
+  assert.ok(result.mine);
+  assert.ok(!result.canStart);
+  assert.equal(result.passed, 1);
+  assert.deepEqual(result.devices, ["PC", "Mobile"]);
+  assert.ok(reviewProgress({ ...build, questions: "" }, me, true).canStart);
+  assert.ok(!reviewProgress({ ...build, questions: "" }, me, false).canStart);
+  assert.ok(!reviewProgress({ ...build, questions: "", superseded_at: "today" }, me, true).canStart);
+});
+test("only the current finished preview can be approved with the resource pack check passing", () => {
+  const build = {
+    available: true,
+    checks: [
+      { status: "passed", platform: "PC" },
+      { status: "exception", platform: "PC" },
+    ],
+  };
+  const result = reviewProgress(build, me, true);
+  assert.equal(result.passed, 1);
+  assert.equal(result.exceptions, 1);
+  assert.ok(result.canApprove);
+  for (const change of [
+    { questions: "Which level?" },
+    { approved_at: "today" },
+    { available: false },
+    { checks: [] },
+    { prs: [{ role: "res", ci: "failure" }] },
+  ])
+    assert.ok(!reviewProgress({ ...build, ...change }, me, true).canApprove);
 });

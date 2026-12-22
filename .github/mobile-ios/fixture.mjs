@@ -53,7 +53,37 @@ const message = (id, text, author = peer, room_id = room) => ({
 const thread = [message(1, "Morning team", me), message(2, direct.preview)];
 const archive = Array.from({ length: 45 }, (_, i) => message(21 + i, "Progress report " + (i + 1), peer, group.id));
 const item = { id: uuid(7), identifier: "DEMO-7", project_id: project, name: "Check the preview", state: "Backlog" };
+const review = {
+  id: uuid(18),
+  name: "Arcade update",
+  project_id: project,
+  available: true,
+  pending: 2,
+  identifier: "DEMO-18",
+};
+const pendingCheck = { players: 1, status: "untested", tester_id: null, tester: null, bug: null };
+const checks = [
+  {
+    ...pendingCheck,
+    records: [],
+    id: uuid(19),
+    action: "Open the shop.",
+    platform: "PC",
+    expected: "The prices are visible.",
+    setup: "Use a test save.",
+  },
+  {
+    ...pendingCheck,
+    records: [],
+    id: uuid(20),
+    action: "Tap a covered tile.",
+    platform: "Mobile",
+    expected: "Only one tile turns over. On failure, record your tap.",
+    setup: "Open a new game.",
+  },
+];
 const prefix = "/api/workspaces/example/";
+let keyboardTop = 0;
 let confirmSend;
 const streams = new Set();
 const counts = {};
@@ -64,6 +94,10 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { "Content-Type": "application/json" });
     res.end(JSON.stringify(value));
   };
+  if (path === "/keyboard") {
+    if (req.method === "POST") keyboardTop = Number(url.searchParams.get("top"));
+    return send({ top: keyboardTop });
+  }
   if (path === "/counts") return send(counts);
   if (path === "/confirm") {
     const released = confirmSend ? 1 : 0;
@@ -74,6 +108,7 @@ const server = createServer(async (req, res) => {
   if (path === "/reset") {
     confirmSend?.();
     confirmSend = undefined;
+    keyboardTop = 0;
     thread.length = 2;
     direct.id = url.searchParams.has("delayed") ? uuid(14) : room;
     for (const entry of thread) entry.room_id = direct.id;
@@ -111,7 +146,36 @@ const server = createServer(async (req, res) => {
   if (path === "/auth/get-csrf-token/") return send({ csrf_token: "demo" });
   if (path === "team/index/") return send(team);
   if (path === "team/feed/") return send({ posts: [], last_visit: date });
-  if (path === "team/qa/") return send([]);
+  if (path === "team/qa/") return send([review]);
+  if (path === "team/qa/" + review.id + "/") {
+    if (req.method !== "GET") return send({ detail: "A read-only preview cannot record a result." }, 409);
+    return send({
+      enabled: true,
+      name: review.name,
+      issue_id: review.id,
+      can_test: false,
+      can_manage: false,
+      can_release: false,
+      history: [],
+      build: {
+        id: uuid(21),
+        server: "Preview",
+        beh: "a".repeat(40),
+        res: "b".repeat(40),
+        join: "Hub",
+        available: true,
+        change: "A player can use the arcade.",
+        risks: "Internal build note.",
+        questions: "Which rewards are available?",
+        reason: "",
+        records: [],
+        approved_at: null,
+        approved_by: null,
+        superseded_at: null,
+        checks,
+      },
+    });
+  }
   if (path === "team/profile/" + me + "/") {
     if (counts[key] > 1) await new Promise((done) => setTimeout(done, 550));
     return send({ person: team.people[0], work: [item], activity: [] });
