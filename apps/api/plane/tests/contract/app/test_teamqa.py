@@ -821,3 +821,81 @@ def test_held_questions_reach_only_leads_and_keep_paused_stale_and_query_bounds(
     tester_row = client.get(qa.base).data[0]
     assert tester_row["id"] == qa.issue.pk and tester_row["needs_answer"] is False
     assert tester_row["open_checks"] == 1
+
+
+
+def test_configured_beta_review_can_be_claimed_and_rechecks_the_live_deployment(qa, monkeypatch):
+    from plane.teamqa.preview import observe
+
+    beta = {"beh": "c" * 40, "res": "d" * 40}
+    config = {
+        "owner": "team",
+        "repositories": {"beh": "engine", "res": "assets"},
+        "notifications": True,
+        "beta_reviews": {str(qa.issue.id): beta},
+    }
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.id): config}))
+    IssueLink.objects.create(issue=qa.issue, project=qa.project, url="https://git.example/team/assets/pulls/4")
+    behavior = {**CANDIDATE["prs"][0], "state": "merged", "merge_sha": beta["beh"], "preview": False}
+    resource = {
+        **behavior,
+        "role": "res",
+        "repo": "assets",
+        "number": 4,
+        "url": "https://git.example/team/assets/pulls/4",
+        "head": "b" * 40,
+        "merge_sha": beta["res"],
+        "ci": "success",
+    }
+    server = {
+        "type": "beta",
+        "name": "BETA",
+        "branch": "main",
+        "resBranch": "main",
+        "status": "running",
+        "behRevision": beta["beh"],
+        "resRevision": beta["res"],
+        "updatedAt": CANDIDATE["deployed"],
+    }
+    qa.probe.side_effect = observe
+
+    def manager(client, service, path):
+        assert service == "MANAGER"
+        if path == "/dev-servers":
+            return {"servers": [server]}
+        assert path == "/dev-servers/beta/tests"
+        return {"runs": []}
+
+    with (
+        patch("plane.teamqa.preview._record_pr", side_effect=lambda client, config, role, *args: {
+            "beh": behavior, "res": resource,
+        }[role]),
+        patch("plane.teamqa.preview._json", side_effect=manager),
+        patch("plane.teamqa.preview._pins", return_value={"data": "e" * 40, "showdown": "f" * 40, "sdk": "a" * 40}),
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.post_group", return_value=True) as group,
+        patch("plane.team.delivery.notify", return_value=True) as notify,
+    ):
+        fields = add_check(qa)
+        tester, client = member(qa)
+        room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+        Participant.objects.create(room=room, user=tester)
+        build = qa.client.get(qa.path).data["build"]
+        assert build["server"] == "BETA" and build["available"] is True
+        assert build["run"] == {}
+        assert client.get(qa.base).data[0]["open_checks"] == 1
+        coordinate(fields["build_id"])
+        assert not group.called and not notify.called
+        assert not Notice.objects.exists()
+        post(qa, "claim", fields, client=client)
+        server["behRevision"] = behavior["head"]
+        post(qa, "passed", {**fields, **DETAILS}, 409, client)
+        assert Check.objects.get().status == Check.Status.CLAIMED
+        assert qa.client.get(qa.path).data["build"]["available"] is False
+        server["behRevision"] = beta["beh"]
+        assert refresh(qa.issue.id).pk == Build.objects.get().pk
+        assert client.get(qa.path).data["build"]["available"] is True
+        config.pop("beta_reviews")
+        monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.id): config}))
+        assert client.get(qa.path).data["build"]["available"] is False
+        post(qa, "passed", {**fields, **DETAILS}, 409, client)

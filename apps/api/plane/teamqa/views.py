@@ -48,6 +48,8 @@ class ArtifactView(TeamView):
         permissions(issue, request.user)
         review = get_object_or_404(scoped_reviews(), pk=issue_id)
         build = get_object_or_404(Build, review=review, pk=build_id)
+        if build.evidence.get("server") == "BETA":
+            raise NotFound("Artifact unavailable.")
         run = build.evidence.get("run") or {}
         if run.get("id") != run_id:
             archive = build.records.filter(action="bot run", details__run__id=run_id).first()

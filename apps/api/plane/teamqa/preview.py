@@ -87,6 +87,24 @@ def _match_server(servers, prs, config):
     return server
 
 
+def _match_beta_server(servers, prs, beta):
+    for role in ("beh", "res"):
+        pr = prs.get(role, {})
+        if pr.get("state") != "merged" or pr.get("merge_sha") != beta[role]:
+            raise Unavailable(f"Link the merged {role.upper()} pull request for the approved BETA revision.")
+    matches = [row for row in servers if row.get("type") == "beta" and row.get("name") == "BETA"]
+    if len(matches) != 1 or matches[0].get("status") != "running":
+        raise Unavailable("BETA is offline or starting.")
+    server = matches[0]
+    if server.get("branch") != "main" or server.get("resBranch") != "main":
+        raise Unavailable("BETA must be serving both packs from main.")
+    if server.get("behRevision") != beta["beh"]:
+        raise Unavailable("The installed BETA BEH differs from the approved merge revision.")
+    if not server.get("updatedAt") or not datetime.fromisoformat(server["updatedAt"]).tzinfo:
+        raise Unavailable("The manager did not return a BETA deployment timestamp.")
+    return server
+
+
 def _validate_pins(config, prs, pins):
     for role in ("data", "showdown", "sdk"):
         if role not in prs:
@@ -128,7 +146,7 @@ def identity(report):
     )
 
 
-def observe(config, refs, previous, quick=False):
+def observe(config, refs, previous, quick=False, beta=None):
     """Always refresh head/pack information. Return partial evidence on unavailability."""
     data = {"prs": []}
     if not refs:
@@ -152,7 +170,10 @@ def observe(config, refs, previous, quick=False):
                 if pr["state"] not in ("open", "merged"):
                     raise Unavailable("Replace a closed pull request before testing.")
             servers = _json(client, "MANAGER", "/dev-servers")["servers"]
-            row = _match_server(servers, grouped, config)
+            if beta is not None:
+                row = _match_beta_server(servers, grouped, beta)
+            else:
+                row = _match_server(servers, grouped, config)
             data.update(
                 server=row["name"],
                 deployed=row["updatedAt"],
@@ -161,19 +182,28 @@ def observe(config, refs, previous, quick=False):
                 resource_source="branch" if row.get("resBranch") else "release",
                 game_version=clean(row.get("minecraftVersion") or row.get("bdsVersion"), 40),
             )
-            data["res"] = _resolve_resource(client, config, row, grouped.get("res"))
+            resource = grouped.get("res")
+            if beta is not None:
+                # Manager stamps may be short. Resolve via Forgejo before accepting the exact merged commit.
+                resource = {"branch": "main", "head": beta["res"]}
+            data["res"] = _resolve_resource(client, config, row, resource)
             pins = previous.get("pins") if previous.get("beh") == data["beh"] else None
-            if not pins or not all(key in pins for key in ("data", "showdown", "sdk")):
+            if beta is not None or not pins or not all(key in pins for key in ("data", "showdown", "sdk")):
                 pins = _pins(client, config, data["beh"])
             data["pins"] = pins
+            if beta is not None and not all(pins.get(role) for role in ("data", "showdown", "sdk")):
+                raise Unavailable("Could not verify the BETA BEH dependency pins.")
             _validate_pins(config, grouped, pins)
             _dependencies(config, grouped, data)
             data["join"] = f"Hub → Beta Navigator → {row['name']}"
-            if quick and all(previous.get(key) == data[key] for key in ("deployed", "beh", "res", "server")):
+            if beta is None and quick and all(
+                previous.get(key) == data[key] for key in ("deployed", "beh", "res", "server")
+            ):
                 data["run"] = previous.get("run") or {}
                 return data, ""
             try:
-                runs = _json(client, "MANAGER", f"/dev-servers/pr-{row['prNumber']}/tests")
+                key = "beta" if beta is not None else f"pr-{row['prNumber']}"
+                runs = _json(client, "MANAGER", f"/dev-servers/{key}/tests")
                 data["run"] = _run_receipt(runs["runs"], row)
             except Unavailable:
                 data["run"] = {}
