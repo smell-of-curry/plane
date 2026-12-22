@@ -10,6 +10,7 @@ import { View } from "react-native";
 import { teamPost } from "../../lib/api";
 import type { Feed } from "../../lib/contracts";
 import { teamRoot } from "../../lib/deployment";
+import { DeviceAlerts } from "../../lib/device-alerts";
 import { compareRooms } from "../../lib/logic";
 import { ActivityCard, Conversation, Offline, SettingsButton } from "../../lib/overview";
 import { Picker } from "../../lib/picker";
@@ -54,6 +55,7 @@ export default function Home() {
     <Screen tab refresh={refresh} keyboard>
       <Heading title="Home" right={<SettingsButton />} />
       <Offline />
+      <DeviceAlerts />
       {attention || unread.length ? (
         <Card>
           {attention ? (

@@ -143,7 +143,7 @@ export default function Preferences() {
           onPress={() => profile.run()}
         />
       </Card>
-      <UpdateSettings />
+      <UpdateSettings offline={offline} />
       <Button
         label="Sign out"
         icon="log-out-outline"

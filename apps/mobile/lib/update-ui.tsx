@@ -7,7 +7,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useSession } from "./session";
 import { Button, Caption, Card, Row, Section, ui, useColors } from "./ui";
 import {
   checkForUpdates,
@@ -42,21 +41,20 @@ function progressLabel(status: UpdateStatus) {
 }
 
 export function AppUpdate({ active, offline }: { active: boolean; offline: boolean }) {
-  const { demo } = useSession();
   const status = useUpdateStatus();
   const offered = useRef(0);
   const c = useColors(),
     insets = useSafeAreaInsets();
   useEffect(() => {
-    if (demo || Platform.OS !== "android") return;
+    if (Platform.OS !== "android") return;
     return () => clearUpdates();
-  }, [demo]);
+  }, []);
   useEffect(() => {
-    if (demo || Platform.OS !== "android" || !active || offline) return;
+    if (Platform.OS !== "android" || !active || offline) return;
     void checkForUpdates(false);
-  }, [active, demo, offline]);
+  }, [active, offline]);
   useEffect(() => {
-    if (demo || Platform.OS !== "android" || status.kind !== "available") return;
+    if (Platform.OS !== "android" || status.kind !== "available") return;
     const release = status.release;
     if (offered.current === release.build) return;
     offered.current = release.build;
@@ -68,8 +66,8 @@ export function AppUpdate({ active, offline }: { active: boolean; offline: boole
         { text: "Update", onPress: () => void startUpdate() },
       ]
     );
-  }, [demo, status]);
-  if (demo || Platform.OS !== "android") return null;
+  }, [status]);
+  if (Platform.OS !== "android") return null;
   if (
     status.kind !== "downloading" &&
     status.kind !== "verifying" &&
@@ -106,12 +104,10 @@ export function AppUpdate({ active, offline }: { active: boolean; offline: boole
   );
 }
 
-export function UpdateSettings() {
-  const { demo, offline } = useSession();
+export function UpdateSettings({ offline }: { offline: boolean }) {
   const status = useUpdateStatus();
-  const android = Platform.OS === "android" && !demo;
+  const android = Platform.OS === "android";
   const busy = status.kind === "checking" || status.kind === "downloading" || status.kind === "verifying";
-  if (demo) return null;
   return (
     <>
       <Section title="App" />
