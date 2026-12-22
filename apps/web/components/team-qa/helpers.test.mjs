@@ -67,7 +67,7 @@ test("release names and API conflicts remain readable", () => {
   assert.doesNotMatch(errorMessage({ response: { data: "<unsafe>" } }), /unsafe/);
 });
 
-const review = { can_test: true, me: "alex", tracking: true, paused: false };
+const review = { can_test: true, can_manage: false, me: "alex", tracking: true, paused: false };
 const check = { status: "untested", platform: "PC" };
 const preview = { available: true, questions: "", checks: [check] };
 const mine = { ...check, status: "claimed", tester_id: review.me };
