@@ -34,22 +34,25 @@ jobs:
           cache: npm
           cache-dependency-path: apps/mobile/package-lock.json
       - name: Prepare iOS simulator
-        timeout-minutes: 6
+        timeout-minutes: 9
         run: |
           if [[ -d /Applications/Xcode_27.1.app ]]; then
             sudo xcode-select -s /Applications/Xcode_27.1.app/Contents/Developer
           fi
           xcodebuild -version
           xcrun simctl list runtimes
-          udid=$(xcrun simctl list devices available -j | node -e '
-            const devices = JSON.parse(require("fs").readFileSync(0)).devices;
-            const phones = Object.entries(devices).filter(([os]) => /iOS-(26|27)-/.test(os))
-              .sort(([a], [b]) => b.localeCompare(a)).flatMap(([, list]) => list.filter(d => d.name.startsWith("iPhone")));
-            console.log((phones.find(d => /^iPhone (16 Pro|17( Pro)?)$/.test(d.name)) ?? phones[0]).udid);')
+          # Match a 402 × 874 iPhone. The precreated devices can default to
+          # a foldable or to a newer beta runtime than the selected Xcode.
+          runtime=$(xcrun simctl list runtimes -j | node -e '
+            const ios = JSON.parse(require("fs").readFileSync(0)).runtimes
+              .filter((os) => os.name.startsWith("iOS ") && os.isAvailable)
+              .sort((a, b) => b.version.localeCompare(a.version, "en", { numeric: true }));
+            console.log((ios.find(os => os.version === "27.0") ?? ios[0]).identifier);')
+          udid=$(xcrun simctl create "Plane iPhone" com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro "$runtime")
           echo "UDID=$udid" >> "$GITHUB_ENV"
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool NO
           xcrun simctl boot "$udid"
-          open "$(xcode-select -p)/Applications/Simulator.app" --args -CurrentDeviceUDID "$udid"
+          open -a Simulator --args -CurrentDeviceUDID "$udid" || echo "Using the headless simulator"
           xcrun simctl bootstatus "$udid" -b
           xcrun simctl list devices booted
       - name: Prebuild isolated simulator app
@@ -89,9 +92,13 @@ jobs:
             -resultBundlePath "$RUNNER_TEMP/Mobile.xcresult" 2>&1 | \
             awk '/^Test |^Testing |^Build |^SwiftCompile .*NavigationTests|error:|^\*\*|^Keyboard gap|^Tab requests|^    t =/ {print substr($0, 1, 360); fflush()}'
       - name: Export simulator evidence
+        id: export
         if: always()
         run: |
-          test ! -e "$RUNNER_TEMP/requests.log" || cat "$RUNNER_TEMP/requests.log"
+          if [[ -e "$RUNNER_TEMP/requests.log" ]]; then
+            echo "hasResults=true" >> "$GITHUB_OUTPUT"
+            cat "$RUNNER_TEMP/requests.log"
+          fi
           if [[ -n "$UDID" && -f "$RUNNER_TEMP/requests.log" ]]; then
             xcrun simctl spawn "$UDID" log show --last 20m --style compact \
               --predicate 'process == "PlaneWorkspace" && (eventMessage CONTAINS[c] "TypeError" OR eventMessage CONTAINS[c] "Unhandled JS Exception" OR eventMessage CONTAINS[c] "Fatal error")' \
@@ -113,7 +120,7 @@ jobs:
           JS
           fi
       - uses: actions/upload-artifact@v6
-        if: always()
+        if: always() && steps.export.outputs.hasResults == 'true'
         with:
           name: iphone-navigation
           retention-days: 5

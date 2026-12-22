@@ -18,6 +18,12 @@ final class NavigationTests: XCTestCase {
         }
     }
 
+    override func tearDownWithError() throws {
+        if let run = testRun, run.failureCount > 0 || run.unexpectedExceptionCount > 0 {
+            capture("failure-" + name)
+        }
+    }
+
     func fixture(_ path: String) throws -> [String: Int] {
         let address = URL(string: "http://127.0.0.1:8765/" + path)!
         return try JSONDecoder().decode([String: Int].self, from: Data(contentsOf: address))
