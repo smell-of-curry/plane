@@ -9,7 +9,7 @@ from datetime import timedelta
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Count, OuterRef, Subquery
+from django.db.models import Count, F, OuterRef, Subquery
 from django.shortcuts import get_object_or_404
 from django.utils.timezone import now
 from rest_framework.exceptions import PermissionDenied, ValidationError
@@ -131,7 +131,7 @@ def serialize_rooms(ws, user, rooms, profile=None):
     latest = Message.objects.filter(room=OuterRef("pk"), deleted=False).order_by("-id")
     rooms = list(
         rooms.select_related("project", "issue__project", "issue__state")
-        .annotate(last_text=Subquery(latest.values("text")[:1]))
+        .annotate(last_text=Subquery(latest.values("text")[:1]), last_message_id=Subquery(latest.values("id")[:1]))
         .order_by("-updated_at")
     )
     if not rooms:
@@ -202,6 +202,7 @@ def serialize_rooms(ws, user, rooms, profile=None):
                 "unread": counts.get(room.id, 0),
                 "preview": (room.last_text or "")[:160],
                 "has_messages": room.last_text is not None,
+                "last_message_id": room.last_message_id,
                 "updated_at": room.updated_at,
                 "working": working[room.id],
                 "typing": [
@@ -238,6 +239,7 @@ def request_data(row, visible_projects):
 class IndexView(TeamView):
     def get(self, request, slug):
         from .feed import people, preferences, sidebar
+        from .work import add_directory_work
 
         ws, user = self.workspace.id, request.user.id
         profile = Profile.objects.filter(workspace_id=ws, user_id=user).first() or Profile()
@@ -247,7 +249,26 @@ class IndexView(TeamView):
             message__room__in=rooms, message__deleted=False, resolved_at=None, recipient_id=user
         ).select_related("message", "issue")
         directory = people(ws, user)
+        add_directory_work(ws, directory)
         visible = serialize_rooms(ws, user, rooms, profile)
+        notices = (
+            Alert.objects.filter(
+                workspace_id=ws,
+                recipient_id=user,
+                read_at=None,
+                project_id__in=allowed,
+                message=None,
+                issue__workspace_id=ws,
+                issue__deleted_at=None,
+                issue__archived_at=None,
+                issue__is_draft=False,
+                issue__project_id=F("project_id"),
+            )
+            .exclude(issue__state__group="triage")
+            .select_related("project", "issue")
+            .only("id", "kind", "text", "created_at", "project__identifier", "issue__sequence_id")
+            .order_by("-created_at")[:50]
+        )
         return Response(
             {
                 "me": user,
@@ -258,19 +279,18 @@ class IndexView(TeamView):
                 "preferences": preferences(profile),
                 "sidebar": sidebar(profile, directory, visible, user),
                 "requests": [request_data(row, allowed) for row in queries],
-                "alerts": list(
-                    Alert.objects.filter(
-                        workspace_id=ws,
-                        recipient_id=user,
-                        read_at=None,
-                        project_id__in=allowed,
-                        message=None,
-                        issue__deleted_at=None,
-                        issue__project_id__in=allowed,
-                    )
-                    .order_by("-created_at")
-                    .values("id", "project_id", "issue_id", "kind", "text", "created_at")[:50]
-                ),
+                "alerts": [
+                    {
+                        "id": notice.id,
+                        "project_id": notice.project_id,
+                        "issue_id": notice.issue_id,
+                        "kind": notice.kind,
+                        "text": notice.text,
+                        "created_at": notice.created_at,
+                        "identifier": f"{notice.project.identifier}-{notice.issue.sequence_id}",
+                    }
+                    for notice in notices
+                ],
             }
         )
 

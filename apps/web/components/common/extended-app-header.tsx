@@ -7,6 +7,9 @@
 import type { ReactNode } from "react";
 import { observer } from "mobx-react";
 import { useParams } from "@/app/compat/workspace-router";
+import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
+import { useUserPermissions } from "@/hooks/store/user";
+import { TeamNotifications } from "@/components/team-nav/notifications";
 // components
 import { AppSidebarToggleButton } from "@/components/sidebar/sidebar-toggle-button";
 // hooks
@@ -16,7 +19,8 @@ import { useProjectNavigationPreferences } from "@/hooks/use-navigation-preferen
 export const ExtendedAppHeader = observer(function ExtendedAppHeader(props: { header: ReactNode }) {
   const { header } = props;
   // params
-  const { projectId, workItem } = useParams();
+  const { projectId, workItem, workspaceSlug } = useParams();
+  const { allowPermissions } = useUserPermissions();
   // preferences
   const { preferences: projectPreferences } = useProjectNavigationPreferences();
   // store hooks
@@ -27,7 +31,12 @@ export const ExtendedAppHeader = observer(function ExtendedAppHeader(props: { he
   return (
     <>
       {sidebarCollapsed && shouldShowSidebarToggleButton && <AppSidebarToggleButton />}
-      <div className="w-full">{header}</div>
+      {sidebarCollapsed &&
+        workspaceSlug &&
+        allowPermissions([EUserPermissions.ADMIN, EUserPermissions.MEMBER], EUserPermissionsLevel.WORKSPACE) && (
+          <TeamNotifications workspaceSlug={String(workspaceSlug)} />
+        )}
+      <div className="min-w-0 flex-1">{header}</div>
     </>
   );
 });

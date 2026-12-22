@@ -5,7 +5,7 @@
  */
 
 import type { ReactNode } from "react";
-import { Fragment } from "react";
+import { Fragment, useRef } from "react";
 import { observer } from "mobx-react";
 import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
@@ -17,12 +17,21 @@ import { Sortable } from "@plane/blocks/common";
 import { cn, getFileURL } from "@plane/utils";
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import useLocalStorage from "@/hooks/use-local-storage";
-import { TeamLive } from "./live";
+import { AgentStatus } from "../team/agent-work";
 import { useTeamIndex } from "./use-team-index";
-import { defaultSections, moveRow, peopleHref, peopleUserHref, sidebarRows, unreadTotal } from "./helpers";
+import {
+  defaultSections,
+  isGroupRoom,
+  moveRow,
+  peopleHref,
+  peopleUserHref,
+  sidebarRows,
+  sidebarSectionUnread,
+} from "./helpers";
 import type { SidebarRow } from "./helpers";
 import type { SectionKey, TTeamIndex } from "./types";
 import { PinButton, saveOrder } from "./sidebar-controls";
+import { RoomOptions } from "./room-options";
 
 function UnreadBadge({ count }: { count: number }) {
   if (count <= 0) return null;
@@ -31,15 +40,97 @@ function UnreadBadge({ count }: { count: number }) {
 
 type SectionProps = { slug: string; kind: "people" | "groups"; index: TTeamIndex; onNavigate: () => void };
 
+type SidebarContactRowProps = {
+  slug: string;
+  kind: "people" | "groups";
+  item: SidebarRow;
+  person?: TTeamIndex["people"][number];
+  index: number;
+  rows: SidebarRow[];
+  path: string;
+  onNavigate: () => void;
+  reorder: (items: SidebarRow[]) => void;
+};
+
+function SidebarContactRow({
+  slug,
+  kind,
+  item,
+  person,
+  index: i,
+  rows,
+  path,
+  onNavigate,
+  reorder,
+}: SidebarContactRowProps) {
+  const people = kind === "people";
+  const rowRef = useRef<HTMLDivElement>(null);
+  const { room, id, label, avatar, pinned } = item;
+  const href = room ? peopleHref(slug, room.id) : peopleUserHref(slug, id);
+  const active = room && path.split("/").includes(room.id);
+  const showRoomOptions = room && isGroupRoom(room);
+
+  return (
+    <div
+      ref={rowRef}
+      className={cn(
+        "group/contact relative flex min-w-0 items-center rounded-md pr-0.5 pl-2 hover:bg-layer-1-hover",
+        active && "bg-layer-1-selected"
+      )}
+    >
+      <span
+        className="absolute inset-y-0 left-0 flex cursor-grab items-center text-tertiary opacity-0 group-hover/contact:opacity-100"
+        title="Drag to reorder"
+        onContextMenu={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+      >
+        <DragDropOutline className="size-3" aria-hidden />
+      </span>
+      <Link
+        className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md pr-1 pl-1 text-body-sm-medium text-secondary focus-visible:ring-2 focus-visible:ring-accent-strong"
+        draggable={false}
+        href={href}
+        title={label}
+        onClick={onNavigate}
+        aria-current={active ? "page" : undefined}
+        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+        onKeyDown={(event) => {
+          if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
+          event.preventDefault();
+          const to = i + (event.key === "ArrowDown" ? 1 : -1);
+          if (rows[to]?.pinned === pinned) reorder(moveRow(rows, i, to));
+        }}
+      >
+        {people ? (
+          <Avatar size="sm" src={getFileURL(avatar ?? "")} alt="" fallback={label[0]?.toUpperCase()} />
+        ) : (
+          <ChatOutline className="size-4 shrink-0 group-focus-within/contact:opacity-0 group-hover/contact:opacity-0 [@media(pointer:coarse)]:opacity-0" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {person?.automated && <AgentStatus person={person} compact />}
+        <UnreadBadge count={room && !room.muted ? room.unread : 0} />
+      </Link>
+      <PinButton slug={slug} name={label} roomId={room?.id} personId={people ? id : undefined} pinned={pinned} />
+      {showRoomOptions && <RoomOptions slug={slug} name={label} room={room} parentRef={rowRef} />}
+    </div>
+  );
+}
+
 function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
   const path = usePathname();
   const { storedValue: open, setValue: setOpen } = useLocalStorage<boolean>(`is_team_${kind}_open`, true);
   const people = kind === "people";
   const rows = sidebarRows(index, kind);
-  const count = unreadTotal(index.rooms.filter((room) => (room.kind === "direct") === people));
+  const count = sidebarSectionUnread(index, kind);
+  const directory = peopleHref(slug);
   const reorder = (items: SidebarRow[]) => {
     if (items === rows) return;
-    void saveOrder(slug, { [kind]: items.slice(0, 500).map((item) => item.id) });
+    const next = items.map((item) => item.id);
+    const saved = index.sidebar?.[kind] ?? [];
+    const retained = saved.filter((id) => !next.includes(id));
+    void saveOrder(slug, { [kind]: [...next, ...retained].slice(0, 500) });
   };
   return (
     <Collapsible
@@ -58,63 +149,39 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
           data={rows}
           onChange={reorder}
           keyExtractor={(item) => item.id}
-          render={(item, i) => {
-            const { room, id, label, avatar, pinned } = item;
-            const href = room ? peopleHref(slug, room.id) : peopleUserHref(slug, id);
-            const active = room && path.split("/").includes(room.id);
-            return (
-              <div
-                className={cn(
-                  "group/contact relative flex min-w-0 items-center rounded-md pr-0.5 pl-2 hover:bg-layer-1-hover",
-                  active && "bg-layer-1-selected"
-                )}
-              >
-                <span
-                  className="absolute inset-y-0 left-0 flex cursor-grab items-center text-tertiary opacity-0 group-hover/contact:opacity-100"
-                  title="Drag to reorder"
-                >
-                  <DragDropOutline className="size-3" aria-hidden />
-                </span>
-                <Link
-                  className="flex h-8 min-w-0 flex-1 items-center gap-2 rounded-md pr-1 pl-1 text-body-sm-medium text-secondary focus-visible:ring-2 focus-visible:ring-accent-strong"
-                  draggable={false}
-                  href={href}
-                  onClick={onNavigate}
-                  aria-current={active ? "page" : undefined}
-                  aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
-                  onKeyDown={(event) => {
-                    if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-                    event.preventDefault();
-                    const to = i + (event.key === "ArrowDown" ? 1 : -1);
-                    if (rows[to]?.pinned === pinned) reorder(moveRow(rows, i, to));
-                  }}
-                >
-                  {people ? (
-                    <Avatar size="sm" src={getFileURL(avatar ?? "")} alt="" fallback={label[0]?.toUpperCase()} />
-                  ) : (
-                    <ChatOutline className="size-4 shrink-0" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate">{label}</span>
-                  <UnreadBadge count={room && !room.muted ? room.unread : 0} />
-                </Link>
-                <PinButton
-                  slug={slug}
-                  name={label}
-                  roomId={room?.id}
-                  personId={people ? id : undefined}
-                  pinned={pinned}
-                />
-              </div>
-            );
-          }}
+          render={(item, i) => (
+            <SidebarContactRow
+              slug={slug}
+              kind={kind}
+              item={item}
+              person={people ? index.people.find((person) => person.id === item.id) : undefined}
+              index={i}
+              rows={rows}
+              path={path}
+              onNavigate={onNavigate}
+              reorder={reorder}
+            />
+          )}
         />
         {!rows.length && (
           <Link
-            href={peopleHref(slug)}
+            href={people ? peopleHref(slug) : directory}
             onClick={onNavigate}
             className="px-3 py-1.5 text-body-xs-regular text-tertiary hover:text-primary"
           >
             {people ? "Find a teammate" : "Find a group"}
+          </Link>
+        )}
+        {people && (
+          <Link
+            href={directory}
+            onClick={onNavigate}
+            aria-current={/\/people\/?$/.test(path) ? "page" : undefined}
+            title="Browse people and groups"
+            className="flex h-8 items-center gap-2 rounded-md px-3 text-body-sm-medium text-secondary hover:bg-layer-1-hover"
+          >
+            <MembersOutline className="size-4 shrink-0" aria-hidden />
+            View all
           </Link>
         )}
       </div>
@@ -132,7 +199,6 @@ export const TeamSidebarSections = observer(function TeamSidebarSections({
 }: Slots) {
   const { workspaceSlug } = useParams();
   const slug = workspaceSlug?.toString() ?? "";
-  const path = usePathname();
   const { toggleSidebar, toggleExtendedSidebar } = useAppTheme();
   const { data } = useTeamIndex(enabled && slug ? slug : undefined);
   const onNavigate = () => {
@@ -146,25 +212,11 @@ export const TeamSidebarSections = observer(function TeamSidebarSections({
     groups: data && <ChatSection kind="groups" index={data} slug={slug} onNavigate={onNavigate} />,
     people: data && <ChatSection kind="people" index={data} slug={slug} onNavigate={onNavigate} />,
   };
-  const directory = peopleHref(slug);
   return (
     <>
-      {enabled && slug && <TeamLive workspaceSlug={slug} />}
       {(data?.sidebar?.sections ?? defaultSections).map((key) => (
         <Fragment key={key}>{slots[key]}</Fragment>
       ))}
-      {data && (
-        <Link
-          href={directory}
-          onClick={onNavigate}
-          aria-current={/\/people\/?$/.test(path) ? "page" : undefined}
-          title="Browse people and groups"
-          className="flex h-8 items-center gap-2 rounded-md px-3 text-body-sm-medium text-secondary hover:bg-layer-1-hover"
-        >
-          <MembersOutline className="size-4 shrink-0" aria-hidden />
-          View all
-        </Link>
-      )}
     </>
   );
 });

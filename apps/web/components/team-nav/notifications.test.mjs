@@ -1,0 +1,184 @@
+/**
+ * Copyright (c) 2023-present Plane Software, Inc. and contributors
+ * SPDX-License-Identifier: AGPL-3.0-only
+ * See the LICENSE file for details.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  activeRoomIdFromPath,
+  inQuietHours,
+  alertHref,
+  buildNotificationItems,
+  markRoomReadId,
+  notificationBadgeCount,
+  notificationItemHref,
+  notificationRooms,
+  peopleSettingsHref,
+  roomUnreadIncreases,
+  shouldInAppToast,
+  shouldOsNotify,
+  snapshotRoomUnread,
+} from "./helpers.ts";
+
+const room = (id, overrides = {}) => ({
+  id,
+  name: id,
+  kind: "group",
+  project_id: null,
+  issue_id: null,
+  members: ["me"],
+  pinned: false,
+  muted: false,
+  unread: 1,
+  updated_at: "2026-12-20T12:00:00Z",
+  preview: "Hi",
+  working: [],
+  typing: [],
+  ...overrides,
+});
+
+test("hidden rooms keep alerts while muted and read rooms are skipped", () => {
+  const rooms = [
+    room("a", { unread: 3 }),
+    room("b", { muted: true, unread: 5 }),
+    room("c", { unread: 0 }),
+    room("d", { unread: 2, pinned: true }),
+  ];
+  assert.deepEqual(
+    notificationRooms(rooms).map((r) => r.id),
+    ["d", "a"]
+  );
+});
+
+test("badge counts rows not summed unread messages", () => {
+  const index = {
+    me: "me",
+    people: [],
+    rooms: [room("heavy", { unread: 12 })],
+    requests: [
+      {
+        id: "r1",
+        room_id: "other",
+        message_id: 1,
+        author_id: "u2",
+        recipient_id: "me",
+        text: "Need review",
+        created_at: "",
+        kind: "review",
+        issue_id: "",
+      },
+    ],
+    alerts: [
+      {
+        id: "al1",
+        project_id: "p1",
+        issue_id: "i1",
+        kind: "assignment",
+        text: "You were assigned: ACME-7 Fix login",
+        created_at: "",
+      },
+    ],
+  };
+  assert.equal(notificationBadgeCount(index), 3);
+  assert.notEqual(notificationBadgeCount(index), 12 + 1 + 1);
+});
+
+test("buildNotificationItems lists rooms requests and alerts", () => {
+  const index = {
+    me: "me",
+    people: [{ id: "u2", name: "Ada" }],
+    rooms: [room("dm", { kind: "direct", members: ["me", "u2"] })],
+    requests: [
+      {
+        id: "r1",
+        room_id: "dm",
+        message_id: 9,
+        author_id: "u2",
+        recipient_id: "me",
+        text: "Question?",
+        created_at: "",
+        kind: "question",
+        issue_id: "",
+      },
+    ],
+    alerts: [],
+  };
+  const items = buildNotificationItems(index);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].kind, "room");
+  assert.equal(items[1].kind, "request");
+  index.rooms[0].last_message_id = 9;
+  assert.deepEqual(
+    buildNotificationItems(index).map((item) => item.kind),
+    ["request"]
+  );
+});
+
+test("destinations use people paths item browse paths and settings query", () => {
+  const request = {
+    id: "r1",
+    room_id: "d1",
+    message_id: 9,
+    author_id: "u2",
+    recipient_id: "me",
+    text: "Review?",
+    created_at: "",
+    kind: "review",
+    issue_id: "",
+  };
+  const alert = {
+    id: "a1",
+    project_id: "p1",
+    issue_id: "i1",
+    kind: "mention",
+    identifier: "BED-42",
+    text: "Mentioned another ticket: BED-53",
+    created_at: "",
+  };
+  assert.equal(notificationItemHref("acme", { kind: "room", id: "room:x", room: room("x") }), "/acme/people/x/");
+  assert.equal(
+    notificationItemHref("acme", { kind: "request", id: "request:r1", request }),
+    "/acme/people/d1/?message=9"
+  );
+  assert.equal(alertHref("acme", alert), "/acme/browse/BED-42/");
+  assert.equal(peopleSettingsHref("acme"), "/acme/people/?settings=1");
+});
+
+test("markRoomReadId only accepts positive last_message_id", () => {
+  assert.equal(markRoomReadId(room("x", { last_message_id: 42 })), 42);
+  assert.equal(markRoomReadId(room("x", { last_message_id: null })), null);
+  assert.equal(markRoomReadId(room("x")), null);
+});
+
+test("active room is parsed from people path", () => {
+  assert.equal(activeRoomIdFromPath("/acme/people/room-1/"), "room-1");
+  assert.equal(activeRoomIdFromPath("/acme/people/"), null);
+});
+
+test("unread increases skip first snapshot and respect active chat for toasts", () => {
+  const roomsA = [room("live", { unread: 1 })];
+  const snap = snapshotRoomUnread(roomsA);
+  assert.deepEqual(roomUnreadIncreases(null, roomsA), []);
+  const roomsB = [room("live", { unread: 3 }), room("away", { unread: 1 })];
+  const increases = roomUnreadIncreases(snap, roomsB);
+  assert.equal(increases.length, 2);
+  assert.equal(shouldInAppToast(increases[0], "live"), false);
+  assert.equal(shouldInAppToast(increases[1], "live"), true);
+});
+
+test("os notify needs push preference grant and hidden document", () => {
+  assert.equal(shouldOsNotify(true, "granted", true), true);
+  assert.equal(shouldOsNotify(true, "granted", false), false);
+  assert.equal(shouldOsNotify(false, "granted", true), false);
+  assert.equal(shouldOsNotify(true, "denied", true), false);
+});
+
+test("quiet hours use the profile timezone and wrap past midnight", () => {
+  const preferences = { quiet_start: "22:00", quiet_end: "07:00" };
+  const at = new Date("2026-12-21T11:00:00Z");
+  assert.equal(inQuietHours(preferences, "America/New_York", at), true);
+  assert.equal(inQuietHours(preferences, "UTC", at), false);
+  assert.equal(inQuietHours(preferences, "America/New_York", new Date("2026-12-21T12:00:00Z")), false);
+  assert.equal(inQuietHours({ quiet_start: "09:00", quiet_end: "12:00" }, "UTC", at), true);
+});

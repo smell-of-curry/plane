@@ -4,14 +4,15 @@
  * See the LICENSE file for details.
  */
 
-import { Outlet } from "react-router";
+import { Outlet, useParams } from "react-router";
 import { AppHeader } from "@/components/core/app-header";
 import { PeopleHeader } from "./header";
 
 export default function PeopleLayout() {
+  const { roomId } = useParams();
   return (
     <>
-      <AppHeader header={<PeopleHeader />} />
+      {!roomId && <AppHeader header={<PeopleHeader />} />}
       <div className="relative h-full w-full overflow-hidden">
         <Outlet />
       </div>

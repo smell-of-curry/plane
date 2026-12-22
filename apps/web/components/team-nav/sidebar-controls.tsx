@@ -10,7 +10,7 @@ import { PinOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { cn } from "@plane/utils";
 import { teamClient } from "../team/client";
-import { refreshTeamRoom } from "../team/hooks";
+import { refreshTeamIndex } from "../team/hooks";
 import { teamNavService } from "./api";
 import { teamIndexKey } from "./helpers";
 import type { SidebarPatch, TTeamIndex } from "./types";
@@ -35,6 +35,28 @@ export async function saveOrder(slug: string, patch: SidebarPatch) {
   }
 }
 
+export async function saveSidebarHide(slug: string, roomId: string, hidden: boolean) {
+  try {
+    await mutate<TTeamIndex | undefined>(
+      teamIndexKey(slug),
+      async (current) => {
+        const sidebar = await teamNavService.saveSidebar(slug, {
+          hide: { room: roomId, hidden },
+        });
+        return current && { ...current, sidebar };
+      },
+      { rollbackOnError: true, revalidate: true }
+    );
+  } catch {
+    setToast({ type: "error", title: "Could not update sidebar", message: "Refresh the page and try again." });
+  }
+}
+
+export async function updateRoomFlags(slug: string, roomId: string, patch: { pinned?: boolean; muted?: boolean }) {
+  await teamClient.updateRoom(slug, roomId, patch);
+  await refreshTeamIndex(slug);
+}
+
 type PinProps = { slug: string; name: string; pinned: boolean; roomId?: string; personId?: string };
 
 export function PinButton({ slug, name, pinned, roomId, personId }: PinProps) {
@@ -45,12 +67,11 @@ export function PinButton({ slug, name, pinned, roomId, personId }: PinProps) {
     setBusy(true);
     try {
       if (roomId) {
-        await teamClient.updateRoom(slug, roomId, { pinned: !pinned });
-        void refreshTeamRoom(slug, roomId);
+        await updateRoomFlags(slug, roomId, { pinned: !pinned });
       } else if (personId) {
         await teamNavService.saveSidebar(slug, { pin: { person: personId, pinned: !pinned } });
+        await mutate(teamIndexKey(slug));
       }
-      await mutate(teamIndexKey(slug));
     } catch {
       setToast({ type: "error", title: "Could not update pin", message: "Try again in a moment." });
     } finally {

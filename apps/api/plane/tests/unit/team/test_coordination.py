@@ -316,6 +316,52 @@ def test_shared_summary_overlap_and_private_exclusion(env, monkeypatch):
     assert scoped is None
 
 
+def test_shared_summary_matches_only_the_named_shared_project(env, monkeypatch):
+    ws, agent, member = env["workspace"], env["manager"], env["teammate"]
+    active, other = env["project"], env["other"]
+    active.name = "Server Updates"
+    active.save(update_fields=["name"])
+    other.name = "Server"
+    other.save(update_fields=["name"])
+    _member(ws, other, agent.profile.user)
+    _member(ws, other, member)
+    agent.projects.add(other)
+    for project in (active, other):
+        issue = _issue(project, "Planning")
+        IssueAssignee.objects.create(issue=issue, assignee=member, project=project, workspace=ws)
+        Update.objects.create(project=project, author_id=agent.profile.user_id, kind="digest", text=project.identifier)
+    _issue(active, "Coding")
+    args = (ws.id, agent.profile.user_id, member.id)
+    assert len(shared_summary(*args, query="What have I been assigned?")["projects"]) == 2
+    for question in ("Help me with SERVER  updates.", "Who owns CRD-2?", "What's next in CRD?"):
+        result = shared_summary(*args, query=question)
+        assert result["projects"] == [str(active.id)]
+        assert result["project_details"][0]["open"] == 2
+        assert result["project_details"][0]["missing_owners"] == 1
+        assert result["project_details"][0]["name"] == "Server Updates"
+        assert result["work"][0]["owners"][0]["id"] == str(member.id)
+        assert str(other.id) not in _blob(result)
+        assert "OTH" not in _blob(result)
+    assert len(shared_summary(*args, query="CRD and OTH")["projects"]) == 2
+    monkeypatch.setenv("TEAM_PRIVATE_PROJECTS", str(other.id))
+    assert str(other.id) not in _blob(shared_summary(*args, query="OTH-1"))
+
+
+def test_brief_counts_projects_larger_than_two_hundred_items(env, django_assert_max_num_queries):
+    project = env["project"]
+    state = State.all_state_objects.get(project=project, group="unstarted")
+    Issue.objects.bulk_create(
+        [
+            Issue(name=f"Open {i}", state=state, sequence_id=i, workspace=env["workspace"], project=project)
+            for i in range(1, 222)
+        ]
+    )
+    with django_assert_max_num_queries(25):
+        result = brief(project.id, env["lead"].id)
+    assert len(result["issues"]) == len(result["missing_owners"]) == 221
+    assert result["issues"][-1]["identifier"] == "CRD-221"
+
+
 def test_qa_gap_open_checks(env):
     module = Module.objects.create(project=env["project"], name="QA", status="in-progress")
     review_issue = _issue(env["project"], "Review")

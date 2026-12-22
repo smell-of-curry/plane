@@ -12,8 +12,10 @@ import { Icon } from "@makeplane/propel/components/icon";
 import { IconButton } from "@makeplane/propel/components/icon-button";
 import { Input, InputGroup } from "@makeplane/propel/components/input";
 import { SearchOutline, SettingsOutline } from "@makeplane/propel/icons";
-import { getFileURL } from "@plane/utils";
-import { PinButton } from "../team-nav/sidebar-controls";
+import { cn, getFileURL } from "@plane/utils";
+import { AgentDirectory } from "./agent-work";
+import { PinButton, saveSidebarHide } from "../team-nav/sidebar-controls";
+import { hiddenSidebarRooms } from "../team-nav/helpers";
 import { filterPeople, myOpenRequests, personName, roomContextLabel, roomDisplayName, sortRooms } from "./helpers";
 import type { TeamIndex, TeamRoom } from "./types";
 
@@ -41,13 +43,18 @@ export function TeamSidebar(props: SidebarProps) {
     onOpenSettings,
   } = props;
   const [query, setQuery] = useState("");
+  const [tab, setTab] = useState<"All" | "Agents" | "Hidden">("All");
   const needle = query.trim().toLowerCase();
   const contacts = useMemo(() => filterPeople(index.people, query, index.me), [index.people, index.me, query]);
   const rooms = useMemo(() => {
     const matching = new Set(contacts.map((person) => person.id));
     return sortRooms(index.rooms).filter(
       (room) =>
-        (room.kind === "group" || room.has_messages !== false || room.pinned || room.unread) &&
+        (room.kind === "group" ||
+          room.has_messages !== false ||
+          room.pinned ||
+          room.unread ||
+          index.sidebar?.hidden?.includes(room.id)) &&
         (!needle ||
           roomDisplayName(room, index.people, index.me).toLowerCase().includes(needle) ||
           room.preview.toLowerCase().includes(needle) ||
@@ -56,6 +63,9 @@ export function TeamSidebar(props: SidebarProps) {
   }, [index, needle, contacts]);
   const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
   const pins = new Set(index.sidebar?.pins);
+  const hiddenFromSidebar = hiddenSidebarRooms(index.sidebar);
+  const agents = contacts.filter((person) => person.automated);
+  const shownRooms = tab === "Hidden" ? rooms.filter((room) => hiddenFromSidebar.has(room.id)) : rooms;
   const directByPerson = new Map(
     index.rooms
       .filter((room) => room.kind === "direct")
@@ -108,8 +118,28 @@ export function TeamSidebar(props: SidebarProps) {
           aria-label="Search people and rooms"
         />
       </InputGroup>
-      <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-0.5 pb-5">
-        {requests.length > 0 && (
+      <div className="mt-3 flex gap-1 border-b border-subtle pb-2" role="group" aria-label="Directory filter">
+        {(["All", "Agents", "Hidden"] as const).map((label) => (
+          <button
+            type="button"
+            key={label}
+            className={cn(
+              "rounded-md px-3 py-1.5 text-body-sm-medium hover:bg-layer-1-hover",
+              tab === label ? "bg-layer-1-selected text-primary" : "text-secondary"
+            )}
+            aria-pressed={tab === label}
+            onClick={() => setTab(label)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+      <div key={tab} className="mt-2 min-h-0 flex-1 overflow-y-auto px-0.5 pb-5">
+        {tab === "Agents" && <AgentDirectory slug={workspaceSlug} agents={agents} onMessage={onSelectPerson} />}
+        {tab === "Hidden" && !shownRooms.length && (
+          <p className="py-10 text-center text-body-sm-regular text-tertiary">No hidden groups found.</p>
+        )}
+        {tab === "All" && requests.length > 0 && (
           <section>
             <h2 className={heading}>Requests</h2>
             {requests.map((row) => (
@@ -127,11 +157,12 @@ export function TeamSidebar(props: SidebarProps) {
             ))}
           </section>
         )}
-        {rooms.length > 0 && (
+        {tab !== "Agents" && shownRooms.length > 0 && (
           <section>
-            <h2 className={heading}>Conversations</h2>
-            {rooms.map((room) => {
+            <h2 className={heading}>{tab === "Hidden" ? "Hidden from your sidebar" : "Conversations"}</h2>
+            {shownRooms.map((room) => {
               const name = roomDisplayName(room, index.people, index.me);
+              const sidebarHidden = hiddenFromSidebar.has(room.id);
               const other =
                 room.kind === "direct"
                   ? index.people.find((person) => person.id !== index.me && room.members.includes(person.id))
@@ -149,6 +180,7 @@ export function TeamSidebar(props: SidebarProps) {
                       <span className="block truncate text-body-sm-medium text-primary">
                         {name}
                         {room.muted ? " · Muted" : ""}
+                        {sidebarHidden ? " · Hidden from sidebar" : ""}
                       </span>
                       <span className="block truncate text-body-xs-regular text-secondary">
                         {room.preview || roomContextLabel(room, index.projects)}
@@ -156,13 +188,24 @@ export function TeamSidebar(props: SidebarProps) {
                     </span>
                     {room.unread > 0 && !room.muted && <Badge variant="brand" size="xs" label={String(room.unread)} />}
                   </button>
-                  <PinButton slug={workspaceSlug} roomId={room.id} name={name} pinned={room.pinned} />
+                  {sidebarHidden && room.kind !== "direct" ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      stretch="auto"
+                      label="Show in sidebar"
+                      aria-label={`Show ${name} in sidebar`}
+                      onClick={() => void saveSidebarHide(workspaceSlug, room.id, false)}
+                    />
+                  ) : (
+                    <PinButton slug={workspaceSlug} roomId={room.id} name={name} pinned={room.pinned} />
+                  )}
                 </div>
               );
             })}
           </section>
         )}
-        {people.length > 0 && (
+        {tab === "All" && people.length > 0 && (
           <section>
             <h2 className={heading}>Contacts</h2>
             {people.map((person) => {
@@ -198,7 +241,7 @@ export function TeamSidebar(props: SidebarProps) {
             })}
           </section>
         )}
-        {projects.length > 0 && (
+        {tab === "All" && projects.length > 0 && (
           <section>
             <h2 className={heading}>Start a project discussion</h2>
             {projects.map((project) => (
@@ -214,7 +257,7 @@ export function TeamSidebar(props: SidebarProps) {
             ))}
           </section>
         )}
-        {!people.length && !projects.length && !rooms.length && !requests.length && (
+        {tab === "All" && !people.length && !projects.length && !rooms.length && !requests.length && (
           <p className="py-10 text-center text-body-sm-regular text-tertiary">No people or conversations found.</p>
         )}
       </div>

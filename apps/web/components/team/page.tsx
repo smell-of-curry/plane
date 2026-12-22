@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { setToast } from "@plane/blocks/toast";
 import { teamClient } from "./client";
@@ -25,6 +25,14 @@ import { TeamProfilePanel, TeamSettingsPanel } from "./profile";
 import { TeamSidebar } from "./sidebar";
 import type { TeamRoom } from "./types";
 
+const profileViewport = "(min-width: 1024px)";
+const watchViewport = (update: () => void) => {
+  const query = window.matchMedia(profileViewport);
+  query.addEventListener("change", update);
+  return () => query.removeEventListener("change", update);
+};
+const hasProfileSpace = () => window.matchMedia(profileViewport).matches;
+
 type TeamPageProps = {
   workspaceSlug: string;
   roomId?: string;
@@ -38,8 +46,10 @@ export function TeamPage(props: TeamPageProps) {
   const projectParam = searchParams.get("project") ?? undefined;
   const highlightMessageId = parseMessageId(searchParams.get("message"));
   const { data: index, error, isLoading } = useTeamIndex(workspaceSlug);
-  const [profileId, setProfileId] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const desktop = useSyncExternalStore(watchViewport, hasProfileSpace, () => false);
+  const [selectedProfile, setProfileId] = useState<string | null | undefined>(undefined);
+  const [actionsHost, setActionsHost] = useState<HTMLDivElement | null>(null);
+  const settingsOpen = !roomId && !userParam && !projectParam && searchParams.get("settings") === "1";
   const [groupOpen, setGroupOpen] = useState(false);
   const [manageRoom, setManageRoom] = useState<TeamRoom | null>(null);
   const resolvingRef = useRef(false);
@@ -48,15 +58,13 @@ export function TeamPage(props: TeamPageProps) {
 
   const activeRoom = useMemo(() => index?.rooms.find((room) => room.id === roomId) ?? null, [index?.rooms, roomId]);
 
+  const peer = activeRoom?.kind === "direct" ? activeRoom.members.find((id) => id !== index?.me) : undefined;
+  const profileId = selectedProfile === undefined ? (desktop ? peer : null) : selectedProfile;
+  const docked = Boolean(desktop && peer && peer === profileId && !settingsOpen);
+
   useEffect(() => {
-    setSettingsOpen(false);
-    setProfileId((current) => {
-      if (!current) return current;
-      if (!roomId || !activeRoom) return current;
-      if (activeRoom.kind === "direct" && activeRoom.members.includes(current)) return current;
-      return null;
-    });
-  }, [activeRoom, roomId]);
+    setProfileId(undefined);
+  }, [roomId, workspaceSlug]);
 
   useEffect(() => {
     if (roomId || (!userParam && !projectParam)) {
@@ -103,8 +111,7 @@ export function TeamPage(props: TeamPageProps) {
 
   const openPerson = async (userId: string) => {
     if (!index) return;
-    setSettingsOpen(false);
-    setProfileId(null);
+    setProfileId(undefined);
     try {
       const existing = findDirectRoom(index.rooms, index.me, userId);
       const room = existing ?? (await teamClient.createRoom(workspaceSlug, { kind: "direct", members: [userId] }));
@@ -154,8 +161,6 @@ export function TeamPage(props: TeamPageProps) {
             workspaceSlug={workspaceSlug}
             index={index}
             onSelectRoom={(room) => {
-              setProfileId(null);
-              setSettingsOpen(false);
               router.push(peoplePath(workspaceSlug, room.id));
             }}
             onSelectPerson={(userId) => void openPerson(userId)}
@@ -167,10 +172,7 @@ export function TeamPage(props: TeamPageProps) {
               setManageRoom(null);
               setGroupOpen(true);
             }}
-            onOpenSettings={() => {
-              setProfileId(null);
-              setSettingsOpen(true);
-            }}
+            onOpenSettings={() => router.push(peoplePath(workspaceSlug, undefined, { settings: "1" }))}
           />
         ) : (
           <TeamConversation
@@ -181,6 +183,7 @@ export function TeamPage(props: TeamPageProps) {
             highlightMessageId={highlightMessageId}
             onBack={() => router.push(peoplePath(workspaceSlug))}
             onOpenProfile={setProfileId}
+            actionsHost={docked ? actionsHost : null}
             onManageGroup={() => {
               setManageRoom(activeRoom);
               setGroupOpen(true);
@@ -196,7 +199,11 @@ export function TeamPage(props: TeamPageProps) {
       {showSidePanel && (
         <div className="fixed inset-0 z-20 overflow-y-auto bg-surface-1 lg:static lg:z-auto lg:h-full lg:min-h-0 lg:w-80 lg:shrink-0 lg:border-l lg:border-subtle">
           {settingsOpen ? (
-            <TeamSettingsPanel workspaceSlug={workspaceSlug} index={index} onClose={() => setSettingsOpen(false)} />
+            <TeamSettingsPanel
+              workspaceSlug={workspaceSlug}
+              index={index}
+              onClose={() => router.replace(peoplePath(workspaceSlug))}
+            />
           ) : (
             profileId && (
               <TeamProfilePanel
@@ -204,6 +211,8 @@ export function TeamPage(props: TeamPageProps) {
                 workspaceSlug={workspaceSlug}
                 index={index}
                 userId={profileId}
+                currentPeer={peer === profileId}
+                mountActions={docked ? setActionsHost : undefined}
                 onMessage={(userId) => void openPerson(userId)}
                 onClose={() => setProfileId(null)}
               />
