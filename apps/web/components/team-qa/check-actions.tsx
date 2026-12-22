@@ -6,8 +6,9 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { setToast } from "@plane/blocks/toast";
 import { ActionButton, Choices, EvidenceField, Field, formClass, gridClass, inputClass, lineClass } from "./fields";
-import { canStart, fileField, formFields, ownsCheck, selectable } from "./helpers";
+import { checkActions, fileField, formFields } from "./helpers";
 import type { Panel, TestCase } from "./types";
 
 type Mode = "passed" | "failed" | "blocked" | "exception" | "retest" | "late report";
@@ -20,6 +21,93 @@ const titles: Record<Mode, string> = {
   "late report": "Add historical evidence",
 };
 
+const resultLabels: Record<Mode, string> = {
+  passed: "Notes (optional)",
+  failed: "What happened?",
+  blocked: "What stopped you?",
+  exception: "Reason for this decision",
+  retest: "Reason for this decision",
+  "late report": "What happened?",
+};
+
+const savedMessages: Record<Mode, string> = {
+  passed: "Pass saved",
+  failed: "Problem reported",
+  blocked: "Check marked as blocked",
+  exception: "Exception recorded",
+  retest: "Retest requested",
+  "late report": "Evidence saved to the earlier preview",
+};
+
+function DeviceFields({ item, client }: { item: TestCase; client: boolean }) {
+  const device = client ? "Device" : "Device (optional)";
+  const version = client ? "Minecraft version" : "Minecraft version (optional)";
+  return (
+    <div className={gridClass}>
+      <Field title={device}>
+        <input
+          aria-label={device}
+          className={inputClass}
+          name="device"
+          required={client}
+          maxLength={150}
+          placeholder={item.platform === "Any" ? "Your device" : item.platform}
+        />
+      </Field>
+      <Field title={version}>
+        <input
+          aria-label={version}
+          className={inputClass}
+          name="client_version"
+          required={client}
+          maxLength={60}
+          placeholder="On the Minecraft home screen"
+        />
+      </Field>
+    </div>
+  );
+}
+
+function BugFields({ review, item }: { review: Panel["review"]; item: TestCase }) {
+  return (
+    <div className="space-y-2">
+      <p className="text-body-xs-regular text-secondary">
+        Sending a report links or creates a bug and can reopen the work for a fix.
+      </p>
+      <details>
+        <summary className="cursor-pointer text-accent-primary">
+          {review.can_manage && review.targets.length
+            ? "Choose an existing bug or work item"
+            : "Choose an existing bug"}
+        </summary>
+        <div className={gridClass}>
+          <Field title="Existing bug (optional)">
+            <input
+              className={inputClass}
+              aria-label="Existing bug (optional)"
+              name="bug_identifier"
+              placeholder={item.bug?.name ?? "Leave blank to create a bug"}
+              maxLength={80}
+            />
+          </Field>
+          {review.can_manage && !!review.targets.length && (
+            <Field title="Reopen work item">
+              <select className={inputClass} aria-label="Reopen work item" name="target_id">
+                <option value="">Match {item.target} automatically</option>
+                {review.targets.map((row) => (
+                  <option value={row.id} key={row.id}>
+                    {row.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
+        </div>
+      </details>
+    </div>
+  );
+}
+
 function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase; mode: Mode; close: () => void }) {
   const { review, send, files, busy } = panel;
   const client = mode === "passed" || mode === "failed";
@@ -28,47 +116,27 @@ function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase
     event.preventDefault();
     const form = event.currentTarget;
     const fields = { ...formFields(form), check_id: item.id };
-    if (await send(mode, fields, fileField(form, "evidence_id"))) close();
+    if (await send(mode, fields, fileField(form, "evidence_id"))) {
+      setToast({ type: "success", title: savedMessages[mode] });
+      close();
+    }
   };
   return (
     <form onSubmit={submit} className={formClass}>
       <h5 className="text-body-sm-medium text-primary">
         {titles[mode]} · {panel.build.server}
       </h5>
-      {outcome && (
-        <div className={gridClass}>
-          <Field title={client ? "Device" : "Device (optional)"}>
-            <input
-              className={inputClass}
-              name="device"
-              required={client}
-              maxLength={150}
-              placeholder={item.platform === "Any" ? "Your device" : item.platform}
-            />
-          </Field>
-          <Field title={client ? "Minecraft version" : "Minecraft version (optional)"}>
-            <input
-              className={inputClass}
-              name="client_version"
-              required={client}
-              maxLength={60}
-              placeholder="From the Minecraft home screen"
-            />
-          </Field>
-        </div>
-      )}
-      <Field
-        title={
-          mode === "blocked"
-            ? "What stopped you?"
-            : outcome
-              ? mode === "passed"
-                ? "Notes (optional)"
-                : "What happened?"
-              : "Reason for this decision"
-        }
-      >
-        <textarea className={inputClass} name="actual" required={mode !== "passed"} maxLength={3000} rows={3} />
+
+      {outcome && <DeviceFields item={item} client={client} />}
+      <Field title={resultLabels[mode]}>
+        <textarea
+          aria-label={resultLabels[mode]}
+          className={inputClass}
+          name="actual"
+          required={mode !== "passed"}
+          maxLength={3000}
+          rows={3}
+        />
       </Field>
       {outcome && (
         <details className="space-y-2">
@@ -76,6 +144,7 @@ function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase
           <Field title="Context (optional)">
             <input
               className={inputClass}
+              aria-label="Context (optional)"
               name="context"
               placeholder="When it happened, steps to reproduce, other players"
               maxLength={500}
@@ -87,38 +156,8 @@ function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase
           </p>
         </details>
       )}
-      {mode === "failed" && (
-        <div className="space-y-2">
-          <p className="text-body-xs-regular text-secondary">
-            Sending a report links or creates a bug and can reopen the work for a fix.
-          </p>
-          <details>
-            <summary className="cursor-pointer text-accent-primary">Choose an existing bug or work item</summary>
-            <div className={gridClass}>
-              <Field title="Existing bug (optional)">
-                <input
-                  className={inputClass}
-                  name="bug_identifier"
-                  placeholder={item.bug?.name ?? "Leave blank to create a bug"}
-                  maxLength={80}
-                />
-              </Field>
-              {review.can_manage && !!review.targets.length && (
-                <Field title="Reopen work item">
-                  <select className={inputClass} name="target_id">
-                    <option value="">Match {item.target} automatically</option>
-                    {review.targets.map((row) => (
-                      <option value={row.id} key={row.id}>
-                        {row.name}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-              )}
-            </div>
-          </details>
-        </div>
-      )}
+
+      {mode === "failed" && <BugFields item={item} review={review} />}
       {mode === "late report" && <p>Evidence stays with this build. Current coverage will stay unchanged.</p>}
       <div className={lineClass}>
         <ActionButton submit primary disabled={busy} label={titles[mode]} />
@@ -137,13 +176,29 @@ export function EditCheck({ panel, item, close }: { panel: Panel; item?: TestCas
   return (
     <form className={formClass} onSubmit={submit}>
       <Field title="What to do">
-        <textarea name="action" className={inputClass} maxLength={1200} rows={2} defaultValue={item?.action} required />
+        <textarea
+          aria-label="What to do"
+          name="action"
+          className={inputClass}
+          maxLength={1200}
+          rows={2}
+          defaultValue={item?.action}
+          required
+        />
       </Field>
       <Field title="Setup">
-        <textarea name="setup" className={inputClass} maxLength={1000} rows={2} defaultValue={item?.setup} />
+        <textarea
+          aria-label="Setup"
+          name="setup"
+          className={inputClass}
+          maxLength={1000}
+          rows={2}
+          defaultValue={item?.setup}
+        />
       </Field>
       <Field title="Expected result">
         <textarea
+          aria-label="Expected result"
           name="expected"
           className={inputClass}
           maxLength={1200}
@@ -163,6 +218,7 @@ export function EditCheck({ panel, item, close }: { panel: Panel; item?: TestCas
           <input
             type="number"
             className={inputClass}
+            aria-label="Players needed"
             name="players"
             min={1}
             max={8}
@@ -213,46 +269,45 @@ function LeadActions({ item, busy, choose }: { item: TestCase; busy: boolean; ch
 export function CheckActions({ panel, item, onStart }: ActionProps) {
   const { build, review, send, busy } = panel;
   const [mode, setMode] = useState<ActionMode | null>(null);
-  const mine = ownsCheck(item, review.me);
-  const closed = !!(build.approved_at || build.superseded_at);
-  const open = !closed && build.available && review.tracking && !review.paused;
-  const choose = (choice: ActionMode) => setMode(mode === choice ? null : choice);
+  const choices = checkActions(review, build, item);
+  const choose = (choice: ActionMode) => setMode(choice);
   const close = () => setMode(null);
   const start = async () => {
     if (await send("claim", { check_id: item.id })) onStart();
   };
   if (!review.can_test) return null;
-  const lead = open && review.can_manage;
-  const canRecord = mode === "late report" ? closed : open && (mine || review.can_manage);
+  if (mode === "edit" && choices.manage) return <EditCheck panel={panel} item={item} close={close} />;
+  if (mode && mode !== "edit" && canSubmit(mode, choices))
+    return <ResultForm key={mode} panel={panel} item={item} mode={mode} close={close} />;
   return (
     <>
       <div className={lineClass}>
-        {canStart(review, build) && selectable(item.status) && (
-          <ActionButton label="Start check" onClick={() => void start()} primary disabled={busy} />
-        )}
-        {open && mine && (
+        {choices.start && <ActionButton label="Start check" onClick={() => void start()} primary disabled={busy} />}
+        {choices.record && (
           <>
             <ActionButton label="Pass" primary onClick={() => choose("passed")} disabled={busy} />
             <ActionButton label="Report a problem" onClick={() => choose("failed")} disabled={busy} />
             <ActionButton label="Can’t test" onClick={() => choose("blocked")} disabled={busy} />
           </>
         )}
-        {!closed && item.status === "claimed" && (mine || review.can_manage) && (
+        {choices.release && (
           <ActionButton
             label="Release check"
             onClick={() => void send("release", { check_id: item.id })}
             disabled={busy}
           />
         )}
-        {closed && (
+        {choices.history && (
           <ActionButton label="Add historical evidence" onClick={() => choose("late report")} disabled={busy} />
         )}
       </div>
-      {lead && <LeadActions item={item} choose={choose} busy={busy} />}
-      {lead && mode === "edit" && <EditCheck panel={panel} item={item} close={close} />}
-      {mode && mode !== "edit" && canRecord && (
-        <ResultForm key={mode} panel={panel} item={item} mode={mode} close={close} />
-      )}
+      {choices.manage && <LeadActions item={item} choose={choose} busy={busy} />}
     </>
   );
+}
+
+function canSubmit(mode: Mode, choices: ReturnType<typeof checkActions>) {
+  if (mode === "late report") return choices.history;
+  if (mode === "exception" || mode === "retest") return choices.manage;
+  return choices.record;
 }

@@ -44,16 +44,32 @@ export function selectable(status: TestStatus) {
   return status === "untested" || status === "blocked" || status === "retest";
 }
 
-export function canStart(review: Review, build: Build) {
+export function canEditChecks(review: Review, build: Build) {
   return (
     review.can_test &&
     review.tracking &&
     !review.paused &&
     build.available &&
     !build.approved_at &&
-    !build.superseded_at &&
-    !build.questions
+    !build.superseded_at
   );
+}
+
+export function canStart(review: Review, build: Build) {
+  return canEditChecks(review, build) && !build.questions;
+}
+
+export function checkActions(review: Review, build: Build, item: TestCase) {
+  const mine = ownsCheck(item, review.me);
+  const open = canEditChecks(review, build);
+  const closed = !!(build.approved_at || build.superseded_at);
+  return {
+    start: canStart(review, build) && selectable(item.status),
+    record: open && mine,
+    manage: open && review.can_manage,
+    release: review.can_test && !closed && item.status === "claimed" && (mine || review.can_manage),
+    history: review.can_test && closed,
+  };
 }
 
 export function ownsCheck(item: TestCase, me: string) {

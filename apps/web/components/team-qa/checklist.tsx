@@ -12,7 +12,16 @@ import { itemPath } from "@/components/team/helpers";
 import { CheckActions, EditCheck } from "./check-actions";
 import { History } from "./evidence";
 import { ActionButton, lineClass, linkClass } from "./fields";
-import { canStart, checkDevices, expectedSteps, matchesCheck, ownsCheck, progress, stateLabels } from "./helpers";
+import {
+  canEditChecks,
+  canStart,
+  checkDevices,
+  expectedSteps,
+  matchesCheck,
+  ownsCheck,
+  progress,
+  stateLabels,
+} from "./helpers";
 import type { Panel, TestCase, TestStatus } from "./types";
 
 type RowProps = {
@@ -23,11 +32,11 @@ type RowProps = {
 };
 
 const statusColors: Record<TestStatus, string> = {
-  untested: "text-secondary",
+  untested: "bg-surface-2 text-secondary",
   retest: "text-warning-primary",
-  claimed: "text-accent-primary",
-  passed: "text-success-primary",
-  failed: "text-danger-primary",
+  claimed: "bg-accent-primary/10 text-accent-primary",
+  passed: "bg-success-subtle text-success-primary",
+  failed: "bg-danger-subtle text-danger-primary",
   blocked: "text-warning-primary",
   exception: "text-secondary",
 };
@@ -64,7 +73,7 @@ function CheckSteps({ panel, item }: Pick<RowProps, "panel" | "item">) {
       {evidence && (
         <div>
           <dt className="text-body-sm-medium text-primary">If it goes wrong</dt>
-          <dd>{evidence}</dd>
+          <dd>{evidence.replace(/^On failure,\s+(.)/i, (_, first: string) => first.toUpperCase())}</dd>
         </div>
       )}
       {(typeof reason === "string" || item.bug) && (
@@ -105,24 +114,26 @@ function CheckRow({ panel, item, number, onStart }: RowProps) {
         <span
           aria-hidden
           className={cn(
-            "grid size-6 shrink-0 place-items-center rounded-full bg-layer-2 text-body-xs-medium tabular-nums text-secondary",
+            "grid size-6 shrink-0 place-items-center rounded-full border border-subtle bg-surface-2 text-body-xs-medium tabular-nums text-secondary",
             item.status === "passed" && "bg-success-subtle text-success-primary",
             mine && "bg-accent-primary/10 text-accent-primary"
           )}
         >
           {item.status === "passed" ? <TickOutline className="size-4" /> : number}
         </span>
-        <span className="min-w-0 flex-1 space-y-1 wrap-anywhere">
-          <span className="block text-body-sm-medium whitespace-pre-wrap text-primary">{item.action}</span>
-          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body-xs-regular text-secondary">
-            <span>
-              {item.platform === "Any" ? "Any device" : item.platform} · {item.players}{" "}
-              {item.players === 1 ? "player" : "players"}
+        <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 wrap-anywhere">
+          <span className="min-w-0 flex-[1_1_17rem]">
+            <span className="block text-body-sm-medium whitespace-pre-wrap text-primary">{item.action}</span>
+            <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-body-xs-regular text-secondary">
+              <span>
+                {item.platform === "Any" ? "Any device" : item.platform} · {item.players}{" "}
+                {item.players === 1 ? "player" : "players"}
+              </span>
+              {assignee && <span>· {assignee}</span>}
             </span>
-            <span className={cn("text-body-xs-medium", statusColors[item.status])}>
-              {mine ? "Yours" : stateLabels[item.status]}
-            </span>
-            {assignee && <span>{assignee}</span>}
+          </span>
+          <span className={cn("rounded-md px-1.5 py-0.5 text-body-xs-medium", statusColors[item.status])}>
+            {mine ? "Yours" : stateLabels[item.status]}
           </span>
         </span>
         <ChevronRightOutline aria-hidden className={cn("size-4 shrink-0 text-secondary", expanded && "rotate-90")} />
@@ -142,16 +153,7 @@ const filterClass =
 function ManageChecks({ panel, ready }: { panel: Panel; ready: boolean }) {
   const { review, build, busy, send } = panel;
   const [adding, setAdding] = useState(false);
-  if (
-    !review.can_manage ||
-    !review.can_test ||
-    !review.tracking ||
-    review.paused ||
-    !build.available ||
-    build.approved_at ||
-    build.superseded_at
-  )
-    return null;
+  if (!review.can_manage || !canEditChecks(review, build)) return null;
   if (adding) return <EditCheck panel={panel} close={() => setAdding(false)} />;
   const resPending = build.prs.some((pr) => pr.role === "res" && pr.ci !== "success");
   return (
@@ -224,7 +226,7 @@ export function Checklist({ panel }: { panel: Panel }) {
             </div>
           </div>
           <div
-            className="h-1 overflow-hidden rounded-full bg-layer-2"
+            className="h-1 overflow-hidden rounded-full bg-layer-3"
             role="progressbar"
             aria-label="Checks passed"
             aria-valuenow={passed}
@@ -232,7 +234,7 @@ export function Checklist({ panel }: { panel: Panel }) {
             aria-valuemax={build.checks.length}
           >
             <div
-              className="h-full rounded-full bg-success-primary"
+              className="h-full rounded-full bg-accent-primary"
               style={{ width: `${(passed / build.checks.length) * 100}%` }}
             />
           </div>

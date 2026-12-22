@@ -7,13 +7,13 @@
 import { ClockOutline, InfoOutline, TickOutline } from "@makeplane/propel/icons";
 import { cn } from "@plane/utils";
 import { ActionButton, Field, inputClass, lineClass } from "./fields";
-import { answerForTesters, displayDate, formFields, ownsCheck, testingState } from "./helpers";
+import { answerForTesters, canEditChecks, displayDate, formFields, ownsCheck, testingState } from "./helpers";
 import type { Panel } from "./types";
 
 function LeadQuestion({ panel }: { panel: Panel }) {
   const { review, build, busy, send } = panel;
   if (!build.questions || build.approved_at || build.superseded_at) return null;
-  const canAnswer = review.can_manage && review.can_test && build.available && !review.paused;
+  const canAnswer = review.can_manage && canEditChecks(review, build);
   return (
     <details className="mt-2 min-w-0">
       <summary className="w-fit cursor-pointer text-body-sm-medium text-accent-primary hover:underline">
@@ -30,6 +30,7 @@ function LeadQuestion({ panel }: { panel: Panel }) {
         >
           <Field title="Answer for testers">
             <textarea
+              aria-label="Answer for testers"
               name="answer"
               className={inputClass}
               required
@@ -84,15 +85,41 @@ function nextStep(panel: Panel, state: ReturnType<typeof testingState>): [string
   }
 }
 
+function AnswerForTesters({ build }: Pick<Panel, "build">) {
+  const decision = !build.questions && answerForTesters(build.records);
+  if (!decision) return null;
+  return (
+    <div className="mt-2 border-t border-subtle pt-2">
+      <p className="text-body-xs-medium text-secondary">
+        From {decision.actor || "the project lead"} · {displayDate(decision.at)}
+      </p>
+      <p className="mt-1 whitespace-pre-wrap">{decision.answer}</p>
+    </div>
+  );
+}
+
+function PreviewDirections({ panel, state }: { panel: Panel; state: ReturnType<typeof testingState> }) {
+  const { build, review, busy, send } = panel;
+  const showJoin =
+    state === "ready" ||
+    state === "mine" ||
+    (state === "question" && build.checks.some((item) => ownsCheck(item, review.me)));
+  if (showJoin && build.join)
+    return <p className="mt-1.5 text-body-sm-medium text-primary">Join in Minecraft · {build.join}</p>;
+  if (state !== "unavailable" || !review.can_test || !review.tracking) return null;
+  return (
+    <div className="mt-2">
+      <ActionButton label="Check preview" disabled={busy} onClick={() => void send("sync")} />
+    </div>
+  );
+}
+
 export function TestingGuide({ panel }: { panel: Panel }) {
-  const { review, build, busy, send } = panel;
+  const { review, build } = panel;
   const state = testingState(review, build);
   const [title, message] = nextStep(panel, state);
-  const ready = state === "ready" || state === "mine";
   const waiting = ["question", "paused", "unavailable", "empty"].includes(state);
   const StatusIcon = waiting ? ClockOutline : state === "approved" ? TickOutline : InfoOutline;
-  const decision = !build.questions && answerForTesters(build.records);
-  const showJoin = ready || (state === "question" && build.checks.some((item) => ownsCheck(item, review.me)));
   return (
     <div className="min-w-0 rounded-lg border border-subtle bg-surface-2 px-3 py-2.5">
       <div className="flex items-start gap-2.5">
@@ -105,26 +132,14 @@ export function TestingGuide({ panel }: { panel: Panel }) {
             <span className="text-body-sm-semibold text-primary" role="status">
               {title}
             </span>
-            {!showJoin && build.server && <span className="text-body-xs-medium text-secondary">{build.server}</span>}
+            {waiting && state !== "question" && build.server && (
+              <span className="text-body-xs-medium text-secondary">{build.server}</span>
+            )}
           </div>
           <p className="mt-0.5 text-body-sm-regular text-secondary">{message}</p>
-          {showJoin && build.join && (
-            <p className="mt-1.5 text-body-sm-medium text-primary">Join in Minecraft · {build.join}</p>
-          )}
-          {state === "unavailable" && review.can_test && review.tracking && (
-            <div className="mt-2">
-              <ActionButton label="Check preview" disabled={busy} onClick={() => void send("sync")} />
-            </div>
-          )}
+          <PreviewDirections panel={panel} state={state} />
           <LeadQuestion panel={panel} />
-          {decision && (
-            <div className="mt-2 border-t border-subtle pt-2">
-              <p className="text-body-xs-medium text-secondary">
-                From {decision.actor || "the project lead"} · {displayDate(decision.at)}
-              </p>
-              <p className="mt-1 whitespace-pre-wrap">{decision.answer}</p>
-            </div>
-          )}
+          <AnswerForTesters build={build} />
         </div>
       </div>
     </div>

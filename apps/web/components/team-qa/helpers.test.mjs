@@ -9,6 +9,7 @@ import { test } from "node:test";
 import {
   answerForTesters,
   canStart,
+  checkActions,
   checkDevices,
   compact,
   errorMessage,
@@ -129,5 +130,30 @@ test("preserve full expectations, separating only explicitly labelled evidence i
   assert.deepEqual(expectedSteps(expectation + " " + evidence), { expectation, evidence });
   for (const original of ["Record the tap.", "On failure, record a clip.", "Keep the item on failure, then retry."]) {
     assert.deepEqual(expectedSteps(original), { expectation: original, evidence: "" });
+  }
+});
+
+test("a lead can manage someone else's check but only its tester can submit a result", () => {
+  const lead = { ...review, me: "lead", can_manage: true };
+  const actions = checkActions(lead, preview, mine);
+  assert.equal(actions.manage, true);
+  assert.equal(actions.release, true);
+  assert.equal(actions.start, false);
+  assert.equal(actions.record, false);
+  const held = { ...preview, questions: "Which reward?" };
+  assert.equal(checkActions(lead, held, check).start, false);
+  assert.equal(checkActions(review, held, mine).record, true);
+  assert.equal(checkActions({ ...review, me: "other" }, preview, mine).release, false);
+});
+
+test("an unavailable build permits releasing a check, closed builds allow only historical evidence", () => {
+  const lead = { ...review, can_manage: true };
+  const paused = checkActions({ ...lead, paused: true }, { ...preview, available: false }, mine);
+  assert.deepEqual(paused, { start: false, record: false, manage: false, release: true, history: false });
+  for (const changes of [{ approved_at: "today" }, { superseded_at: "today" }]) {
+    const build = { ...preview, ...changes };
+    const closed = checkActions(lead, build, mine);
+    assert.deepEqual(closed, { start: false, record: false, manage: false, release: false, history: true });
+    assert.ok(!checkActions({ ...lead, can_test: false }, build, mine).history);
   }
 });
