@@ -192,6 +192,12 @@ export type Check = {
   }[];
   bug: { id: string; name: string } | null;
 };
+export type ReviewRecord = {
+  action: string;
+  actor: string | null;
+  at: string;
+  details: Record<string, unknown>;
+};
 export type Review = {
   enabled: boolean;
   related?: { id: string; name: string; identifier: string }[];
@@ -213,6 +219,7 @@ export type Review = {
     change: string;
     risks: string;
     questions: string;
+    records?: ReviewRecord[];
     approved_at: string | null;
     approved_by: string | null;
     superseded_at: string | null;

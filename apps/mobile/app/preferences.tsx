@@ -7,7 +7,7 @@
 import { useState } from "react";
 import { Alert, Linking, Switch, View } from "react-native";
 import { teamPost } from "../lib/api";
-import { origin, slug } from "../lib/deployment";
+import { origin } from "../lib/deployment";
 import { validHour } from "../lib/logic";
 import { useAction, useSession } from "../lib/session";
 import { Button, Caption, Card, Field, Row, Screen, Section, ui } from "../lib/ui";
@@ -39,7 +39,7 @@ export default function Preferences() {
   const push = useAction(enablePush);
   return (
     <Screen keyboard>
-      <Caption>{origin.slice(8) + "  /  " + slug}</Caption>
+      <Caption>{origin.slice(8)}</Caption>
       <Section title="Notifications" />
       <Card>
         {(

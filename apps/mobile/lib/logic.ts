@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import type { Check, Issue, Message, Module, Person, Project, Room, Team } from "./contracts";
+import type { Check, Issue, Message, Module, Person, Project, ReviewRecord, Room, Team } from "./contracts";
 
 export type Deployment = { origin: string; slug: string };
 export const isId = (value: unknown): value is string =>
@@ -207,9 +207,18 @@ export const description = (text: string) =>
   "<p>" +
   text.trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>") +
   "</p>";
-export function checkAction(check: Check, me: string, canTest: boolean, available: boolean) {
+export function latestAnswer(records: ReviewRecord[] = []) {
+  const row = records.find((entry) => entry.action === "clarify");
+  const value = row?.details.answer;
+  return row && typeof value === "string" && value.trim()
+    ? { actor: row.actor, at: row.at, answer: value.trim() }
+    : null;
+}
+
+export function checkAction(check: Check, me: string, canTest: boolean, available: boolean, questions = "") {
   if (!available || !canTest) return null;
   if (check.status === "claimed") return check.tester_id === me ? "result" : null;
+  if (questions) return null;
   return ["untested", "retest", "blocked"].includes(check.status) ? "claim" : null;
 }
 export const validHour = (time: string) => !time || /^([01]\d|2[0-3]):[0-5]\d$/.test(time);
