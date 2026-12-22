@@ -178,6 +178,8 @@ def test_action(review, build, actor, access, action, data):
     if action == "claim":
         if check.status == Check.Status.CLAIMED and check.tester_id == actor.pk:
             return
+        if build.questions:
+            raise Conflict("A lead must answer the open checklist questions before you can claim a check.")
         if check.status not in (Check.Status.UNTESTED, Check.Status.RETEST, Check.Status.BLOCKED):
             raise Conflict("This check is already claimed or complete.")
         check.tester = actor

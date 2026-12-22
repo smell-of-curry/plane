@@ -37,6 +37,13 @@ class Checklist(serializers.Serializer):
     risks = serializers.CharField(max_length=2000, allow_blank=True, default="")
     questions = serializers.CharField(max_length=1000, allow_blank=True, default="")
 
+    def validate_questions(self, value):
+        # A nonempty field holds invitations. Match only the entire negative
+        # response and never modify existing builds or a lead's recorded answer.
+        if value.casefold().removesuffix(".") in {"none", "no questions", "no open questions"}:
+            return ""
+        return value
+
 
 class TestResult(serializers.Serializer):
     device = serializers.CharField(max_length=150, allow_blank=True, default="")

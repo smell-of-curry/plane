@@ -176,6 +176,7 @@ function CheckRow({ panel, item, retired = false }: { panel: Panel; item: TestCa
   const mine = item.status === "claimed" && item.tester_id === review.me;
   const editable = !retired && !build.approved_at && !build.superseded_at;
   const open = editable && build.available && review.can_test;
+  const claimable = !build.questions && selectable(item.status);
   const claim = () => void send("claim", { check_id: item.id });
   const toggle = (choice: Mode | "edit") => setMode(mode === choice ? null : choice);
   const close = () => setMode(null);
@@ -191,8 +192,8 @@ function CheckRow({ panel, item, retired = false }: { panel: Panel; item: TestCa
           type="checkbox"
           className="mt-0.5 size-4 shrink-0 cursor-pointer accent-current disabled:cursor-default"
           checked={item.status === "passed"}
-          disabled={busy || !open || (!mine && !selectable(item.status))}
-          aria-label={`${mine ? "Record pass for" : selectable(item.status) ? "Claim" : stateLabels[item.status]} ${item.action}`}
+          disabled={busy || !open || (!mine && !claimable)}
+          aria-label={`${mine ? "Record pass for" : claimable ? "Claim" : stateLabels[item.status]} ${item.action}`}
           onChange={() => (mine ? toggle("passed") : claim())}
         />
         <div className="min-w-0 flex-1 space-y-1">
@@ -228,7 +229,7 @@ function CheckRow({ panel, item, retired = false }: { panel: Panel; item: TestCa
         </div>
       </div>
       <div className={lineClass}>
-        {open && selectable(item.status) && <ActionButton label="Claim" onClick={claim} primary disabled={busy} />}
+        {open && claimable && <ActionButton label="Claim" onClick={claim} primary disabled={busy} />}
         {open && mine && (
           <>
             <ActionButton label="Pass" primary onClick={() => toggle("passed")} disabled={busy} />

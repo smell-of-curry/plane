@@ -175,6 +175,49 @@ def test_no_retroactive_enrolment_and_paused_module(qa):
     assert qa.client.get(qa.path).data["build"]["available"] is False
 
 
+def test_unresolved_questions_hold_new_claims_until_the_answer_is_recorded(qa):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    Build.objects.filter(pk=fields["build_id"]).update(questions="Which route should we test?")
+    post(qa, "claim", fields, 409, client)
+    assert not Record.objects.filter(action="claim").exists()
+    assert client.get(qa.base).data == []
+    pending = client.get(qa.path).data
+    assert pending["build"]["available"] is True
+    assert not pending["can_test"]
+    assert not pending["can_manage"]
+    admin = qa.client.get(qa.path).data
+    assert admin["can_manage"] and admin["can_test"]
+    post(qa, "claim", fields, 409)
+    answer = "Use the north route."
+    post(qa, "clarify", {**fields, "answer": answer})
+    assert client.get(qa.base).data[0]["open_checks"] == 1
+    ready = client.get(qa.path).data
+    assert ready["can_test"] and not ready["build"]["questions"]
+    assert next(r for r in ready["build"]["records"] if r["action"] == "clarify")["details"]["answer"] == answer
+    post(qa, "claim", fields, client=client)
+
+
+def test_question_does_not_hide_or_duplicate_a_check_already_claimed(qa):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    post(qa, "claim", fields, client=client)
+    post(qa, "add", {"build_id": fields["build_id"], "spec": {**SPEC, "platform": "Mobile"}})
+    Build.objects.filter(pk=fields["build_id"]).update(questions="Which route should we test?")
+    post(qa, "claim", fields, client=client)
+    assert Record.objects.filter(action="claim").count() == 1
+    row = client.get(qa.base).data[0]
+    assert row["mine"] == 1 and row["open_checks"] == 0
+    assert client.get(qa.path).data["can_test"]
+    post(qa, "release", fields, client=client)
+    assert client.get(qa.base).data == []
+    post(qa, "claim", fields, 409, client)
+
+
 def test_single_claim_and_membership_revocation(qa):
     fields = add_check(qa)
     tester, client = member(qa, 20)
@@ -344,6 +387,52 @@ def test_agent_prepares_once_from_shared_context_and_cannot_pass_for_humans(qa):
         assert context["build"]["beh"] == CANDIDATE["beh"]
     assert Check.objects.get().status == "untested"
     assert not Build.objects.get().approved_at
+
+
+def test_checklist_knows_the_preview_and_excludes_private_artifacts(qa):
+    enroll(qa.issue, explicit=True)
+    evidence = deepcopy(CANDIDATE)
+    evidence.update(
+        installed_res="b" * 7,
+        resource_source="branch",
+        pins={"data": "c" * 40, "sdk": "d" * 40, "internal": "omit"},
+        run={"id": "run-pr-87-8", "coverage": "time only", "counts": {"passed": 6}, "artifacts": [{"index": 1}]},
+    )
+    qa.probe.side_effect = lambda *args: (evidence, "")
+    build = refresh(qa.issue.pk)
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.prepare_review", return_value={"checks": [SPEC]}) as propose,
+    ):
+        prepare(build)
+    _, context, _ = propose.call_args.args
+    preview = context["build"]
+    assert preview["checked_at"] and preview["server"] == "PR-87"
+    assert preview["resource_source"] == "branch" and preview["installed_res"] == "b" * 7
+    assert preview["pins"] == {"data": "c" * 40, "sdk": "d" * 40}
+    assert preview["run"]["coverage"] == "time only" and preview["run"]["counts"] == {"passed": 6}
+    assert "artifacts" not in preview["run"]
+    change = context["changes"][0]
+    assert (change["role"], change["number"], change["branch"]) == ("beh", 87, "example")
+    assert "author" not in change and "url" not in change
+    assert context["build"]["join"] == "Hub → PR-87"
+
+
+@pytest.mark.parametrize(
+    ("draft", "expected"),
+    [("None.", ""), ("No open questions", ""), ("None. Which items unlock?", "None. Which items unlock?")],
+)
+def test_only_an_actual_decision_holds_qa_invitations(qa, draft, expected):
+    enroll(qa.issue, explicit=True)
+    build = refresh(qa.issue.pk)
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.prepare_review", return_value={"checks": [SPEC], "questions": draft}),
+    ):
+        prepare(build)
+    build.refresh_from_db()
+    assert build.questions == expected
+    assert build.checks.get().status == Check.Status.UNTESTED
 
 
 def test_superseded_agent_response_is_discarded(qa):

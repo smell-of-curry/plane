@@ -6,7 +6,20 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { compact, errorMessage, progress, queue, selectable } from "./helpers.ts";
+import { answerForTesters, compact, errorMessage, progress, queue, selectable } from "./helpers.ts";
+
+test("show the latest lead answer beside the checks for this build", () => {
+  const old = { action: "clarify", actor: "Lead", at: "earlier", details: { answer: "Use a placeholder." } };
+  const latest = { ...old, at: "today", details: { answer: "Use the final texture." } };
+  const noise = { ...old, action: "prepared", details: { answer: "Ignore" } };
+  assert.deepEqual(answerForTesters([noise, latest, old]), {
+    answer: "Use the final texture.",
+    actor: "Lead",
+    at: "today",
+  });
+  assert.equal(answerForTesters([noise]), null);
+  assert.equal(answerForTesters([{ ...latest, details: { answer: {} } }, old]), null);
+});
 
 test("only explicit decisions count, even if automation passed", () => {
   assert.equal(progress([]).ready, false);

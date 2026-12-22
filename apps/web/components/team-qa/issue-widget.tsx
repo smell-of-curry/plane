@@ -17,7 +17,7 @@ import { Checklist } from "./checklist";
 import { qaClient, qaPath, useReviewRefresh } from "./client";
 import { History, Preview, Pulls } from "./evidence";
 import { ActionButton, CopyDraft, Field, formClass, inputClass, lineClass, linkClass } from "./fields";
-import { compact, displayDate, errorMessage, formFields } from "./helpers";
+import { answerForTesters, compact, displayDate, errorMessage, formFields } from "./helpers";
 import { ReleasePreparation } from "./release";
 import type { Operation, Panel, Related, ReviewProps } from "./types";
 
@@ -41,6 +41,7 @@ function LinkedEvidence({ related, slug }: Related & { slug: string }) {
 
 function BuildPanel({ panel }: { panel: Panel }) {
   const { build, review, busy, send } = panel;
+  const decision = answerForTesters(build.records);
   return (
     <>
       <Preview build={build} slug={panel.workspaceSlug} issueId={review.issue_id} />
@@ -53,10 +54,14 @@ function BuildPanel({ panel }: { panel: Panel }) {
       )}
       {build.questions && (
         <div className={formClass}>
-          <p className="whitespace-pre-wrap">
-            <strong>Open questions </strong>
-            {build.questions}
-          </p>
+          <strong className="block">Questions for a lead</strong>
+          {build.available && !build.approved_at && (
+            <p className="text-body-xs-regular text-secondary">
+              {review.checked_at && `Preview server and installed packs checked ${displayDate(review.checked_at)}. `}A
+              lead must answer before testers can claim new checks.
+            </p>
+          )}
+          <p className="whitespace-pre-wrap">{build.questions}</p>
           {review.can_manage && build.available && !build.approved_at && (
             <form
               className="space-y-2"
@@ -71,6 +76,15 @@ function BuildPanel({ panel }: { panel: Panel }) {
               <ActionButton label="Record answer" submit disabled={busy} />
             </form>
           )}
+        </div>
+      )}
+      {!build.questions && decision && (
+        <div className={formClass}>
+          <strong className="block">Answer for testers</strong>
+          <p className="whitespace-pre-wrap">{decision.answer}</p>
+          <p className="text-body-xs-regular text-secondary">
+            {decision.actor || "Project lead"} · {displayDate(decision.at)}
+          </p>
         </div>
       )}
       {build.approved_at && (
