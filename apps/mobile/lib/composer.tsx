@@ -18,7 +18,7 @@ import { Button, Caption, IconButton, ui, useColors } from "./ui";
 
 export type ComposerHandle = { reply: (id: number) => void };
 
-function useRoomDraft(me: string, roomId: string) {
+function useRoomDraft(me: string, roomId: string, demo: boolean) {
   const [draft, setDraft] = useState<LocalDraft>();
   const [saving, setSaving] = useState("");
   const latest = useRef<LocalDraft | undefined>(undefined);
@@ -29,13 +29,13 @@ function useRoomDraft(me: string, roomId: string) {
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const flush = useCallback(() => {
     clearTimeout(timer.current);
-    if (!pending.current || current.current !== sessionGeneration()) return;
+    if (demo || !pending.current || current.current !== sessionGeneration()) return;
     const unsaved = pending.current;
     pending.current = undefined;
     void saveDraft(me, roomId, unsaved)
       .then(() => setSaving(""))
       .catch(() => setSaving("Couldn’t save this draft on your phone."));
-  }, [me, roomId]);
+  }, [me, roomId, demo]);
   const replace = useCallback(
     (next: LocalDraft, immediate = false) => {
       latest.current = next;
@@ -62,18 +62,20 @@ function useRoomDraft(me: string, roomId: string) {
         requestAnimationFrame(() => field.current?.focus());
       } else setDraft(restored);
     }
-    void loadDraft(me, roomId).then(restore, () => {
-      if (!mounted) return;
-      restore();
-      setSaving("An earlier draft could not be restored.");
-    });
+    if (demo) restore();
+    else
+      void loadDraft(me, roomId).then(restore, () => {
+        if (!mounted) return;
+        restore();
+        setSaving("An earlier draft could not be restored.");
+      });
     return () => {
       mounted = false;
       unsubscribe();
       flush();
       latest.current = undefined;
     };
-  }, [me, roomId, flush, replace]);
+  }, [me, roomId, flush, replace, demo]);
   return { draft, saving, latest, field, pendingReply, current, flush, replace };
 }
 
@@ -89,8 +91,8 @@ export function Composer({
   sent: (message: Message) => void;
 }) {
   const c = useColors(),
-    { team, offline } = useSession();
-  const { draft, saving, latest, field, pendingReply, current, flush, replace } = useRoomDraft(team.me, room.id);
+    { team, offline, demo } = useSession();
+  const { draft, saving, latest, field, pendingReply, current, flush, replace } = useRoomDraft(team.me, room.id, demo);
   const [problem, setProblem] = useState("");
   const [options, setOptions] = useState(false);
   const lastTyped = useRef(0);
@@ -111,7 +113,7 @@ export function Composer({
       const message = await sendMessage(room.id, { ...outgoing, mentions: mentions(outgoing.text, contacts) });
       if (current.current !== sessionGeneration()) return;
       if (latest.current?.unsent?.client_id === outgoing.client_id) replace(finishSend(latest.current, true), true);
-      else if (!latest.current) {
+      else if (!demo && !latest.current) {
         // The server has accepted this message. A storage failure can leave
         // its original retry key on disk, but must not turn it into a new send.
         void confirmClosedDraft(team.me, room.id, outgoing.client_id).catch(() => undefined);
@@ -119,6 +121,7 @@ export function Composer({
       sent(message);
     },
     {
+      allowDemoChat: true,
       refresh: false,
       onError: (error) => {
         if (latest.current) replace(finishSend(latest.current, false), true);
@@ -295,23 +298,27 @@ export function Composer({
         </ScrollView>
       ) : null}
       <View style={[ui.row, { gap: 1, alignItems: "flex-end" }]}>
-        <PickFile
-          compact
-          disabled={send.busy}
-          limit={8 - draft.files.length}
-          add={(files) =>
-            update({ files: [...new Map([...draft.files, ...files].map((file) => [file.uri, file])).values()] })
-          }
-        />
-        <IconButton
-          icon={options ? "close-circle-outline" : "add-circle-outline"}
-          label="Mention or request"
-          disabled={send.busy}
-          onPress={() => {
-            Keyboard.dismiss();
-            setOptions(!options);
-          }}
-        />
+        {!demo && (
+          <>
+            <PickFile
+              compact
+              disabled={send.busy}
+              limit={8 - draft.files.length}
+              add={(files) =>
+                update({ files: [...new Map([...draft.files, ...files].map((file) => [file.uri, file])).values()] })
+              }
+            />
+            <IconButton
+              icon={options ? "close-circle-outline" : "add-circle-outline"}
+              label="Mention or request"
+              disabled={send.busy}
+              onPress={() => {
+                Keyboard.dismiss();
+                setOptions(!options);
+              }}
+            />
+          </>
+        )}
         <TextInput
           ref={field}
           accessibilityLabel="Message"
@@ -336,7 +343,7 @@ export function Composer({
           onBlur={flush}
           onChangeText={(text) => {
             update({ text });
-            if (!offline && text && Date.now() - lastTyped.current > 4000) {
+            if (!demo && !offline && text && Date.now() - lastTyped.current > 4000) {
               lastTyped.current = Date.now();
               void teamPost("rooms/" + room.id + "/", { typing: true }).catch(() => undefined);
             }

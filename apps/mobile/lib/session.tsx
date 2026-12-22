@@ -13,7 +13,7 @@ import * as SecureStore from "expo-secure-store";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Alert, AppState, Platform, Pressable, View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { SafeAreaProvider, useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PlaneError,
   denied,
@@ -34,6 +34,8 @@ import { foregroundChange, pushRoute } from "./logic";
 import { clearPreviews } from "./media-cache";
 import { SignIn } from "./sign-in";
 import { demoTeam, demoFixture, setDemoMode } from "./demo";
+import { AppUpdate } from "./update-ui";
+import { clearUpdates } from "./update-client";
 import { Body, Button, Icon, IconButton, Load, ui, useColors } from "./ui";
 
 type SessionContext = {
@@ -90,13 +92,13 @@ export function useRead<T>(path: string, enabled = true) {
 
 export function useAction<T = void>(
   action: (arg: T) => Promise<unknown>,
-  options: { onError?: (error: unknown) => void; refresh?: boolean } = {}
+  options: { onError?: (error: unknown) => void; refresh?: boolean; allowDemoChat?: boolean } = {}
 ) {
   const { refresh, demo } = useSession();
   const locked = useRef(false);
   const mutation = useMutation({
     mutationFn: async (arg: T) => {
-      if (demo) {
+      if (demo && !options.allowDemoChat) {
         Alert.alert("Demo mode", "This action is unavailable in the local demo. No changes were sent.");
         locked.current = false;
         return;
@@ -308,6 +310,7 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
     <Session.Provider value={context}>
       {children}
       <SyncAlerts />
+      <AppUpdate active={active} offline={offline} />
     </Session.Provider>
   );
 }
@@ -373,13 +376,13 @@ function SessionGate({ children }: { children: ReactNode }) {
     router = useRouter();
   const [closing, setClosing] = useState(false);
   const [demo, setDemo] = useState(false);
+  const insets = useSafeAreaInsets();
   const demoQueryClient = useMemo(() => new QueryClient(), []);
   const exitDemo = useCallback(() => {
     setDemoMode(false);
     demoQueryClient.clear();
     setDemo(false);
-    router.replace("/");
-  }, [demoQueryClient, router]);
+  }, [demoQueryClient]);
   const demoContext = useMemo(
     () => ({
       team: demoTeam,
@@ -424,6 +427,7 @@ function SessionGate({ children }: { children: ReactNode }) {
       await SecureStore.setItemAsync(pendingLogoutKey, "1");
       await client.cancelQueries();
       endClientSession();
+      clearUpdates();
       await Promise.allSettled([
         unregisterPush(),
         forgetDrafts(),
@@ -440,12 +444,16 @@ function SessionGate({ children }: { children: ReactNode }) {
     }
   }
   if (demo) {
-    setDemoMode(true);
     return (
       <QueryClientProvider client={demoQueryClient}>
         <Session.Provider value={demoContext}>
           <View style={{ flex: 1 }}>
-            <View style={[ui.row, { paddingHorizontal: 12, paddingVertical: 5, backgroundColor: c.tint }]}>
+            <View
+              style={[
+                ui.row,
+                { paddingHorizontal: 12, paddingTop: insets.top + 5, paddingBottom: 5, backgroundColor: c.tint },
+              ]}
+            >
               <View style={ui.flex}>
                 <Body strong lines={1}>
                   Local demo · fictional sample data
@@ -453,13 +461,12 @@ function SessionGate({ children }: { children: ReactNode }) {
               </View>
               <Button small label="Exit demo" onPress={exitDemo} />
             </View>
-            <View style={{ flex: 1 }}>{children}</View>
+            <SafeAreaProvider style={{ flex: 1 }}>{children}</SafeAreaProvider>
           </View>
         </Session.Provider>
       </QueryClientProvider>
     );
   }
-  setDemoMode(false);
   if (closing || team === undefined)
     return (
       <View style={{ flex: 1, justifyContent: "center", backgroundColor: c.background }}>
@@ -469,7 +476,10 @@ function SessionGate({ children }: { children: ReactNode }) {
   if (!team)
     return (
       <SignIn
-        onDemo={() => setDemo(true)}
+        onDemo={() => {
+          setDemoMode(true);
+          setDemo(true);
+        }}
         onSuccess={(value) => {
           client.setQueryData(INDEX, value);
         }}

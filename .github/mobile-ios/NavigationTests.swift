@@ -9,6 +9,19 @@ final class NavigationTests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
         app.terminate()
+        if name.contains("testDemoSignedOut") {
+            _ = try fixture("reset?signedout")
+            app.launch()
+            let welcome = app.descendants(matching: .any).matching(
+                NSPredicate(format: "label CONTAINS[c] %@", "Try a demo")
+            ).firstMatch
+            guard welcome.waitForExistence(timeout: 40) else {
+                capture("missing-signin")
+                XCTFail("App state \(app.state.rawValue). Sign-in never appeared. \(app.debugDescription)")
+                return
+            }
+            return
+        }
         // Relaunch preserves Keychain drafts. Exercise pending sends in their own room.
         let reset = name.contains("testQANotification") ? "reset?notice" : "reset"
         _ = try fixture(name.contains("testSendingWhileChangingScreens") ? "reset?delayed" : reset)
@@ -302,5 +315,42 @@ final class NavigationTests: XCTestCase {
         visible(find("New group message"))
         XCTAssertTrue(jump.waitForNonExistence(timeout: 5))
         XCTAssertEqual(try fixture("counts")["read:66"], 1)
+    }
+
+    func testDemoSignedOut() throws {
+        visible(find("Sign in to Plane"))
+        visible(find("Try a demo"))
+        XCTAssertFalse(app.tabBars.firstMatch.exists)
+        let signedOut = try fixture("counts")
+        find("Try a demo", type: .button).tap()
+        guard app.tabBars.firstMatch.waitForExistence(timeout: 20) else {
+            capture("missing-demo-tabs")
+            XCTFail("Demo tabs never appeared. \(app.debugDescription)")
+            return
+        }
+        visible(find("Local demo · fictional sample data"))
+        XCTAssertFalse(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Server Updates'")).firstMatch.exists)
+        tab("Projects")
+        find("Atlas Mobile").tap()
+        belowHeader(find("Find a module"))
+        visible(find("Mobile review"))
+        capture("demo-project")
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        tab("People")
+        find("Atlas Mobile team").tap()
+        visible(find("The latest build is ready for review."))
+        let input = find("Message", type: .textView)
+        input.tap()
+        guard waitForKeyboard(visible: true) != nil else { return }
+        input.typeText("Sent from the local demo")
+        find("Send message").tap()
+        visible(find("Sent from the local demo", type: .staticText))
+        capture("demo-chat")
+        XCTAssertEqual(signedOut, try fixture("counts"), "Demo mode caused network traffic")
+        find("Exit demo", type: .button).tap()
+        visible(find("Sign in to Plane"))
+        visible(find("Try a demo"))
+        XCTAssertTrue(app.tabBars.firstMatch.waitForNonExistence(timeout: 8), app.debugDescription)
+        capture("demo-exit")
     }
 }

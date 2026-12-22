@@ -10,6 +10,7 @@ import { teamPost } from "../lib/api";
 import { origin } from "../lib/deployment";
 import { validHour } from "../lib/logic";
 import { useAction, useSession } from "../lib/session";
+import { UpdateSettings } from "../lib/update-ui";
 import { Button, Caption, Card, Field, Row, Screen, Section, ui } from "../lib/ui";
 
 export default function Preferences() {
@@ -142,6 +143,7 @@ export default function Preferences() {
           onPress={() => profile.run()}
         />
       </Card>
+      <UpdateSettings />
       <Button
         label="Sign out"
         icon="log-out-outline"

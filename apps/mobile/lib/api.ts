@@ -48,10 +48,11 @@ function errorMessage(data: unknown, status: number) {
 type RequestOptions = { method?: "POST" | "PATCH" | "GET"; body?: object; signal?: AbortSignal; form?: boolean };
 export async function request<T>(path: string, { method, body, signal, form }: RequestOptions = {}): Promise<T> {
   if (isDemoMode()) {
-    if ((method || "GET") === "GET") {
+    if (!body && (method || "GET") === "GET") {
       const fixture = demoFixture<T>(path);
       if (fixture !== undefined) return fixture;
     }
+    if (body && path.startsWith(teamRoot) && ("read" in body || "typing" in body || "seen" in body)) return {} as T;
     const match = path.match(/rooms\/([^/]+)\/messages\/$/);
     const text = body && "text" in body ? String((body as { text: string }).text ?? "").trim() : "";
     if (match && text) return demoReply(match[1], text) as T;

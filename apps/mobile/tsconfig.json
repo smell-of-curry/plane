@@ -5,5 +5,5 @@
     "noEmit": true,
     "allowImportingTsExtensions": true
   },
-  "include": ["app/**/*.tsx", "lib/**/*.ts", "lib/**/*.tsx", ".expo/types/**/*.ts"]
+  "include": ["app/**/*.tsx", "lib/**/*.ts", "lib/**/*.tsx", "modules/**/*.ts", ".expo/types/**/*.ts"]
 }

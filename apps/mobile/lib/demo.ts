@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import type { Check, Feed, History, IssuePage, Module, Profile, Review, State, Team } from "./contracts";
+import type { Check, Feed, History, Issue, IssuePage, Item, Module, Profile, Review, State, Team } from "./contracts";
 
 let active = false;
 
@@ -71,7 +71,7 @@ const modules: Module[] = [
     total_issues: 3,
   },
 ];
-const issue = {
+const issue: Issue = {
   id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
   project_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
   sequence_id: 24,
@@ -82,6 +82,13 @@ const issue = {
   assignee_ids: [person.id],
   priority: "medium",
   updated_at: "2026-12-22T12:00:00Z",
+};
+const workItem: Item = {
+  id: issue.id,
+  name: issue.name,
+  identifier: "ATL-" + issue.sequence_id,
+  project_id: issue.project_id,
+  state: "In Progress",
 };
 const checks: Check[] = [
   {
@@ -118,6 +125,7 @@ const review: Review = {
     risks: "No network or account changes.",
     questions: "",
     approved_at: null,
+    approved_by: null,
     superseded_at: null,
     release: null,
     checks,
@@ -172,18 +180,83 @@ const feed: Feed = {
     },
   ],
 };
-const profile: Profile = { person, work: [issue], activity: [] };
+
+const uuid = "[0-9a-fA-F]{8}-(?:[0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}";
+const slug = "[A-Za-z0-9_-]+";
+const projectId = demoTeam.projects[0].id;
+const roomId = demoTeam.rooms[0].id;
+
+function split(path: string) {
+  const cut = path.indexOf("?");
+  return {
+    pathname: cut >= 0 ? path.slice(0, cut) : path,
+    query: new URLSearchParams(cut >= 0 ? path.slice(cut + 1) : ""),
+  };
+}
+function route(pathname: string, pattern: string) {
+  return pathname.match(new RegExp("^" + pattern + "$"));
+}
+function profileFor(userId: string): Profile | undefined {
+  const member = demoTeam.people.find((entry) => entry.id === userId);
+  if (!member) return undefined;
+  return { person: member, work: member.id === person.id ? [workItem] : [], activity: [] };
+}
+function issuePage(query: URLSearchParams): IssuePage {
+  const state = query.get("state");
+  const module = query.get("module");
+  const name = query.get("name")?.trim().toLowerCase();
+  const results =
+    (!state || issue.state_id === state) &&
+    (!module || issue.module_ids?.includes(module)) &&
+    (!name || issue.name.toLowerCase().includes(name))
+      ? [issue]
+      : [];
+  return { results, next_page_results: false, next_cursor: "" };
+}
+function historyFor(query: URLSearchParams): History {
+  const room = demoTeam.rooms[0];
+  let messages = replies.filter((entry) => entry.room_id === room.id);
+  const before = Number(query.get("before"));
+  const around = Number(query.get("around"));
+  const needle = query.get("q")?.trim().toLowerCase();
+  if (needle) messages = messages.filter((entry) => !entry.deleted && entry.text.toLowerCase().includes(needle));
+  if (Number.isSafeInteger(before) && before > 0) messages = messages.filter((entry) => entry.id < before);
+  else if (Number.isSafeInteger(around) && around > 0) {
+    const index = messages.findIndex((entry) => entry.id === around);
+    if (index >= 0) messages = messages.slice(Math.max(0, index - 25), index + 25);
+  }
+  return { room, messages, more: false };
+}
 
 export function demoFixture<T>(path: string): T | undefined {
-  if (path.endsWith("feed/")) return feed as T;
-  if (path.includes("profile/")) return profile as T;
-  if (path.endsWith("qa/"))
+  const { pathname, query } = split(path);
+  const team = "/api/workspaces/" + slug + "/team/";
+  const project = "/api/workspaces/" + slug + "/projects/";
+  if (route(pathname, team + "feed/")) return feed as T;
+  const profile = route(pathname, team + "profile/(" + uuid + ")/");
+  if (profile) return profileFor(profile[1]) as T;
+  if (route(pathname, team + "qa/"))
     return [{ id: issue.id, project_id: issue.project_id, name: review.name, available: true, pending: 1 }] as T;
-  if (path.includes("qa/") && path.endsWith("/")) return review as T;
-  if (path.endsWith("modules/")) return modules as T;
-  if (path.endsWith("states/")) return states as T;
-  if (path.includes("issues/"))
-    return { results: [issue], next_page_results: false, next_cursor: "" } as IssuePage as T;
-  if (path.includes("messages/")) return { room: demoTeam.rooms[0], messages: replies, more: false } as History as T;
+  const qa = route(pathname, team + "qa/(" + uuid + ")/");
+  if (qa) return (qa[1] === issue.id ? review : undefined) as T;
+  const messages = route(pathname, team + "rooms/(" + uuid + ")/messages/");
+  if (messages) return (messages[1] === roomId ? historyFor(query) : undefined) as T;
+  const modulesPath = route(pathname, project + "(" + uuid + ")/modules/");
+  if (modulesPath) return (modulesPath[1] === projectId ? modules : undefined) as T;
+  const statesPath = route(pathname, project + "(" + uuid + ")/states/");
+  if (statesPath) return (statesPath[1] === projectId ? states : undefined) as T;
+  const issues = route(pathname, project + "(" + uuid + ")/issues/");
+  if (issues) return (issues[1] === projectId ? issuePage(query) : undefined) as T;
+  const detail = route(pathname, project + "(" + uuid + ")/issues/(" + uuid + ")/");
+  if (detail) return (detail[1] === projectId && detail[2] === issue.id ? issue : undefined) as T;
+  const comments = route(pathname, project + "(" + uuid + ")/issues/(" + uuid + ")/history/");
+  if (comments) return (comments[1] === projectId && comments[2] === issue.id ? [] : undefined) as T;
+  const files = route(
+    pathname,
+    "/api/assets/v2/workspaces/" + slug + "/projects/(" + uuid + ")/issues/(" + uuid + ")/attachments/"
+  );
+  if (files) return (files[1] === projectId && files[2] === issue.id ? [] : undefined) as T;
+  const browse = route(pathname, "/api/workspaces/" + slug + "/work-items/([^/]+)/");
+  if (browse) return (browse[1].toUpperCase() === workItem.identifier ? issue : undefined) as T;
   return undefined;
 }
