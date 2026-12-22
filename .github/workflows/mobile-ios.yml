@@ -19,7 +19,7 @@ permissions:
 jobs:
   simulator:
     name: iPhone navigation and messaging
-    runs-on: macos-26-intel
+    runs-on: macos-26
     timeout-minutes: 85
     env:
       EXPO_NO_TELEMETRY: 1
@@ -75,19 +75,29 @@ jobs:
           (cd ios && pod install --silent)
           ruby -rxcodeproj -e '' || gem install --user-install --no-document xcodeproj
           ruby "$GITHUB_WORKSPACE/.github/mobile-ios/add-target.rb"
+      - name: Compile the simulator app and UI tests
+        run: |
+          cd "$RUNNER_TEMP/plane"
+          echo 'export FORCE_BUNDLING=1' >> ios/.xcode.env.local
+          set -o pipefail
+          xcodebuild build-for-testing -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
+            -destination "platform=iOS Simulator,id=$UDID" ONLY_ACTIVE_ARCH=YES \
+            -derivedDataPath "$RUNNER_TEMP/PlaneDerivedData" 2>&1 | \
+            awk '/^CompileC |^SwiftCompile / && ++steps % 100 == 0 {print "Compile tasks:", steps; fflush()}
+                 /^SwiftCompile .*NavigationTests|error:|^\*\*|^PhaseScriptExecution .*Bundle/ {print substr($0, 1, 360); fflush()}'
       - name: Exercise the installed app with synthetic data
+        timeout-minutes: 18
         run: |
           cd "$RUNNER_TEMP/plane"
           node "$GITHUB_WORKSPACE/.github/mobile-ios/fixture.mjs" > "$RUNNER_TEMP/requests.log" &
           server=$!
           trap 'kill "$server" || true' EXIT
-          echo 'export FORCE_BUNDLING=1' >> ios/.xcode.env.local
           set -o pipefail
           options=()
           if xcodebuild -help 2>&1 | grep 'collect-test-diagnostics ' >/dev/null; then
             options+=(-collect-test-diagnostics never)
           fi
-          xcodebuild test "${options[@]}" -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
+          xcodebuild test-without-building -derivedDataPath "$RUNNER_TEMP/PlaneDerivedData" "${options[@]}" -workspace "$(echo ios/*.xcworkspace)" -scheme PlaneSmoke -configuration Release \
             -destination "platform=iOS Simulator,id=$UDID" -parallel-testing-enabled NO ONLY_ACTIVE_ARCH=YES \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 240 \
             -resultBundlePath "$RUNNER_TEMP/Mobile.xcresult" 2>&1 | \
@@ -105,7 +115,7 @@ jobs:
               --predicate 'process == "PlaneWorkspace" && (eventMessage CONTAINS[c] "TypeError" OR eventMessage CONTAINS[c] "Unhandled JS Exception" OR eventMessage CONTAINS[c] "Fatal error")' \
               | grep -viE 'https?:|token|secret|keychain|credentials' | tail -10 | cut -c1-260 || true
           fi
-          if [[ -d "$RUNNER_TEMP/Mobile.xcresult" ]]; then
+          if [[ -s "$RUNNER_TEMP/Mobile.xcresult/Info.plist" ]]; then
             xcrun xcresulttool get test-results summary --path "$RUNNER_TEMP/Mobile.xcresult" > "$RUNNER_TEMP/summary.json"
             xcrun xcresulttool export attachments --path "$RUNNER_TEMP/Mobile.xcresult" --output-path "$RUNNER_TEMP/screen-captures"
             node <<'JS'
