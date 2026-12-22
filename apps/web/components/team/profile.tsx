@@ -12,7 +12,7 @@ import { Button } from "@makeplane/propel/components/button";
 import { Input } from "@makeplane/propel/components/input";
 import { Switch } from "@makeplane/propel/components/switch";
 import { setToast } from "@plane/blocks/toast";
-import { calculateTimeAgo, getFileURL } from "@plane/utils";
+import { calculateTimeAgo, cn, getFileURL } from "@plane/utils";
 import { AgentWork } from "./agent-work";
 import { AgentActivity } from "./activity";
 import { teamClient } from "./client";
@@ -117,7 +117,9 @@ export function TeamProfilePanel(props: ProfileProps) {
   };
 
   return (
-    <div className={mine ? "flex flex-col" : "flex h-full min-h-0 flex-col overflow-y-auto bg-surface-1 p-4"}>
+    <div
+      className={cn("flex min-w-0 flex-col wrap-anywhere", !mine && "h-full min-h-0 overflow-y-auto bg-surface-1 p-4")}
+    >
       <div className="mb-4 flex items-start justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Avatar
@@ -326,7 +328,7 @@ export function TeamProfilePanel(props: ProfileProps) {
           <ul className="flex flex-col gap-2">
             {data.activity.map((post) => (
               <li key={post.id} className="rounded-md border border-subtle p-2">
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="neutral" size="sm" label={post.kind} />
                   <span className="text-caption-md-regular text-tertiary">{calculateTimeAgo(post.created_at)}</span>
                 </div>
