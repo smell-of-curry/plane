@@ -149,7 +149,7 @@ export function TeamHomeActivity({ workspaceSlug }: Props) {
           return (
             <article key={post.id} className="flex gap-3 rounded-lg border border-subtle bg-surface-1 p-3">
               <Avatar size="sm" src={getFileURL(author?.avatar ?? "")} alt={author?.name ?? "Member"} />
-              <div className="min-w-0 flex-1">
+              <div className="min-w-0 flex-1 wrap-anywhere">
                 <div className="flex flex-wrap items-baseline gap-x-2 text-body-xs-regular text-tertiary">
                   {author ? (
                     <Link
@@ -170,7 +170,7 @@ export function TeamHomeActivity({ workspaceSlug }: Props) {
                   </time>
                   {post.message_count && post.message_count > 1 ? <span>{post.message_count} messages</span> : null}
                 </div>
-                <p className="mt-1 text-body-sm-regular break-words whitespace-pre-wrap text-secondary">{post.text}</p>
+                <p className="mt-1 text-body-sm-regular whitespace-pre-wrap text-secondary">{post.text}</p>
                 {href && (
                   <Link href={href} className="mt-1 inline-block text-body-xs-medium text-accent-primary">
                     {post.room_id
