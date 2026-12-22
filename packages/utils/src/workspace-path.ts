@@ -13,6 +13,7 @@ const paths = new Set([
   "browse",
   "drafts",
   "home",
+  "mobile-apps",
   "notifications",
   "people",
   "profile",

@@ -41,7 +41,11 @@ export function TeamProfileEditor({ slug, person, people, wide = false, canManag
       await teamClient.updateProfile(slug, draft, canManage ? person.id : undefined);
       await Promise.all([refreshTeamProfile(slug, person.id), refreshTeamIndex(slug)]);
       setDraft({});
-      setToast({ type: "success", title: "Profile saved", message: "Your team profile is up to date." });
+      setToast({
+        type: "success",
+        title: "Profile saved",
+        message: canManage ? "The team profile is up to date." : "Your team profile is up to date.",
+      });
     } catch (error) {
       setToast({ type: "error", title: "Could not save profile", message: errorDetail(error) });
     } finally {

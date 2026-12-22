@@ -134,7 +134,14 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
     {
       key: "Team role",
       content: "Team role",
-      tdRender: (rowData: RowData) => <MemberTeamRole label={teamRoles.get(rowData.member.id)} />,
+      tdRender: (rowData: RowData) => (
+        <MemberTeamRole
+          label={teamRoles.get(rowData.member.id)}
+          slug={workspaceSlug.toString()}
+          userId={rowData.member.id}
+          editable={canManageTeamProfile && !rowData.member.is_bot}
+        />
+      ),
     },
     {
       key: "Joining Date",

@@ -79,6 +79,10 @@ def _start_build(review, report, fingerprint):
                 latest.evidence = report
                 latest.save(update_fields=["evidence"])
             return latest
+        if latest.questions:
+            from .lead_request import close_request
+
+            close_request(latest, "This preview has been replaced. See the current QA checklist.")
         latest.superseded_at = timezone.now()
         latest.save(update_fields=["superseded_at"])
     new = Build.objects.create(review=review, fingerprint=fingerprint, evidence=report)

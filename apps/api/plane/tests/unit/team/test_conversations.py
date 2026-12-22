@@ -246,6 +246,20 @@ def test_personal_sidebar_is_private_and_survives_notification_changes(chat):
     assert _ok(viewer.get(f"{base}index/"))["sidebar"]["people"] == [peer]
 
 
+def test_pinning_a_hidden_group_restores_only_my_sidebar(chat):
+    base, viewer = chat["base"], chat["admin_c"]
+    group = _group(chat)["id"]
+    for client in (viewer, chat["member_c"]):
+        _ok(_post(client, base + "sidebar/", {"hide": {"room": group, "hidden": True}}))
+    assert _ok(_post(viewer, f"{base}rooms/{group}/", {"pinned": True}))["pinned"]
+    mine = _ok(viewer.get(base + "index/"))
+    assert mine["sidebar"]["hidden"] == []
+    assert _room_by_kind(mine, "group")["pinned"]
+    other = _ok(chat["member_c"].get(base + "index/"))
+    assert other["sidebar"]["hidden"] == [group]
+    assert not _room_by_kind(other, "group")["pinned"]
+
+
 def test_sidebar_hide_preserves_messages_and_membership(chat):
     base, viewer = chat["base"], chat["admin_c"]
     path = f"{base}sidebar/"

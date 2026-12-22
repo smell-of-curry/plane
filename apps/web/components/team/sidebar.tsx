@@ -35,7 +35,7 @@ type SidebarProps = {
 type SidebarTab = "All" | "Groups" | "Agents" | "Hidden";
 
 const sidebarHeading = "px-2 pt-3 pb-1 text-body-xs-semibold text-tertiary";
-const sidebarRow = "flex min-w-0 items-center gap-1 rounded-md pr-2 hover:bg-layer-1-hover";
+const sidebarRow = "group/contact flex min-w-0 items-center gap-1 rounded-md pr-2 hover:bg-layer-1-hover";
 const sidebarOpenRow =
   "flex min-w-0 flex-1 items-center gap-3 rounded-md px-2 py-2 text-left focus-visible:ring-2 focus-visible:ring-accent-strong";
 

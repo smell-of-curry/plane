@@ -112,9 +112,16 @@ export const useMemberColumns = () => {
     },
     {
       key: "Team role",
-      content: t("Team role"),
+      content: "Team role",
       tdRender: (rowData: RowData) =>
-        !isSuspended(rowData) && <MemberTeamRole label={teamRoles.get(rowData.member.id)} />,
+        !isSuspended(rowData) && (
+          <MemberTeamRole
+            label={teamRoles.get(rowData.member.id)}
+            slug={workspaceSlug.toString()}
+            userId={rowData.member.id}
+            editable={isAdmin && !rowData.member.is_bot}
+          />
+        ),
     },
 
     {

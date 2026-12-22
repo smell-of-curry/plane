@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { mutate } from "swr";
-import { PinOutline } from "@makeplane/propel/icons";
+import { PinFilled, PinOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
 import { cn } from "@plane/utils";
 import { teamClient } from "../team/client";
@@ -61,6 +61,7 @@ type PinProps = { slug: string; name: string; pinned: boolean; roomId?: string; 
 
 export function PinButton({ slug, name, pinned, roomId, personId }: PinProps) {
   const [busy, setBusy] = useState(false);
+  const PinIcon = pinned ? PinFilled : PinOutline;
   const label = (pinned ? "Unpin " : "Pin ") + name;
   const toggle = async () => {
     if (busy) return;
@@ -86,12 +87,12 @@ export function PinButton({ slug, name, pinned, roomId, personId }: PinProps) {
       aria-pressed={pinned}
       disabled={busy}
       className={cn(
-        "grid size-7 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-layer-2-hover focus-visible:ring-2 focus-visible:ring-accent-strong disabled:opacity-50",
+        "grid size-7 shrink-0 cursor-pointer opacity-0 group-hover/contact:opacity-100 group-focus-within/contact:opacity-100 [@media(hover:none)]:opacity-100 [@media(pointer:coarse)]:opacity-100 place-items-center rounded-md hover:bg-layer-2-hover focus-visible:ring-2 focus-visible:ring-accent-strong disabled:opacity-50",
         pinned ? "text-accent-primary" : "text-tertiary hover:text-primary"
       )}
       onClick={() => void toggle()}
     >
-      <PinOutline aria-hidden className={cn("size-3.5", pinned && "fill-current")} />
+      <PinIcon aria-hidden className="size-4" />
     </button>
   );
 }

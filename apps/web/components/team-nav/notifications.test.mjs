@@ -145,6 +145,26 @@ test("destinations use people paths item browse paths and settings query", () =>
   assert.equal(peopleSettingsHref("acme"), "/acme/people/?settings=1");
 });
 
+test("QA alerts open the checklist hash; other kinds and missing identifiers stay put", () => {
+  const qa = {
+    id: "qa1",
+    project_id: "p1",
+    issue_id: "i1",
+    kind: "qa",
+    identifier: "BED-42",
+    text: "QA needs your attention",
+    created_at: "",
+  };
+  const assignment = { ...qa, id: "as1", kind: "assignment" };
+  const missing = { ...qa, identifier: undefined };
+  const stale = { ...qa, identifier: "", project_id: "", issue_id: "" };
+  assert.equal(alertHref("acme", qa), "/acme/browse/BED-42/#qa");
+  assert.equal(notificationItemHref("acme", { kind: "alert", id: "alert:qa1", alert: qa }), "/acme/browse/BED-42/#qa");
+  assert.equal(alertHref("acme", assignment), "/acme/browse/BED-42/");
+  assert.equal(alertHref("acme", missing), "/acme/projects/p1/issues/i1/");
+  assert.equal(alertHref("acme", stale), "/acme/people/");
+});
+
 test("markRoomReadId only accepts positive last_message_id", () => {
   assert.equal(markRoomReadId(room("x", { last_message_id: 42 })), 42);
   assert.equal(markRoomReadId(room("x", { last_message_id: null })), null);

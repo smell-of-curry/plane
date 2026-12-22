@@ -614,3 +614,181 @@ def test_digest_retries_only_when_due_and_counts_one_message(team_env):
     finally:
         _stop(patches)
     assert mail_cls.return_value.send.call_count == 2
+
+
+def _checklist_url(env, origin=WEB_URL):
+    env["issue"].refresh_from_db()
+    ident = f"{env['project'].identifier}-{env['issue'].sequence_id}"
+    return f"{origin}/{env['workspace'].slug}/browse/{ident}/#qa"
+
+
+def _qa_alert(env, key="qa-open"):
+    return _notify(
+        env,
+        project_id=env["project"].id,
+        issue_id=env["issue"].id,
+        kind="qa",
+        key=key,
+        message=None,
+    )
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_qa_email_and_push_open_checklist(team_env):
+    alert = _qa_alert(team_env)
+    patches, _, _, expo, mail_cls = _deliver()
+    try:
+        Alert.objects.filter(pk=alert.id).update(created_at=timezone.now() - timedelta(minutes=16), due=timezone.now())
+        deliver_pending()
+    finally:
+        _stop(patches)
+    checklist = _checklist_url(team_env)
+    data = expo.call_args.kwargs["json"][0]["data"]
+    assert data["kind"] == "qa"
+    assert data["project_id"] == str(team_env["project"].id)
+    assert data["issue_id"] == str(team_env["issue"].id)
+    body = mail_cls.call_args.kwargs["body"]
+    html = mail_cls.return_value.attach_alternative.call_args[0][0]
+    assert checklist in body
+    assert checklist in html
+    assert "Open checklist" in html
+    assert f"/projects/{team_env['project'].id}/issues/{team_env['issue'].id}/" not in body
+    alert.refresh_from_db()
+    assert alert.push_status == "sent"
+    assert alert.email_status == "sent"
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL, SINGLE_WORKSPACE_SLUG="test-workspace")
+def test_qa_email_uses_single_workspace_checklist_path(team_env):
+    alert = _qa_alert(team_env, key="qa-single")
+    patches, _, _, _, mail_cls = _deliver(redis_client=_redis(online=True))
+    try:
+        Alert.objects.filter(pk=alert.id).update(created_at=timezone.now() - timedelta(minutes=16), due=timezone.now())
+        deliver_pending()
+    finally:
+        _stop(patches)
+    team_env["issue"].refresh_from_db()
+    ident = f"{team_env['project'].identifier}-{team_env['issue'].sequence_id}"
+    short = f"{WEB_URL}/browse/{ident}/#qa"
+    body = mail_cls.call_args.kwargs["body"]
+    assert short in body
+    assert f"/{team_env['workspace'].slug}/browse/" not in body
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_qa_digest_opens_checklist(team_env):
+    team_env["profile"].preferences = {"email": True, "push": False, "digest": True}
+    team_env["profile"].save(update_fields=["preferences"])
+    alert = _qa_alert(team_env, key="qa-digest")
+    frozen = timezone.now()
+    if frozen.hour < 8:
+        frozen = frozen.replace(hour=9, minute=0, second=0, microsecond=0)
+    Alert.objects.filter(pk=alert.id).update(
+        created_at=frozen - timedelta(minutes=16),
+        due=frozen,
+        push_status="skipped",
+    )
+    patches, _, _, _, mail_cls = _deliver()
+    try:
+        with mock.patch("plane.team.delivery.timezone.now", return_value=frozen):
+            deliver_pending()
+    finally:
+        _stop(patches)
+    checklist = _checklist_url(team_env)
+    body = mail_cls.call_args.kwargs["body"]
+    html = mail_cls.return_value.attach_alternative.call_args[0][0]
+    assert checklist in body
+    assert checklist in html
+    assert "Open checklist" in html
+    alert.refresh_from_db()
+    assert alert.email_status == "sent"
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_non_qa_assignment_keeps_issue_deep_link(team_env):
+    alert = _notify(
+        team_env,
+        project_id=team_env["project"].id,
+        issue_id=team_env["issue"].id,
+        kind="assignment",
+        key="assignment:url",
+        message=None,
+    )
+    patches, _, _, expo, mail_cls = _deliver()
+    try:
+        Alert.objects.filter(pk=alert.id).update(created_at=timezone.now() - timedelta(minutes=16), due=timezone.now())
+        deliver_pending()
+    finally:
+        _stop(patches)
+    issue_link = f"/{team_env['workspace'].slug}/projects/{team_env['project'].id}/issues/{team_env['issue'].id}/"
+    data = expo.call_args.kwargs["json"][0]["data"]
+    assert "kind" not in data
+    assert data["project_id"] == str(team_env["project"].id)
+    assert data["issue_id"] == str(team_env["issue"].id)
+    body = mail_cls.call_args.kwargs["body"]
+    html = mail_cls.return_value.attach_alternative.call_args[0][0]
+    assert issue_link in body
+    assert "#qa" not in body
+    assert "Open work item" in html
+    assert "Open checklist" not in html
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_qa_missing_issue_does_not_invent_checklist(team_env):
+    alert = Alert.objects.create(
+        workspace=team_env["workspace"],
+        recipient=team_env["recipient"],
+        project=team_env["project"],
+        issue=None,
+        kind="qa",
+        text="",
+        key="qa-missing",
+        due=timezone.now(),
+        created_at=timezone.now() - timedelta(minutes=16),
+    )
+    patches, _, _, expo, mail_cls = _deliver()
+    try:
+        deliver_pending()
+    finally:
+        _stop(patches)
+    data = expo.call_args.kwargs["json"][0]["data"]
+    assert data.get("kind") == "qa"
+    assert "issue_id" not in data
+    body = mail_cls.call_args.kwargs["body"]
+    assert "#qa" not in body
+    assert "/browse/" not in body
+    alert.refresh_from_db()
+    assert alert.push_status == "sent"
+
+
+@pytest.mark.django_db
+@override_settings(WEB_URL=WEB_URL)
+def test_stale_qa_alert_is_not_delivered(team_env):
+    alert = Alert.objects.create(
+        workspace=team_env["workspace"],
+        recipient=team_env["recipient"],
+        project=team_env["project"],
+        issue=team_env["issue"],
+        kind="qa",
+        text="",
+        key=f"qa:{team_env['issue'].id}:initial:{team_env['recipient'].id}",
+        due=timezone.now(),
+        created_at=timezone.now() - timedelta(minutes=16),
+    )
+    patches, _, _, expo, mail_cls = _deliver()
+    try:
+        with mock.patch("plane.teamqa.notices.still_needed", return_value=False):
+            deliver_pending()
+    finally:
+        _stop(patches)
+    alert.refresh_from_db()
+    assert alert.push_status == "skipped"
+    assert alert.email_status == "skipped"
+    assert (alert.receipt or {}).get("skipped") == "qa_closed"
+    expo.assert_not_called()
+    mail_cls.return_value.send.assert_not_called()

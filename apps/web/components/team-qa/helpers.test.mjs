@@ -17,6 +17,7 @@ import {
   matchesCheck,
   progress,
   queue,
+  queueAction,
   selectable,
   testingState,
 } from "./helpers.ts";
@@ -45,10 +46,10 @@ test("only explicit decisions count, even if automation passed", () => {
 
 test("My work only shows available previews with outstanding checks", () => {
   const rows = [
-    { id: 1, available: true, mine: 0, open_checks: 2 },
-    { id: 2, available: true, mine: 1, open_checks: 0 },
-    { id: 3, available: false, mine: 1, open_checks: 0 },
-    { id: 4, available: true, mine: 0, open_checks: 0 },
+    { id: 1, available: true, paused: false, mine: 0, open_checks: 2, needs_answer: false },
+    { id: 2, available: true, paused: false, mine: 1, open_checks: 0, needs_answer: false },
+    { id: 3, available: false, paused: true, mine: 1, open_checks: 0, needs_answer: false },
+    { id: 4, available: true, paused: false, mine: 0, open_checks: 0, needs_answer: false },
   ];
   assert.deepEqual(
     queue(rows).map((row) => row.id),
@@ -57,6 +58,28 @@ test("My work only shows available previews with outstanding checks", () => {
   assert.equal(rows[0].id, 1);
   for (const status of ["failed", "passed", "exception", "claimed"]) assert.equal(selectable(status), false);
   for (const status of ["untested", "retest", "blocked"]) assert.equal(selectable(status), true);
+});
+
+test("leads see held questions first, testers keep claimed work and never a hold to start", () => {
+  const rows = [
+    { id: 1, available: true, paused: false, mine: 0, open_checks: 2, needs_answer: false },
+    { id: 2, available: true, paused: false, mine: 1, open_checks: 0, needs_answer: false },
+    { id: 3, available: true, paused: false, mine: 0, open_checks: 0, needs_answer: true },
+    { id: 4, available: true, paused: false, mine: 1, open_checks: 0, needs_answer: true },
+    { id: 5, available: false, paused: true, mine: 0, open_checks: 0, needs_answer: true },
+    { id: 6, available: false, paused: false, mine: 1, open_checks: 0, needs_answer: false },
+    { id: 7, available: true, paused: false, mine: 0, open_checks: 0, needs_answer: false },
+  ];
+  assert.deepEqual(
+    queue(rows).map((row) => row.id),
+    [3, 4, 2, 1]
+  );
+  assert.equal(queueAction(rows[2]), "Answer a question");
+  assert.equal(queueAction(rows[1]), "1 in progress");
+  assert.equal(queueAction(rows[0]), "2 available");
+  assert.equal(queueAction(rows[4]), "Paused");
+  assert.equal(queueAction(rows[5]), "Preview is not ready");
+  assert.equal(queueAction({ ...rows[4], paused: false }), "Preview is not ready");
 });
 
 test("release names and API conflicts remain readable", () => {

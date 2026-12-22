@@ -41,7 +41,7 @@ export const WorkItemDetailsHeader = observer(function WorkItemDetailsHeader() {
   if (!workspaceSlug || !projectId || !issueId) return null;
   return (
     <Header>
-      <Header.LeftItem>
+      <Header.LeftItem className="min-w-0 overflow-hidden">
         <Breadcrumbs isLoading={loader === "init-loader"}>
           <CommonProjectBreadcrumbs
             workspaceSlug={workspaceSlug?.toString()}

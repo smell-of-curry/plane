@@ -20,9 +20,11 @@ export type QueueItem = {
   project_id: string;
   name: string;
   available: boolean;
+  paused: boolean;
   pending: number;
   mine: number;
   open_checks: number;
+  needs_answer: boolean;
 };
 
 export type Pull = {

@@ -66,7 +66,9 @@ class MobileAppsView(TeamView):
         if slug != "pokebedrock":
             raise NotFound("Mobile apps unavailable.")
         data = _manifest(slug) or {}
-        return Response({"ios": _ios(data.get("ios")), "android": _android(data.get("android"))})
+        response = Response({"ios": _ios(data.get("ios")), "android": _android(data.get("android"))})
+        response["Cache-Control"] = "private, no-store"
+        return response
 
 
 class MobileAndroidView(MobileAppsView):
@@ -78,16 +80,19 @@ class MobileAndroidView(MobileAppsView):
         if not package:
             raise NotFound("Android package unavailable.")
         filename = f"Plane-{package['version']}-{package['build']}.apk"
-        path = (ROOT / filename).resolve()
-        if path.parent != ROOT.resolve() or not path.is_file() or path.stat().st_size != package["size"]:
+        path = ROOT / filename
+        if path.is_symlink() or not path.is_file() or path.stat().st_size != package["size"]:
             raise NotFound("Android package unavailable.")
-        digest = hashlib.sha256()
-        with path.open("rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != package["sha256"]:
-            raise NotFound("Android package unavailable.")
-        response = FileResponse(path.open("rb"), content_type="application/vnd.android.package-archive")
+        source = path.open("rb")
+        try:
+            digest = hashlib.file_digest(source, "sha256")
+            if digest.hexdigest() != package["sha256"]:
+                raise NotFound("Android package unavailable.")
+            source.seek(0)
+            response = FileResponse(source, content_type="application/vnd.android.package-archive")
+        except Exception:
+            source.close()
+            raise
         response["Content-Disposition"] = f'attachment; filename="{filename}"'
         response["Cache-Control"] = "private, no-store"
         return response

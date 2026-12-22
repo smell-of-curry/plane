@@ -39,23 +39,38 @@ def list_data(reviews, user):
                 & Q(checks__status__in=[Check.Status.UNTESTED, Check.Status.RETEST]),
             ),
         )
-        # Keep claims a tester already owns if preparation added a question in the meantime.
-        .filter(Q(questions="") | Q(mine__gt=0))
-        .values("review_id", "pending", "mine", "open_checks")
+        .values("review_id", "pending", "mine", "open_checks", "questions")
     )
-    counts = {row["review_id"]: {key: row[key] for key in ("pending", "mine", "open_checks")} for row in active}
-    return [
-        {
-            "id": review.pk,
-            "identifier": f"{review.project.identifier}-{review.issue.sequence_id}",
-            "project_id": review.project_id,
-            "name": feature(review.issue),
-            "available": not unavailable(review),
-            **counts[review.pk],
-        }
-        for review in reviews
-        if review.pk in counts and project_settings(review.project_id) and permissions(review.issue, user).test
-    ]
+    counts = {row["review_id"]: row for row in active}
+    rows = []
+    for review in reviews:
+        row = counts.get(review.pk)
+        if not row or not project_settings(review.project_id):
+            continue
+        allowed = permissions(review.issue, user)
+        if not allowed.test:
+            continue
+        held = bool(row["questions"])
+        # Testers keep the previous queue: hide a hold unless they already own a check.
+        if held and not allowed.manage and not row["mine"]:
+            continue
+        available = not unavailable(review)
+        rows.append(
+            {
+                "id": review.pk,
+                "identifier": f"{review.project.identifier}-{review.issue.sequence_id}",
+                "project_id": review.project_id,
+                "name": feature(review.issue),
+                "available": available,
+                "paused": review.paused,
+                "pending": row["pending"],
+                "mine": row["mine"],
+                "open_checks": row["open_checks"],
+                # Boolean only. Question text stays on the Review, and only a lead can answer.
+                "needs_answer": bool(allowed.manage and held and available),
+            }
+        )
+    return rows
 
 
 def _name(user):

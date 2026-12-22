@@ -10,7 +10,7 @@ import useSWR from "swr";
 import { itemPath } from "@/components/team/helpers";
 import { useUser } from "@/hooks/store/user";
 import { qaClient, qaPath, useReviewRefresh } from "./client";
-import { queue } from "./helpers";
+import { queue, queueAction } from "./helpers";
 
 export const YourQAChecks = observer(function YourQAChecks({ workspaceSlug }: { workspaceSlug: string }) {
   const { data: user } = useUser();
@@ -34,9 +34,7 @@ export const YourQAChecks = observer(function YourQAChecks({ workspaceSlug }: { 
               to={itemPath(workspaceSlug, review.identifier) + "#qa"}
             >
               <span className="min-w-0 text-body-sm-medium break-words text-primary">{review.name}</span>
-              <span className="text-body-xs-regular text-secondary">
-                {review.mine ? `${review.mine} in progress` : `${review.open_checks} available`}
-              </span>
+              <span className="text-body-xs-regular text-secondary">{queueAction(review)}</span>
             </Link>
           </li>
         ))}

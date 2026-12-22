@@ -135,8 +135,7 @@ export function sidebarRows(index: TTeamIndex, kind: "people" | "groups", includ
   const rows: SidebarRow[] = [];
   const seen = new Set<string>([me]);
   for (const room of sortRooms(rooms)) {
-    const pinnedGroupInPeople = includePinnedGroups && kind === "people" && isGroupRoom(room) && room.pinned;
-    if (kind === "people" ? !isPeopleRoom(room) && !pinnedGroupInPeople : !isGroupRoom(room)) continue;
+    if (kind === "people" ? !isPeopleRoom(room) : !isGroupRoom(room)) continue;
     // Merely visiting a project or opening an empty discussion must not crowd out real groups.
     if (room.kind !== "group" && room.has_messages === false && !room.pinned && !room.unread && room.kind !== "direct")
       continue;
@@ -168,7 +167,31 @@ export function sidebarRows(index: TTeamIndex, kind: "people" | "groups", includ
       });
     }
   }
-  return orderedRows(rows, sidebar?.[kind] ?? []);
+  const entries = orderedRows(rows, sidebar?.[kind] ?? []);
+  if (kind !== "people" || !includePinnedGroups) return entries;
+  // Group order and the people limit stay independent even when they share a heading.
+  return [...sidebarRows(index, "groups").filter((row) => row.pinned), ...entries];
+}
+
+export function sidebarRowIsGroup(item: SidebarRow): boolean {
+  return !!item.room && isGroupRoom(item.room);
+}
+
+export function sidebarReorder(
+  items: SidebarRow[],
+  sidebar: SidebarOrder | undefined,
+  kind: "people" | "groups",
+  combined: boolean
+) {
+  const ordered = (key: "people" | "groups") => {
+    const next = items.filter((item) => sidebarRowIsGroup(item) === (key === "groups")).map((item) => item.id);
+    const visible = new Set(next);
+    return [...next, ...(sidebar?.[key] ?? []).filter((id) => !visible.has(id))].slice(0, 500);
+  };
+  if (combined && kind === "people" && items.some(sidebarRowIsGroup)) {
+    return { people: ordered("people"), groups: ordered("groups") };
+  }
+  return { [kind]: ordered(kind) };
 }
 
 export function moveRow<T>(items: T[], from: number, to: number): T[] {
@@ -244,7 +267,10 @@ export function notificationBadgeCount(index: TTeamIndex): number {
 }
 
 export function alertHref(workspaceSlug: string, alert: TTeamAlert): string {
-  if (alert.identifier) return `/${workspaceSlug}/browse/${alert.identifier}/`;
+  if (alert.identifier) {
+    const path = `/${workspaceSlug}/browse/${alert.identifier}/`;
+    return alert.kind === "qa" ? `${path}#qa` : path;
+  }
   if (alert.project_id && alert.issue_id) {
     return `/${workspaceSlug}/projects/${alert.project_id}/issues/${alert.issue_id}/`;
   }

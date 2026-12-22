@@ -4,11 +4,12 @@
  * See the LICENSE file for details.
  */
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { singleWorkspaceSlug } from "@plane/utils";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
 import { useTeamIndex } from "../team-nav/use-team-index";
+import { MemberProfileDialog } from "./member-profile-dialog";
 
 // Use the viewer's existing directory. Never fetch individual profiles to fill a membership table.
 export function useMemberTeamRoles(slug: string) {
@@ -33,11 +34,41 @@ export function useMemberTeamRoles(slug: string) {
   }, [data, enabled, viewer?.id]);
 }
 
-export function MemberTeamRole({ label }: { label?: string }) {
-  if (!label) return null;
+export function MemberTeamRole({
+  label,
+  slug,
+  userId,
+  editable,
+}: {
+  label?: string;
+  slug: string;
+  userId: string;
+  editable: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const style = "block w-36 truncate text-left text-body-sm-regular text-secondary";
+  if (!editable || singleWorkspaceSlug !== slug) {
+    return (
+      <span className={style} title={label}>
+        {label || "—"}
+      </span>
+    );
+  }
   return (
-    <span className="block w-36 text-body-xs-regular wrap-anywhere whitespace-normal text-secondary" title={label}>
-      Team role · {label}
-    </span>
+    <>
+      <button
+        type="button"
+        className={
+          style +
+          " cursor-pointer rounded py-1 hover:text-accent-primary hover:underline focus-visible:ring-2 focus-visible:ring-accent-strong"
+        }
+        onClick={() => setOpen(true)}
+        title={label ? "Edit team role · " + label : "Set team role"}
+        aria-label={label ? "Edit team role · " + label : "Set team role"}
+      >
+        {label || "Set team role"}
+      </button>
+      {open && <MemberProfileDialog slug={slug} userId={userId} open onClose={() => setOpen(false)} />}
+    </>
   );
 }

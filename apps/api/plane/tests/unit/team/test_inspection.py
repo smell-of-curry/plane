@@ -23,7 +23,10 @@ from plane.db.models import (
     Workspace,
     WorkspaceMember,
 )
-from plane.team.models import Agent, Audit, Job, Message, Participant, Profile, Room
+from plane.team.models import Agent, Audit, Job, Message, Participant, Profile, Request, Room
+from plane.team.work import shared_work
+from plane.teamflow.models import FlowStep
+from plane.teamqa.models import Build, Check, Review
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
@@ -127,15 +130,16 @@ def test_directory_and_dm_share_current_work_without_disclosing_private_chats(en
     _job(env, issue=env.hidden, status="running")
     _job(env, message=_room(env, env.member), status="running")
     assert directory()[0]["work"] == []
+    issue = env.issue
+    issue.name = "Coding"
+    issue.save(update_fields=["name"])
     completed = _job(env, status="completed")
     run = directory()[0]["runs"][0]
     assert run["identifier"] == f"TEAM-{env.issue.sequence_id}"
     assert run["status"] == "completed"
     assert "context" not in run and "result" not in run and PRIVATE not in str(run)
     assert run["updated_at"]
-    issue = env.issue
-    issue.name = "Coding"
-    issue.save(update_fields=["name"])
+    assert isinstance(shared_work(env.ws.id, {env.bot.id: {issue.project_id}}).get(env.bot.id, []), list)
     IssueAssignee.objects.create(workspace=env.ws, project=issue.project, issue=issue, assignee=env.bot)
     assert directory()[0]["work"][0]["status"] == "assigned"
     assert directory()[0]["work"][0]["updated_at"]
@@ -288,3 +292,128 @@ def test_inactive_or_unshared_agents_and_removed_users_have_no_history(env):
     assert env.client.get(env.path).status_code == 404
     WorkspaceMember.objects.filter(workspace=env.ws, member=env.member).update(is_active=False)
     assert env.client.get(env.path).status_code == 403
+
+
+def _directory(env):
+    response = env.client.get(f"/api/workspaces/{env.ws.slug}/team/index/")
+    assert response.status_code == 200, response.content
+    assert PRIVATE.encode() not in response.content
+    return [p for p in response.json()["people"] if p["id"] == str(env.bot.id)][0]
+
+
+def _qa_agent(env):
+    env.agent.role = "qa"
+    env.agent.permissions = ["qa"]
+    env.agent.save(update_fields=["role", "permissions"])
+    env.issue.name = "Review"
+    env.issue.save(update_fields=["name"])
+
+
+def _work_request(env, *, author, recipient, issue, text=PRIVATE, resolved=False, project=None):
+    project = project or issue.project
+    room = Room.objects.create(
+        workspace=env.ws, kind="direct", name=PRIVATE, creator=author, project=project, purpose="work"
+    )
+    Participant.objects.create(room=room, user=author)
+    Participant.objects.create(room=room, user=recipient)
+    message = Message.objects.create(room=room, author=author, text=text, item=issue)
+    return Request.objects.create(
+        message=message,
+        recipient=recipient,
+        issue=issue,
+        kind="question",
+        answer=PRIVATE,
+        resolved_at=now() if resolved else None,
+    )
+
+
+def test_qa_summary_uses_live_review_state_without_private_text(env):
+    _qa_agent(env)
+    review = Review.objects.create(
+        issue=env.issue, project=env.issue.project, workspace=env.ws, reason=PRIVATE, observation={"note": PRIVATE}
+    )
+    hidden = Review.objects.create(issue=env.hidden, project=env.hidden.project, workspace=env.ws, reason=PRIVATE)
+    other = Workspace.objects.create(name="Foreign", slug=f"foreign-{uuid4().hex[:8]}", owner=env.admin)
+    foreign_issue = _project(other, "FGN", [env.bot])
+    Review.objects.create(issue=foreign_issue, project=foreign_issue.project, workspace=other, reason=PRIVATE)
+    person = _directory(env)
+    assert person["qa"] == [
+        {
+            "identifier": f"TEAM-{env.issue.sequence_id}",
+            "updated_at": person["qa"][0]["updated_at"],
+            "status": "waiting",
+        }
+    ]
+    assert person["qa"][0]["updated_at"]
+    assert person["work"][0]["status"] == "waiting"
+    assert person["work"][0]["identifier"] == f"TEAM-{env.issue.sequence_id}"
+    assert hidden.issue.project.identifier not in str(person["qa"])
+    build = Build.objects.create(
+        review=review, fingerprint="a" * 64, evidence={"secret": PRIVATE}, questions=PRIVATE, prepared_at=now()
+    )
+    Check.objects.create(build=build, spec={"action": PRIVATE}, signature="b" * 64, status="blocked")
+    person = _directory(env)
+    assert person["qa"][0]["status"] == "waiting"
+    assert PRIVATE not in str(person["qa"]) and PRIVATE not in str(person["work"])
+    build.questions = ""
+    build.save(update_fields=["questions"])
+    person = _directory(env)
+    assert person["qa"][0]["status"] == "held"
+    Check.objects.filter(build=build).update(status="passed")
+    person = _directory(env)
+    assert person["qa"][0]["status"] == "delivered"
+    review.paused = True
+    review.save(update_fields=["paused"])
+    person = _directory(env)
+    assert person["qa"][0]["status"] == "paused"
+    env.issue.state.group = "completed"
+    env.issue.state.save(update_fields=["group"])
+    person = _directory(env)
+    assert person["qa"] == [] and person["work"] == []
+
+
+def test_outgoing_questions_hide_recipient_and_dm_text(env):
+    env.issue.name = "Coding"
+    env.issue.save(update_fields=["name"])
+    outgoing = _work_request(env, author=env.bot, recipient=env.member, issue=env.issue)
+    _work_request(env, author=env.bot, recipient=env.member, issue=env.issue)
+    _work_request(env, author=env.member, recipient=env.bot, issue=env.issue)
+    _work_request(env, author=env.bot, recipient=env.member, issue=env.issue, resolved=True)
+    _work_request(env, author=env.bot, recipient=env.member, issue=env.hidden)
+    person = _directory(env)
+    assert person["questions"] == [
+        {
+            "identifier": f"TEAM-{env.issue.sequence_id}",
+            "updated_at": person["questions"][0]["updated_at"],
+            "status": "waiting",
+        }
+    ]
+    assert person["work"][0]["status"] == "waiting"
+    blob = str(person["questions"]) + str(person["work"])
+    assert PRIVATE not in blob
+    assert str(env.member.id) not in blob and str(outgoing.recipient_id) not in blob
+    assert "recipient" not in person["questions"][0] and "text" not in person["questions"][0]
+    outgoing.resolved_at = now()
+    outgoing.save(update_fields=["resolved_at"])
+    Request.objects.filter(issue=env.issue, message__author=env.bot, resolved_at=None).update(resolved_at=now())
+    person = _directory(env)
+    assert person["questions"] == [] and person["work"] == []
+
+
+def test_stale_module_pauses_do_not_replace_live_workflow(env):
+    env.issue.name = "Coding"
+    env.issue.save(update_fields=["name"])
+    IssueAssignee.objects.create(workspace=env.ws, project=env.issue.project, issue=env.issue, assignee=env.bot)
+    module = Module.objects.create(workspace=env.ws, project=env.issue.project, name="Shared feature", status="completed")
+    ModuleIssue.objects.create(module=module, issue=env.issue, workspace=env.ws, project=env.issue.project)
+    FlowStep.objects.create(module=module, issue=env.issue, key="coding", agent=env.bot, status="waiting")
+    person = _directory(env)
+    assert person["work"][0]["status"] == "assigned"
+    module.status = "paused"
+    module.save(update_fields=["status"])
+    person = _directory(env)
+    assert person["work"][0]["status"] == "paused"
+    module.status = "in-progress"
+    module.save(update_fields=["status"])
+    person = _directory(env)
+    assert person["work"][0]["status"] == "waiting"

@@ -6,7 +6,9 @@
 
 import React, { useState } from "react";
 import { observer } from "mobx-react";
-import { HelpOutline, PagesOutline, UserAltOutline } from "@makeplane/propel/icons";
+import { useRouter } from "next/navigation";
+import { singleWorkspaceSlug } from "@plane/utils";
+import { HelpOutline, PagesOutline, PhoneOutline, UserAltOutline } from "@makeplane/propel/icons";
 import { TALK_TO_SALES_URL } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
 // ui
@@ -24,6 +26,7 @@ import { usePowerK } from "@/hooks/store/use-power-k";
 export const HelpMenuRoot = observer(function HelpMenuRoot() {
   // store hooks
   const { t } = useTranslation();
+  const router = useRouter();
   const { toggleAnySidebarDropdown } = useAppTheme();
   const { toggleShortcutsListModal } = usePowerK();
   const versionLabel = useInstanceVersionLabel();
@@ -67,12 +70,13 @@ export const HelpMenuRoot = observer(function HelpMenuRoot() {
             label={t("documentation")}
             onClick={() => window.open("https://go.plane.so/p-docs", "_blank")}
           />
-          <MenuItem
-            label="Mobile apps"
-            onClick={() => {
-              window.location.href = `/${window.location.pathname.split("/")[1]}/mobile-apps`;
-            }}
-          />
+          {singleWorkspaceSlug && (
+            <MenuItem
+              icon={<Icon icon={PhoneOutline} tint="secondary" />}
+              label="Mobile apps"
+              onClick={() => router.push("/mobile-apps/")}
+            />
+          )}
           <MenuItem
             icon={<Icon icon={UserAltOutline} tint="secondary" />}
             label={t("contact_sales")}

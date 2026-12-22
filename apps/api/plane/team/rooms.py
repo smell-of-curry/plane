@@ -335,6 +335,19 @@ class RoomView(TeamView):
             if field in data:
                 if type(data[field]) is not bool:
                     invalid("Choose on or off.")
+                if field == "pinned" and room.kind != "direct" and data[field]:
+                    from .feed import _sidebar_block
+
+                    profile = Profile.objects.select_for_update().filter(workspace_id=ws, user_id=user).first()
+                    stored = _sidebar_block(profile)
+                    hidden = stored.get("hidden", [])
+                    if profile and isinstance(hidden, list) and str(room.pk) in hidden:
+                        visible = [key for key in hidden if key != str(room.pk)]
+                        profile.preferences = {
+                            **profile.preferences,
+                            "sidebar": {**stored, "hidden": visible},
+                        }
+                        profile.save(update_fields=["preferences"])
                 if field == "pinned" and room.kind == "direct" and not data[field]:
                     from .feed import pin_contact
 

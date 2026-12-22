@@ -5,30 +5,30 @@
  */
 
 import useSWR from "swr";
-import { Button } from "@makeplane/propel/components/button";
+import { PhoneOutline, DownloadOutline } from "@makeplane/propel/icons";
 import { teamClient } from "@/components/team/client";
 
-type PackageInfo = {
-  version: string;
-  build: number;
-  size?: number;
-  sha256?: string;
+type Version = { version: string; build: number };
+type AndroidPackage = Version & {
+  size: number;
+  sha256: string;
   notes?: string;
-  invite_url?: string | null;
 };
-type Catalog = { ios: PackageInfo | null; android: PackageInfo | null };
+type Catalog = { ios: (Version & { invite_url: string | null }) | null; android: AndroidPackage | null };
 
 export function MobileAppsPage({ workspaceSlug }: { workspaceSlug: string }) {
   const path = `/api/workspaces/${workspaceSlug}/team/mobile/`;
   const { data, error, isLoading } = useSWR<Catalog>(path, async () => (await teamClient.get(path)).data);
   const androidUrl = `/api/workspaces/${workspaceSlug}/team/mobile/android/`;
   return (
-    <main className="mx-auto flex h-full w-full max-w-3xl flex-col gap-5 overflow-y-auto p-4 sm:p-8">
+    <main className="@container mx-auto flex h-full w-full max-w-3xl flex-col gap-5 overflow-y-auto p-4 sm:p-8">
       <header>
-        <p className="text-body-xs-medium text-accent-primary">POKÉBEDROCK · STAFF</p>
+        <div className="mb-2 flex items-center gap-2 text-body-xs-medium text-secondary">
+          <PhoneOutline aria-hidden className="size-4" /> Staff downloads
+        </div>
         <h1 className="mt-1 text-h4-medium text-primary">Mobile apps</h1>
         <p className="mt-2 max-w-2xl text-body-sm-regular text-secondary">
-          Install the companion app to keep up with your team from your phone.
+          Open this page on your phone, install Plane and sign in with your usual team account.
         </p>
       </header>
       {error && (
@@ -38,8 +38,8 @@ export function MobileAppsPage({ workspaceSlug }: { workspaceSlug: string }) {
       )}
       {isLoading && <p className="text-body-sm-regular text-secondary">Checking available builds…</p>}
       {data && (
-        <div className="grid gap-4 sm:grid-cols-2">
-          <section className="rounded-xl border border-subtle bg-layer-1 p-5">
+        <div className="grid min-w-0 gap-4 @2xl:grid-cols-2">
+          <section className="min-w-0 rounded-xl border border-subtle bg-layer-1 p-5">
             <h2 className="text-body-lg-medium text-primary">iPhone and iPad</h2>
             {data.ios ? (
               <>
@@ -47,31 +47,40 @@ export function MobileAppsPage({ workspaceSlug }: { workspaceSlug: string }) {
                   TestFlight · {data.ios.version} (build {data.ios.build})
                 </p>
                 <p className="mt-4 text-body-sm-regular text-primary">
-                  Open the invite on your iPhone or iPad, accept it in TestFlight, then tap Install. TestFlight keeps
-                  the beta current; open TestFlight and install an update when one appears.
+                  First install{" "}
+                  <a
+                    href="https://apps.apple.com/app/testflight/id899247664"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                    className="text-accent-primary underline"
+                  >
+                    TestFlight
+                  </a>
+                  . Accept the invite below and tap Install. Open Plane in TestFlight to turn on Automatic Updates or
+                  tap Update when a build is ready.
                 </p>
                 {data.ios.invite_url ? (
-                  <Button
-                    className="mt-5"
-                    variant="primary"
-                    size="sm"
-                    stretch="auto"
-                    label="Open TestFlight"
-                    onClick={() => window.open(data.ios!.invite_url!, "_blank", "noopener,noreferrer")}
-                  />
+                  <a
+                    href={data.ios.invite_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-5 inline-flex items-center gap-2 rounded-md bg-accent-primary px-3 py-2 text-body-sm-medium text-white"
+                  >
+                    Join in TestFlight
+                  </a>
                 ) : (
                   <p className="mt-5 rounded-md bg-layer-2 p-3 text-body-xs-regular text-secondary">
-                    Invite link pending. Ask the mobile release owner to add this workspace’s current TestFlight invite.
+                    Staff invitations aren’t open yet. The link will appear here after Apple approves the beta.
                   </p>
                 )}
               </>
             ) : (
               <p className="mt-3 text-body-sm-regular text-secondary">
-                No iOS build is listed yet. TestFlight review or staff access is pending.
+                We’re preparing the next iPhone build. The TestFlight invite will appear here when it’s ready.
               </p>
             )}
           </section>
-          <section className="rounded-xl border border-subtle bg-layer-1 p-5">
+          <section className="min-w-0 rounded-xl border border-subtle bg-layer-1 p-5">
             <h2 className="text-body-lg-medium text-primary">Android</h2>
             {data.android ? (
               <>
@@ -79,19 +88,30 @@ export function MobileAppsPage({ workspaceSlug }: { workspaceSlug: string }) {
                   Version {data.android.version} · build {data.android.build}
                 </p>
                 <p className="mt-4 text-body-sm-regular text-primary">
-                  Download the signed APK, open it on your device, and approve installation if Android asks. To update,
-                  download and install the newer build; keep the existing app to preserve its data.
+                  Download and open the APK. If Android asks, allow the installation from your browser. Keep your
+                  current app installed when updating.
                 </p>
                 <p className="mt-3 text-caption-md-regular text-tertiary">
-                  {(data.android.size! / 1024 / 1024).toFixed(1)} MB · SHA-256 {data.android.sha256?.slice(0, 16)}…
+                  {(data.android.size / 1024 / 1024).toFixed(1)} MB
                 </p>
                 {data.android.notes && <p className="mt-2 text-body-xs-regular text-secondary">{data.android.notes}</p>}
                 <a
-                  className="mt-5 inline-flex rounded-md bg-accent-primary px-3 py-2 text-body-sm-medium text-on-color"
+                  className="mt-5 inline-flex items-center gap-2 rounded-md bg-accent-primary px-3 py-2 text-body-sm-medium text-white"
+                  download
                   href={androidUrl}
                 >
-                  Download signed APK
+                  <DownloadOutline className="size-4" aria-hidden /> Download APK
                 </a>
+                <p className="mt-4 text-body-sm-regular text-secondary">
+                  {data.android.build >= 7
+                    ? "Plane checks for updates when you open it. Tap Update and confirm the installation. You can also check in Settings."
+                    : "For updates, download the newer build from this page and open the APK again."}
+                </p>
+                <details className="mt-4 text-body-xs-regular text-secondary">
+                  <summary className="cursor-pointer">Verify the download</summary>
+                  <p className="mt-2">SHA-256</p>
+                  <code className="break-all select-all">{data.android.sha256}</code>
+                </details>
               </>
             ) : (
               <p className="mt-3 text-body-sm-regular text-secondary">

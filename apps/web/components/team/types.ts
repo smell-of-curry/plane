@@ -11,6 +11,8 @@ export type TeamRequestKind = "question" | "asset" | "review" | string;
 export type TeamPerson = {
   runs?: import("../team-nav/types").AgentRun[];
   work?: import("../team-nav/types").AgentTask[];
+  qa?: import("../team-nav/types").AgentActivity[];
+  questions?: import("../team-nav/types").AgentActivity[];
   id: string;
   name: string;
   avatar: string | null;
