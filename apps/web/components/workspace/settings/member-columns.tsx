@@ -56,10 +56,7 @@ type AccountTypeProps = {
 };
 
 export function NameColumn(props: NameProps) {
-  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal, canManageTeamProfile = false } = props;
-  const [editingProfile, setEditingProfile] = useState(false);
-  // plane hooks
-  const { t } = useTranslation();
+  const { rowData, workspaceSlug } = props;
   // derived values
   const { avatar_url, display_name, email, first_name, id, last_name } = rowData.member;
   const isSuspended = rowData.is_active === false;
@@ -81,34 +78,44 @@ export function NameColumn(props: NameProps) {
             {first_name} {last_name}
           </span>
         </div>
-
-        {!isSuspended && (isAdmin || id === currentUser?.id) && (
-          <div className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100">
-            <Menu>
-              <MenuTrigger
-                render={
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t("aria_labels.common.more_actions")}
-                    icon={<Icon icon={MoreHorizontalOutline} />}
-                  />
-                }
-              />
-              <MenuContent side="bottom" align="end">
-                {!rowData.member.is_bot && canManageTeamProfile && (
-                  <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />
-                )}
-                <MenuItem
-                  icon={<Icon icon={DeleteOutline} />}
-                  label={id === currentUser?.id ? t("leave") : t("remove")}
-                  onClick={() => setRemoveMemberModal(rowData)}
-                />
-              </MenuContent>
-            </Menu>
-          </div>
-        )}
       </div>
+    </div>
+  );
+}
+
+export function ActionsColumn(props: NameProps) {
+  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal, canManageTeamProfile = false } = props;
+  const [editingProfile, setEditingProfile] = useState(false);
+  const { t } = useTranslation();
+  const id = rowData.member.id;
+  return (
+    <div className="flex min-w-12 justify-end">
+      {!rowData.is_active || (!(isAdmin || id === currentUser?.id) && !canManageTeamProfile) ? null : (
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label={t("aria_labels.common.more_actions")}
+                icon={<Icon icon={MoreHorizontalOutline} />}
+              />
+            }
+          />
+          <MenuContent side="bottom" align="end">
+            {!rowData.member.is_bot && canManageTeamProfile && (
+              <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />
+            )}
+            {(isAdmin || id === currentUser?.id) && (
+              <MenuItem
+                icon={<Icon icon={DeleteOutline} />}
+                label={id === currentUser?.id ? t("leave") : t("remove")}
+                onClick={() => setRemoveMemberModal(rowData)}
+              />
+            )}
+          </MenuContent>
+        </Menu>
+      )}
       {editingProfile && (
         <MemberProfileDialog
           slug={workspaceSlug.toString()}

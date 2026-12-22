@@ -11,7 +11,7 @@ import { useTranslation } from "@plane/i18n";
 import { renderFormattedDate } from "@plane/utils";
 import { MemberHeaderColumn } from "@/components/project/member-header-column";
 import type { RowData } from "@/components/workspace/settings/member-columns";
-import { AccountTypeColumn, NameColumn } from "@/components/workspace/settings/member-columns";
+import { AccountTypeColumn, ActionsColumn, NameColumn } from "@/components/workspace/settings/member-columns";
 import { MemberTeamRole, useMemberTeamRoles } from "@/components/team/member-role";
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
@@ -138,6 +138,20 @@ export const useMemberColumns = () => {
           property="joining_date"
           displayFilters={filters}
           handleDisplayFilterUpdate={handleDisplayFilterUpdate}
+        />
+      ),
+    },
+    {
+      key: "More actions",
+      content: "",
+      tdRender: (rowData: RowData) => (
+        <ActionsColumn
+          rowData={rowData}
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          canManageTeamProfile={isAdmin}
+          currentUser={currentUser}
+          setRemoveMemberModal={setRemoveMemberModal}
         />
       ),
     },

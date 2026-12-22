@@ -11,7 +11,7 @@ import type { IWorkspaceMember, TProjectMembership } from "@plane/types";
 import { renderFormattedDate } from "@plane/utils";
 // components
 import { MemberHeaderColumn } from "@/components/project/member-header-column";
-import { AccountTypeColumn, NameColumn } from "@/components/project/settings/member-columns";
+import { AccountTypeColumn, ActionsColumn, NameColumn } from "@/components/project/settings/member-columns";
 // hooks
 import { MemberTeamRole, useMemberTeamRoles } from "@/components/team/member-role";
 import { useMember } from "@/hooks/store/use-member";
@@ -147,6 +147,20 @@ export const useProjectColumns = (props: TUseProjectColumnsProps) => {
         />
       ),
       tdRender: (rowData: RowData) => <div>{renderFormattedDate(rowData?.member?.joining_date)}</div>,
+    },
+    {
+      key: "More Actions",
+      content: "",
+      tdRender: (rowData: RowData) => (
+        <ActionsColumn
+          rowData={rowData}
+          workspaceSlug={workspaceSlug}
+          isAdmin={isAdmin}
+          canManageTeamProfile={canManageTeamProfile}
+          currentUser={currentUser}
+          setRemoveMemberModal={setRemoveMemberModal}
+        />
+      ),
     },
   ];
   return {

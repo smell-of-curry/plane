@@ -22,6 +22,7 @@ import { getFileURL } from "@plane/utils";
 // hooks
 import { useMember } from "@/hooks/store/use-member";
 import { useUser, useUserPermissions } from "@/hooks/store/user";
+import { MemberProfileDialog } from "@/components/team/member-profile-dialog";
 
 export interface RowData extends Pick<TProjectMembership, "original_role"> {
   member: IWorkspaceMember;
@@ -33,6 +34,7 @@ type NameProps = {
   isAdmin: boolean;
   currentUser: IUser | undefined;
   setRemoveMemberModal: (rowData: RowData) => void;
+  canManageTeamProfile?: boolean;
 };
 
 type TRoleOption = {
@@ -48,9 +50,7 @@ type AccountTypeProps = {
 };
 
 export function NameColumn(props: NameProps) {
-  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal } = props;
-  // plane hooks
-  const { t } = useTranslation();
+  const { rowData, workspaceSlug } = props;
   // derived values
   const { avatar_url, display_name, email, first_name, id, last_name } = rowData.member;
 
@@ -65,31 +65,53 @@ export function NameColumn(props: NameProps) {
             {first_name} {last_name}
           </span>
         </div>
-        {(isAdmin || id === currentUser?.id) && (
-          <Menu>
-            <div className="opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 has-[[data-popup-open]]:opacity-100">
-              <MenuTrigger
-                render={
-                  <IconButton
-                    variant="ghost"
-                    size="sm"
-                    aria-label={t("aria_labels.common.more_actions")}
-                    icon={<Icon icon={MoreHorizontalOutline} />}
-                  />
-                }
+      </div>
+    </div>
+  );
+}
+
+export function ActionsColumn(props: NameProps) {
+  const { rowData, workspaceSlug, isAdmin, currentUser, setRemoveMemberModal, canManageTeamProfile = false } = props;
+  const [editingProfile, setEditingProfile] = useState(false);
+  const { t } = useTranslation();
+  const id = rowData.member.id;
+  return (
+    <div className="flex min-w-12 justify-end">
+      {!(isAdmin || id === currentUser?.id || canManageTeamProfile) ? null : (
+        <Menu>
+          <MenuTrigger
+            render={
+              <IconButton
+                variant="ghost"
+                size="sm"
+                aria-label={t("aria_labels.common.more_actions")}
+                icon={<Icon icon={MoreHorizontalOutline} />}
               />
-            </div>
-            <MenuContent side="bottom" align="end">
+            }
+          />
+          <MenuContent side="bottom" align="end">
+            {!rowData.member.is_bot && canManageTeamProfile && (
+              <MenuItem label="Manage team profile" onClick={() => setEditingProfile(true)} />
+            )}
+            {(isAdmin || id === currentUser?.id) && (
               <MenuItem
                 variant="danger"
                 icon={<Icon icon={UserMinusOutline} />}
-                label={rowData.member?.id === currentUser?.id ? t("leave") : t("remove")}
+                label={id === currentUser?.id ? t("leave") : t("remove")}
                 onClick={() => setRemoveMemberModal(rowData)}
               />
-            </MenuContent>
-          </Menu>
-        )}
-      </div>
+            )}
+          </MenuContent>
+        </Menu>
+      )}
+      {editingProfile && (
+        <MemberProfileDialog
+          slug={workspaceSlug.toString()}
+          userId={id}
+          open
+          onClose={() => setEditingProfile(false)}
+        />
+      )}
     </div>
   );
 }
@@ -114,17 +136,17 @@ export const AccountTypeColumn = observer(function AccountTypeColumn(props: Acco
   const roleLabel = ROLE[rowData.original_role ?? EUserPermissions.GUEST];
   const isCurrentUser = currentUser?.id === rowData.member.id;
   const isRowDataWorkspaceAdmin = [EUserPermissions.ADMIN].includes(
-    Number(getWorkspaceMemberDetails(rowData.member.id)?.role) ?? EUserPermissions.GUEST
+    Number(getWorkspaceMemberDetails(rowData.member.id)?.role ?? EUserPermissions.GUEST)
   );
   const isCurrentUserWorkspaceAdmin = currentUser
     ? [EUserPermissions.ADMIN].includes(
-        Number(getWorkspaceMemberDetails(currentUser.id)?.role) ?? EUserPermissions.GUEST
+        Number(getWorkspaceMemberDetails(currentUser.id)?.role ?? EUserPermissions.GUEST)
       )
     : false;
   const currentProjectRole = getProjectRoleByWorkspaceSlugAndProjectId(workspaceSlug, projectId);
 
   const isCurrentUserProjectAdmin = currentProjectRole
-    ? ![EUserPermissions.MEMBER, EUserPermissions.GUEST].includes(Number(currentProjectRole) ?? EUserPermissions.GUEST)
+    ? ![EUserPermissions.MEMBER, EUserPermissions.GUEST].includes(Number(currentProjectRole))
     : false;
 
   // logic
