@@ -67,10 +67,12 @@ function nextStep(panel: Panel, state: ReturnType<typeof testingState>): [string
       ];
     case "question":
       return [
-        "Waiting for a lead",
+        build.lead_asked_at ? "Question sent to a lead" : "Waiting for a lead",
         build.checks.some((item) => ownsCheck(item, review.me))
           ? "You can finish your checks. New ones need an answer first."
-          : "You can read the steps now. A lead needs to answer before testing starts.",
+          : build.lead_asked_at
+            ? `Sent ${displayDate(build.lead_asked_at)}. Read the steps now and wait for an answer before testing.`
+            : "You can read the steps now. A lead needs to answer before testing starts.",
       ];
     case "complete":
       return ["Ready for review", "A lead needs to review the results and any exceptions before approval."];

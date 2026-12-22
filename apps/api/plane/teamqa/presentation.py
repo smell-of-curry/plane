@@ -10,7 +10,8 @@ from rest_framework.exceptions import NotFound
 from plane.db.models import Issue
 
 from .access import feature, permissions, review_step, scope, scoped_reviews, unavailable
-from .connectors import project_settings
+from .connectors import digest, project_settings
+from .lead_request import ASKED
 from .models import Build, Check, Release
 from .notices import staff_copy
 from .release import release_data
@@ -104,7 +105,9 @@ def _records(review, records):
             "details": {
                 key: value
                 for key, value in row.details.items()
-                if key not in ("owners", "target_id", "bug_id", "detail", "notes", "release_id")
+                if key not in (
+                    "owners", "target_id", "bug_id", "detail", "notes", "release_id", "request_id", "question_digest",
+                )
             },
             "file": _asset(review, row.asset),
         }
@@ -138,7 +141,11 @@ def _build_data(review, build, can_release):
     reason = "A newer preview replaced this build." if build.superseded_at else unavailable(review)
     groups = {}
     previous_runs = []
+    question_digest = digest(build.questions) if build.questions and not build.superseded_at else None
+    lead_asked_at = None
     for record in build.records.select_related("asset__workspace", "actor"):
+        if question_digest and record.action == ASKED and record.details.get("question_digest") == question_digest:
+            lead_asked_at = record.at
         if record.action == "bot run":
             previous_runs.append(record.details["run"])
             continue
@@ -162,6 +169,7 @@ def _build_data(review, build, can_release):
         "change": build.change,
         "risks": build.risks,
         "questions": build.questions,
+        "lead_asked_at": lead_asked_at,
         "staff": staff_copy(review, build, pending) if pending and not reason and not build.questions else "",
         "checks": current,
         "previous_runs": previous_runs,

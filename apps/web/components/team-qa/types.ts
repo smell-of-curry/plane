@@ -131,6 +131,7 @@ export type Build = Candidate & {
   change: string;
   risks: string;
   questions: string;
+  lead_asked_at?: string | null;
   prepared_at: string | null;
   superseded_at: string | null;
   approved_by: string | null;
