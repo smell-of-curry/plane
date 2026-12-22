@@ -129,13 +129,14 @@ export function orderedRows(rows: SidebarRow[], order: string[], limit = TEAM_SI
   );
 }
 
-export function sidebarRows(index: TTeamIndex, kind: "people" | "groups"): SidebarRow[] {
+export function sidebarRows(index: TTeamIndex, kind: "people" | "groups", includePinnedGroups = false): SidebarRow[] {
   const { rooms, people, me, sidebar } = index;
   const hidden = hiddenSidebarRooms(sidebar);
   const rows: SidebarRow[] = [];
   const seen = new Set<string>([me]);
   for (const room of sortRooms(rooms)) {
-    if (kind === "people" ? !isPeopleRoom(room) : !isGroupRoom(room)) continue;
+    const pinnedGroupInPeople = includePinnedGroups && kind === "people" && isGroupRoom(room) && room.pinned;
+    if (kind === "people" ? !isPeopleRoom(room) && !pinnedGroupInPeople : !isGroupRoom(room)) continue;
     // Merely visiting a project or opening an empty discussion must not crowd out real groups.
     if (room.kind !== "group" && room.has_messages === false && !room.pinned && !room.unread && room.kind !== "direct")
       continue;

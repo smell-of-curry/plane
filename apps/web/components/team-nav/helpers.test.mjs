@@ -132,6 +132,27 @@ test("hidden sidebar rooms stay out of rows while visible order is preserved", (
   assert.deepEqual([...hiddenSidebarRooms(sample.sidebar)], ["g1"]);
 });
 
+test("single-workspace People shows pinned group conversations without changing Groups directory filtering", () => {
+  const index = {
+    me: "me",
+    people: [],
+    sidebar: { hidden: [], groups: [], people: [], pins: [] },
+    rooms: [
+      { ...rooms[0], id: "group-pinned", pinned: true },
+      { ...rooms[0], id: "group-unpinned", pinned: false },
+    ],
+  };
+  assert.deepEqual(
+    sidebarRows(index, "people", true).map((row) => row.id),
+    ["group-pinned"]
+  );
+  assert.deepEqual(sidebarRows(index, "people", false), []);
+  assert.deepEqual(
+    directoryRooms(index.rooms, new Set(), "Groups", true).map((room) => room.id),
+    ["group-pinned", "group-unpinned"]
+  );
+});
+
 test("sidebar splits people and groups and keeps unread rooms", () => {
   assert.deepEqual(
     sidebarRows({ rooms, me: "me", people: [] }, "people").map((row) => row.room.id),

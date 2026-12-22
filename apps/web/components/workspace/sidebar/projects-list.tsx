@@ -189,19 +189,21 @@ export const SidebarProjectsList = observer(function SidebarProjectsList() {
             trailing={
               <div className="flex items-center text-placeholder">
                 {singleWorkspaceSlug && workspaceSlug && (
-                  <Tooltip label="Browse all projects">
-                    <Link
-                      href={`/${workspaceSlug}/projects/`}
-                      aria-label="Browse all projects"
-                      aria-current={pathname.replace(/\/$/, "") === `/${workspaceSlug}/projects` ? "page" : undefined}
-                      className="flex size-5 items-center justify-center rounded text-secondary hover:bg-layer-1-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-accent-strong aria-[current=page]:text-accent-primary"
-                      onClick={() => {
-                        if (window.innerWidth < 768) toggleSidebar(true);
-                      }}
-                    >
-                      <ProjectsOutline className="size-3.5" aria-hidden />
-                    </Link>
-                  </Tooltip>
+                  <span className="inline-flex opacity-0 group-focus-within/projects-section:opacity-100 group-hover/projects-section:opacity-100 [@media(pointer:coarse)]:opacity-100">
+                    <Tooltip label="Browse all projects">
+                      <Link
+                        href={`/${workspaceSlug}/projects/`}
+                        aria-label="Browse all projects"
+                        aria-current={pathname.replace(/\/$/, "") === `/${workspaceSlug}/projects` ? "page" : undefined}
+                        className="flex size-5 items-center justify-center rounded text-secondary hover:bg-layer-1-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-accent-strong aria-[current=page]:text-accent-primary"
+                        onClick={() => {
+                          if (window.innerWidth < 768) toggleSidebar(true);
+                        }}
+                      >
+                        <ProjectsOutline className="size-3.5" aria-hidden />
+                      </Link>
+                    </Tooltip>
+                  </span>
                 )}
                 {isAuthorizedUser && (
                   <span className="inline-flex opacity-0 group-focus-within/projects-section:opacity-100 group-hover/projects-section:opacity-100 [@media(pointer:coarse)]:opacity-100">

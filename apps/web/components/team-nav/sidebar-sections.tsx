@@ -113,7 +113,15 @@ function SidebarContactRow({
         {person?.automated && <AgentStatus person={person} compact />}
         <UnreadBadge count={room && !room.muted ? room.unread : 0} />
       </Link>
-      <PinButton slug={slug} name={label} roomId={room?.id} personId={people ? id : undefined} pinned={pinned} />
+      <span className="opacity-0 group-hover/contact:opacity-100 group-focus-within/contact:opacity-100 [@media(pointer:coarse)]:opacity-100">
+        <PinButton
+          slug={slug}
+          name={label}
+          roomId={room?.id}
+          personId={people && !room ? id : undefined}
+          pinned={pinned}
+        />
+      </span>
       {showRoomOptions && <RoomOptions slug={slug} name={label} room={room} parentRef={rowRef} />}
     </div>
   );
@@ -123,7 +131,7 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
   const path = usePathname();
   const { storedValue: open, setValue: setOpen } = useLocalStorage<boolean>(`is_team_${kind}_open`, true);
   const people = kind === "people";
-  const rows = sidebarRows(index, kind);
+  const rows = sidebarRows(index, kind, !!singleWorkspaceSlug);
   const groupUnread = people && singleWorkspaceSlug ? sidebarSectionUnread(index, "groups") : 0;
   const count = sidebarSectionUnread(index, kind) + groupUnread;
   const contacts = people ? new Map(index.people.map((person) => [person.id, person])) : null;
