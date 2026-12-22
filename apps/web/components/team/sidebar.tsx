@@ -16,7 +16,7 @@ import { cn, getFileURL, singleWorkspaceSlug } from "@plane/utils";
 import { AgentDirectory } from "./agent-work";
 import { PinButton, saveSidebarHide } from "../team-nav/sidebar-controls";
 import { RoomOptions } from "../team-nav/room-options";
-import { hiddenSidebarRooms } from "../team-nav/helpers";
+import { directoryRooms, hiddenSidebarRooms } from "../team-nav/helpers";
 import { filterPeople, myOpenRequests, personName, roomContextLabel, roomDisplayName, sortRooms } from "./helpers";
 import type { TeamIndex, TeamPerson, TeamProject, TeamRoom } from "./types";
 
@@ -63,12 +63,7 @@ function useTeamSidebarDirectory(index: TeamIndex, query: string, tab: SidebarTa
   const inChats = new Set(rooms.filter((room) => room.kind === "direct").flatMap((room) => room.members));
   const pins = new Set(index.sidebar?.pins);
   const agents = contacts.filter((person) => person.automated);
-  const shownRooms = rooms.filter((room) => {
-    const hidden = hiddenFromSidebar.has(room.id);
-    if (tab === "Hidden") return hidden;
-    if (singleWorkspaceSlug && hidden) return false;
-    return tab !== "Groups" || room.kind !== "direct";
-  });
+  const shownRooms = directoryRooms(rooms, hiddenFromSidebar, tab, !!singleWorkspaceSlug);
   const directByPerson = new Map(
     index.rooms
       .filter((room) => room.kind === "direct")

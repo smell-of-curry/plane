@@ -103,6 +103,20 @@ export function hiddenSidebarRooms(sidebar?: SidebarOrder): Set<string> {
   return new Set(hidden.filter((id): id is string => typeof id === "string"));
 }
 
+export function directoryRooms<T extends Pick<TTeamRoom, "id" | "kind">>(
+  rooms: T[],
+  hidden: ReadonlySet<string>,
+  tab: "All" | "Groups" | "Agents" | "Hidden",
+  compact: boolean
+): T[] {
+  if (tab === "Agents") return [];
+  return rooms.filter((room) => {
+    if (tab === "Hidden") return hidden.has(room.id);
+    if (compact && hidden.has(room.id)) return false;
+    return tab !== "Groups" || room.kind !== "direct";
+  });
+}
+
 export function orderedRows(rows: SidebarRow[], order: string[], limit = TEAM_SIDEBAR_LIMIT): SidebarRow[] {
   const rank = new Map(order.map((id, index) => [id, index]));
   // Preserve activity order until a member explicitly arranges their list.

@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   defaultSections,
+  directoryRooms,
   visibleSections,
   mergeSectionOrder,
   hiddenSidebarRooms,
@@ -30,6 +31,19 @@ test("single-workspace ordering preserves the hidden group slot and existing pre
   assert.deepEqual(mergeSectionOrder(current, desired), ["people", "groups", "projects", "favorites", "navigation"]);
   assert.deepEqual(visibleSections(current, false), current);
   assert.deepEqual(mergeSectionOrder(current, defaultSections), defaultSections);
+});
+
+test("View all keeps hidden groups retrievable and separates them from direct conversations", () => {
+  const dm = { id: "dm", kind: "direct" };
+  const group = { id: "g", kind: "group" };
+  const project = { id: "p", kind: "project" };
+  const threads = [dm, group, project];
+  const hidden = new Set(["g"]);
+  assert.deepEqual(directoryRooms(threads, hidden, "All", true), [dm, project]);
+  assert.deepEqual(directoryRooms(threads, hidden, "Groups", true), [project]);
+  assert.deepEqual(directoryRooms(threads, hidden, "Hidden", true), [group]);
+  assert.deepEqual(directoryRooms(threads, new Set(), "Groups", true), [group, project]);
+  assert.deepEqual(directoryRooms(threads, hidden, "All", false), threads);
 });
 
 const rooms = [
