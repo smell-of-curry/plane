@@ -16,7 +16,8 @@ import { setPromiseToast, setToast } from "@plane/blocks/toast";
 import { EFileAssetType } from "@plane/types";
 import type { IUser, TUserProfile } from "@plane/types";
 
-import { getFileURL } from "@plane/utils";
+import { TeamAccountProfile } from "@/components/team/account-profile";
+import { getFileURL, singleWorkspaceSlug } from "@plane/utils";
 // components
 import { DeactivateAccountModal } from "@/components/account/deactivate-account-modal";
 import { ImagePickerPopover } from "@/components/core/image-picker-popover";
@@ -377,6 +378,7 @@ export const GeneralProfileSettingsForm = observer(function GeneralProfileSettin
           </div>
         </div>
       </form>
+      {!!singleWorkspaceSlug && <TeamAccountProfile userId={user.id} />}
       <div className="mt-10">
         <SettingsBoxedControlItem
           title={t("deactivate_account")}

@@ -14,7 +14,7 @@ import { Avatar } from "@makeplane/propel/components/avatar";
 import { Badge } from "@makeplane/propel/components/badge";
 import { ChatOutline, DragDropOutline, MembersOutline } from "@makeplane/propel/icons";
 import { Sortable } from "@plane/blocks/common";
-import { cn, getFileURL } from "@plane/utils";
+import { cn, getFileURL, singleWorkspaceSlug } from "@plane/utils";
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import useLocalStorage from "@/hooks/use-local-storage";
 import { AgentStatus } from "../team/agent-work";
@@ -27,6 +27,7 @@ import {
   peopleUserHref,
   sidebarRows,
   sidebarSectionUnread,
+  visibleSections,
 } from "./helpers";
 import type { SidebarRow } from "./helpers";
 import type { SectionKey, TTeamIndex } from "./types";
@@ -123,7 +124,8 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
   const { storedValue: open, setValue: setOpen } = useLocalStorage<boolean>(`is_team_${kind}_open`, true);
   const people = kind === "people";
   const rows = sidebarRows(index, kind);
-  const count = sidebarSectionUnread(index, kind);
+  const groupUnread = people && singleWorkspaceSlug ? sidebarSectionUnread(index, "groups") : 0;
+  const count = sidebarSectionUnread(index, kind) + groupUnread;
   const contacts = people ? new Map(index.people.map((person) => [person.id, person])) : null;
   const directory = peopleHref(slug);
   const reorder = (items: SidebarRow[]) => {
@@ -142,7 +144,7 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
       trigger={
         <span className="flex items-center gap-2 text-body-xs-semibold whitespace-nowrap text-tertiary">
           {people ? "People" : "Groups"}
-          <UnreadBadge count={count} />
+          {(!singleWorkspaceSlug || open === false) && <UnreadBadge count={count} />}
         </span>
       }
     >
@@ -184,6 +186,7 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
           >
             <MembersOutline className="size-4 shrink-0" aria-hidden />
             View all
+            <UnreadBadge count={groupUnread} />
           </Link>
         )}
       </div>
@@ -216,7 +219,7 @@ export const TeamSidebarSections = observer(function TeamSidebarSections({
   };
   return (
     <>
-      {(data?.sidebar?.sections ?? defaultSections).map((key) => (
+      {visibleSections(data?.sidebar?.sections ?? defaultSections, !!singleWorkspaceSlug).map((key) => (
         <Fragment key={key}>{slots[key]}</Fragment>
       ))}
     </>

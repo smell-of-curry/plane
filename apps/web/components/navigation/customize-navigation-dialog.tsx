@@ -16,6 +16,7 @@ import {
   EUserPermissions,
   EUserPermissionsLevel,
 } from "@plane/constants";
+import { singleWorkspaceSlug } from "@plane/utils";
 import { useTranslation } from "@plane/i18n";
 import { Checkbox } from "@makeplane/propel/components/checkbox";
 import { CheckboxField } from "@makeplane/propel/components/checkbox-field";
@@ -271,8 +272,9 @@ export const CustomizeNavigationDialog = observer(function CustomizeNavigationDi
             <DialogHeading>
               <DialogTitle>{t("customize_navigation")}</DialogTitle>
               <DialogDescription>
-                Selected items will always stay visible in your sidebar. You can still find the others anytime from the
-                More menu. These changes are personal to you and won&apos;t affect anyone else on your workspace.
+                {singleWorkspaceSlug
+                  ? "Arrange your sidebar and choose what to show. Find group chats under People → View all."
+                  : "Selected items will always stay visible in your sidebar. You can still find the others anytime from the More menu. These changes are personal to you and won't affect anyone else on your workspace."}
               </DialogDescription>
             </DialogHeading>
           </DialogHeader>
@@ -308,25 +310,27 @@ export const CustomizeNavigationDialog = observer(function CustomizeNavigationDi
               </NavigationSection>
 
               {/* Workspace Section */}
-              <NavigationSection title={t("common.workspace")}>
-                <div className="flex flex-col gap-1 rounded-lg border border-subtle bg-layer-1 px-3 py-2">
-                  {/* Pinned Items - Draggable */}
-                  <Sortable
-                    data={workspaceItems}
-                    onChange={handleReorder}
-                    keyExtractor={(item) => item.key}
-                    id="workspace-pinned-items"
-                    render={(item) => (
-                      <SortableCheckboxRow
-                        checked={!!workspacePreferences.items[item.key]?.is_pinned}
-                        onCheckedChange={(checked) => handleWorkspaceItemToggle(item.key, checked)}
-                      >
-                        {t(item.labelTranslationKey)}
-                      </SortableCheckboxRow>
-                    )}
-                  />
-                </div>
-              </NavigationSection>
+              {!singleWorkspaceSlug && (
+                <NavigationSection title={t("common.workspace")}>
+                  <div className="flex flex-col gap-1 rounded-lg border border-subtle bg-layer-1 px-3 py-2">
+                    {/* Pinned Items - Draggable */}
+                    <Sortable
+                      data={workspaceItems}
+                      onChange={handleReorder}
+                      keyExtractor={(item) => item.key}
+                      id="workspace-pinned-items"
+                      render={(item) => (
+                        <SortableCheckboxRow
+                          checked={!!workspacePreferences.items[item.key]?.is_pinned}
+                          onCheckedChange={(checked) => handleWorkspaceItemToggle(item.key, checked)}
+                        >
+                          {t(item.labelTranslationKey)}
+                        </SortableCheckboxRow>
+                      )}
+                    />
+                  </div>
+                </NavigationSection>
+              )}
 
               {/* Projects Section */}
               <NavigationSection title={t("projects")}>

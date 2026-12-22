@@ -77,6 +77,17 @@ export function sortRooms(rooms: TTeamRoom[]): TTeamRoom[] {
 
 export const defaultSections: SectionKey[] = ["navigation", "favorites", "projects", "groups", "people"];
 
+// The API expects every section exactly once, even when a deployment hides a section.
+export function visibleSections(keys: SectionKey[], compact: boolean): SectionKey[] {
+  return compact ? keys.filter((key) => key !== "groups") : keys;
+}
+
+export function mergeSectionOrder(previous: SectionKey[], ordered: SectionKey[]): SectionKey[] {
+  const visible = new Set(ordered);
+  let next = 0;
+  return previous.map((key) => (visible.has(key) ? ordered[next++] : key));
+}
+
 export type SidebarRow = {
   id: string;
   label: string;
@@ -90,6 +101,20 @@ export function hiddenSidebarRooms(sidebar?: SidebarOrder): Set<string> {
   const hidden = sidebar?.hidden;
   if (!Array.isArray(hidden)) return new Set();
   return new Set(hidden.filter((id): id is string => typeof id === "string"));
+}
+
+export function directoryRooms<T extends Pick<TTeamRoom, "id" | "kind">>(
+  rooms: T[],
+  hidden: ReadonlySet<string>,
+  tab: "All" | "Groups" | "Agents" | "Hidden",
+  compact: boolean
+): T[] {
+  if (tab === "Agents") return [];
+  return rooms.filter((room) => {
+    if (tab === "Hidden") return hidden.has(room.id);
+    if (compact && hidden.has(room.id)) return false;
+    return tab !== "Groups" || room.kind !== "direct";
+  });
 }
 
 export function orderedRows(rows: SidebarRow[], order: string[], limit = TEAM_SIDEBAR_LIMIT): SidebarRow[] {

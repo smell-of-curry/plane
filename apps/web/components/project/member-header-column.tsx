@@ -18,6 +18,7 @@ import {
 import type { IProjectMemberDisplayProperties, TMemberOrderByOptions } from "@plane/constants";
 import { MEMBER_PROPERTY_DETAILS } from "@plane/constants";
 // i18n
+import { singleWorkspaceSlug } from "@plane/utils";
 import { useTranslation } from "@plane/i18n";
 // types
 import type { IMemberFilters } from "@/store/member/utils";
@@ -58,7 +59,7 @@ export const MemberHeaderColumn = observer(function MemberHeaderColumn(props: Pr
           />
         }
       >
-        <span>{t(propertyDetails.i18n_title)}</span>
+        <span>{singleWorkspaceSlug && property === "role" ? "Access" : t(propertyDetails.i18n_title)}</span>
         <div className="ml-3 flex items-center">
           {(activeSortingProperty === propertyDetails.ascendingOrderKey ||
             activeSortingProperty === propertyDetails.descendingOrderKey) && (

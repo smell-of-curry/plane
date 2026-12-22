@@ -8,9 +8,10 @@ import { useState, useRef, useEffect } from "react";
 import { combine } from "@atlaskit/pragmatic-drag-and-drop/combine";
 import { autoScrollForElements } from "@atlaskit/pragmatic-drag-and-drop-auto-scroll/element";
 import { observer } from "mobx-react";
+import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import { Collapsible } from "@makeplane/propel/components/collapsible";
-import { AddOutline, MoreHorizontalOutline } from "@makeplane/propel/icons";
+import { AddOutline, MoreHorizontalOutline, ProjectsOutline } from "@makeplane/propel/icons";
 // plane imports
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { useTranslation } from "@plane/i18n";
@@ -21,7 +22,7 @@ import { ListItemButton } from "@makeplane/propel/elements/list";
 import { setToast } from "@plane/blocks/toast";
 import { Tooltip } from "@makeplane/propel/components/tooltip";
 import { Loader } from "@plane/blocks/skeleton";
-import { copyUrlToClipboard, cn, orderJoinedProjects } from "@plane/utils";
+import { copyUrlToClipboard, cn, orderJoinedProjects, singleWorkspaceSlug } from "@plane/utils";
 // components
 import { CreateProjectModal } from "@/components/project/create-project-modal";
 // hooks
@@ -47,7 +48,7 @@ export const SidebarProjectsList = observer(function SidebarProjectsList() {
   const { toggleCreateProjectModal } = useCommandPalette();
   const { allowPermissions } = useUserPermissions();
   const { preferences: projectPreferences } = useProjectNavigationPreferences();
-  const { isExtendedProjectSidebarOpened, toggleExtendedProjectSidebar } = useAppTheme();
+  const { isExtendedProjectSidebarOpened, toggleExtendedProjectSidebar, toggleSidebar } = useAppTheme();
 
   const { loader, getPartialProjectById, joinedProjectIds: joinedProjects, updateProjectView } = useProject();
   // router params
@@ -71,7 +72,7 @@ export const SidebarProjectsList = observer(function SidebarProjectsList() {
 
   const handleCopyText = (projectId: string) => {
     copyUrlToClipboard(`${workspaceSlug}/projects/${projectId}/issues`).then(() => {
-      setToast({
+      return setToast({
         type: "success",
         title: t("link_copied"),
         message: t("project_link_copied_to_clipboard"),
@@ -149,11 +150,14 @@ export const SidebarProjectsList = observer(function SidebarProjectsList() {
     localStorage.setItem("isAllProjectsListOpen", isOpen.toString());
   };
   useEffect(() => {
-    if (pathname.includes("projects")) {
+    if (
+      pathname.includes("projects") &&
+      !(singleWorkspaceSlug && pathname.replace(/\/$/, "") === `/${workspaceSlug}/projects`)
+    ) {
       setIsAllProjectsListOpen(true);
       localStorage.setItem("isAllProjectsListOpen", "true");
     }
-  }, [pathname]);
+  }, [pathname, workspaceSlug]);
   return (
     <>
       {workspaceSlug && (
@@ -183,22 +187,39 @@ export const SidebarProjectsList = observer(function SidebarProjectsList() {
             onOpenChange={toggleListDisclosure}
             trigger={<span className="text-body-xs-semibold whitespace-nowrap text-tertiary">{t("projects")}</span>}
             trailing={
-              isAuthorizedUser ? (
-                <span className="hidden text-placeholder group-focus-within/projects-section:inline-flex group-hover/projects-section:inline-flex">
-                  <Tooltip label={t("create_project")}>
-                    <IconButton
-                      variant="ghost"
-                      size="xs"
-                      showTooltip={false}
-                      icon={<Icon icon={AddOutline} />}
+              <div className="flex items-center text-placeholder">
+                {singleWorkspaceSlug && workspaceSlug && (
+                  <Tooltip label="Browse all projects">
+                    <Link
+                      href={`/${workspaceSlug}/projects/`}
+                      aria-label="Browse all projects"
+                      aria-current={pathname.replace(/\/$/, "") === `/${workspaceSlug}/projects` ? "page" : undefined}
+                      className="flex size-5 items-center justify-center rounded text-secondary hover:bg-layer-1-hover hover:text-primary focus-visible:ring-2 focus-visible:ring-accent-strong aria-[current=page]:text-accent-primary"
                       onClick={() => {
-                        setIsProjectModalOpen(true);
+                        if (window.innerWidth < 768) toggleSidebar(true);
                       }}
-                      aria-label={t("aria_labels.projects_sidebar.create_new_project")}
-                    />
+                    >
+                      <ProjectsOutline className="size-3.5" aria-hidden />
+                    </Link>
                   </Tooltip>
-                </span>
-              ) : null
+                )}
+                {isAuthorizedUser && (
+                  <span className="inline-flex opacity-0 group-focus-within/projects-section:opacity-100 group-hover/projects-section:opacity-100 [@media(pointer:coarse)]:opacity-100">
+                    <Tooltip label={t("create_project")}>
+                      <IconButton
+                        variant="ghost"
+                        size="xs"
+                        showTooltip={false}
+                        icon={<Icon icon={AddOutline} />}
+                        onClick={() => {
+                          setIsProjectModalOpen(true);
+                        }}
+                        aria-label={t("aria_labels.projects_sidebar.create_new_project")}
+                      />
+                    </Tooltip>
+                  </span>
+                )}
+              </div>
             }
           >
             <div className="pl-3">
