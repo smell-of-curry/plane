@@ -7,7 +7,7 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Avatar } from "@makeplane/propel/components/avatar";
-import { cn, getFileURL } from "@plane/utils";
+import { calculateTimeAgo, cn, getFileURL } from "@plane/utils";
 import type { AgentTask } from "../team-nav/types";
 import { itemPath } from "./helpers";
 import type { TeamPerson } from "./types";
@@ -26,7 +26,7 @@ const stateLabels: Record<AgentTask["status"], string> = {
 };
 
 export function AgentStatus({ person, compact = false }: { person: TeamPerson; compact?: boolean }) {
-  const task = person.work?.find((item) => !["paused", "manual", "delivered"].includes(item.status));
+  const task = person.work?.[0];
   const state = person.paused ? "paused" : task?.status;
   if (compact && !state) return null;
   const label = state ? stateLabels[state] : "Idle";
@@ -46,8 +46,7 @@ export function AgentStatus({ person, compact = false }: { person: TeamPerson; c
 
 export function AgentWork({ slug, person }: { slug: string; person: TeamPerson }) {
   const [expanded, setExpanded] = useState(false);
-  const tasks = (person.work ?? []).filter((item) => !["paused", "manual", "delivered"].includes(item.status));
-  const inactive = (person.work ?? []).filter((item) => ["paused", "manual", "delivered"].includes(item.status));
+  const tasks = person.work ?? [];
   return (
     <section aria-label={`Current work for ${person.name}`} className="mb-4 space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -55,7 +54,9 @@ export function AgentWork({ slug, person }: { slug: string; person: TeamPerson }
         <AgentStatus person={person} />
       </div>
       {!tasks.length ? (
-        <p className="text-body-xs-regular text-secondary">No active assignments in shared projects.</p>
+        <p className="text-body-xs-regular text-secondary">
+          {person.paused ? "Paused by a workspace administrator." : "No current work in projects you can access."}
+        </p>
       ) : (
         <ul className="space-y-1">
           {(expanded ? tasks : tasks.slice(0, 3)).map((task) => (
@@ -72,6 +73,11 @@ export function AgentWork({ slug, person }: { slug: string; person: TeamPerson }
                 <span className="block truncate text-caption-md-regular text-tertiary">
                   {task.project} · {task.state}
                 </span>
+                {task.updated_at && (
+                  <time className="block text-caption-md-regular text-tertiary" dateTime={task.updated_at}>
+                    Updated {calculateTimeAgo(task.updated_at)}
+                  </time>
+                )}
               </Link>
             </li>
           ))}
@@ -86,22 +92,6 @@ export function AgentWork({ slug, person }: { slug: string; person: TeamPerson }
         >
           {expanded ? "Show less" : `Show ${tasks.length - 3} more`}
         </button>
-      )}
-      {inactive.length > 0 && (
-        <details className="pt-1">
-          <summary className="cursor-pointer text-body-xs-medium text-secondary">
-            Paused and handed off · {inactive.length}
-          </summary>
-          {inactive.map((task) => (
-            <Link
-              key={task.id}
-              className="mt-1 block text-body-xs-regular text-accent-primary hover:underline"
-              href={itemPath(slug, task.identifier)}
-            >
-              {task.identifier} · {task.name} · {stateLabels[task.status]}
-            </Link>
-          ))}
-        </details>
       )}
     </section>
   );

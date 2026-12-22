@@ -6,6 +6,7 @@
 
 export type AgentTask = TTeamItem & {
   project: string;
+  updated_at?: string;
   status:
     | "running"
     | "recovering"

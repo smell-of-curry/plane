@@ -106,10 +106,14 @@ def shared_work(workspace_id, scopes):
         .values_list("issue_id", "module__name")
     )
     items = {
-        issue.id: {**item(issue, module_name=names.get(issue.id, "")), "project": issue.project.name}
+        issue.id: {
+            **item(issue, module_name=names.get(issue.id, "")),
+            "project": issue.project.name,
+            "updated_at": issue.updated_at,
+        }
         for issue in opened.filter(pk__in=requested)
         .select_related("project", "state")
-        .only("name", "sequence_id", "project__name", "project__identifier", "state__name")
+        .only("name", "sequence_id", "project__name", "project__identifier", "state__name", "updated_at")
         .order_by("-updated_at")
     }
     result = {}

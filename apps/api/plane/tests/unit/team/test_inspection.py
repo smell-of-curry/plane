@@ -132,6 +132,7 @@ def test_directory_and_dm_share_current_work_without_disclosing_private_chats(en
     issue.save(update_fields=["name"])
     IssueAssignee.objects.create(workspace=env.ws, project=issue.project, issue=issue, assignee=env.bot)
     assert directory()[0]["work"][0]["status"] == "assigned"
+    assert directory()[0]["work"][0]["updated_at"]
     module = Module.objects.create(workspace=env.ws, project=issue.project, name="Shared feature", status="in-progress")
     ModuleIssue.objects.create(module=module, issue=issue, workspace=env.ws, project=issue.project)
     step = FlowStep.objects.create(
