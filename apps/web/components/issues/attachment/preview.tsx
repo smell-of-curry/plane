@@ -13,7 +13,7 @@ import { previewKind } from "./preview-kind";
 
 type AttachmentLinkProps = {
   name: string;
-  href: string;
+  href: string | undefined;
   kind?: "image" | "video";
   className?: string;
   children?: ReactNode;
@@ -27,6 +27,7 @@ export function AttachmentLink({ name, href, kind = previewKind(name), className
   const [failed, setFailed] = useState(false);
   const download = t("page_navigation_pane.tabs.assets.download_button");
 
+  if (!href) return <span className={className}>{children ?? name}</span>;
   if (!kind) {
     return (
       <a className={className} href={href} download={name} onClick={(event) => event.stopPropagation()}>
@@ -53,16 +54,11 @@ export function AttachmentLink({ name, href, kind = previewKind(name), className
       </button>
       {open && (
         <Dialog open onOpenChange={setOpen}>
-          <DialogContent
-            size="xl"
-            aria-label={name}
-            onClick={(event) => event.stopPropagation()}
-            className="overflow-hidden"
-          >
+          <DialogContent size="xl" aria-label={name} onClick={(event) => event.stopPropagation()}>
             <div className="flex min-w-0 items-center gap-3 border-b border-subtle px-4 py-3">
-              <DialogTitle className="min-w-0 flex-1 truncate" title={name}>
-                {name}
-              </DialogTitle>
+              <div className="min-w-0 flex-1 truncate" title={name}>
+                <DialogTitle>{name}</DialogTitle>
+              </div>
               <a
                 href={href}
                 download={name}
