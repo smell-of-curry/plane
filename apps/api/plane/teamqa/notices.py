@@ -238,6 +238,21 @@ def _invitation_times(build, testers, invited):
     return starts
 
 
+def _follow_up(build, purpose, uid, text, local):
+    """Follow up once per working day, starting at least one working shift after the last notice."""
+    last = (
+        Notice.objects.filter(build=build, key__startswith=f"qa:{build.pk}:{purpose}", key__endswith=f":{uid}")
+        .order_by("-created_at")
+        .first()
+    )
+    if last:
+        previous = last.created_at.astimezone(local.tzinfo)
+        if previous.date() >= local.date() or working_minutes(previous, local) < 480:
+            return
+        purpose = f"{purpose}-{local.date().isoformat()}"
+    _once(build, purpose, text, uid)
+
+
 def _remind(review, build, rows, active, testers, profiles, delay, starts):
     current = timezone.now()
     assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
@@ -267,7 +282,7 @@ def _remind(review, build, rows, active, testers, profiles, delay, starts):
                 if asked
                 else f"{name} still needs a tester on your platform. Claim a check in Review."
             )
-            _once(build, "unclaimed", text, uid)
+            _follow_up(build, "unclaimed", uid, text, local)
     if not milestone or not rows:
         return
     for role in ("manager", None):
@@ -320,6 +335,8 @@ def still_needed(alert):
     if build.questions:
         return False
     remaining = build.checks.filter(revised_at=None).exclude(status__in=[Check.Status.PASSED, Check.Status.EXCEPTION])
+    if purpose.startswith("unclaimed-"):
+        purpose = "unclaimed"
     if purpose in {"due", "coverage", "unclaimed"} and not _delay(config):
         return False
     profile = Profile.objects.filter(workspace_id=review.workspace_id, user_id=uid).first()

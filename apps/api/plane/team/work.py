@@ -242,8 +242,6 @@ def _qa_rows(workspace_id, scopes, opened, current):
                     "updated_at": stamp,
                     "status": status,
                     "wait": wait,
-                    # The Review question is already visible on this shared project item.
-                    "prompt": build.questions[:SUMMARY_LIMIT] if wait == "qa_answer" else "",
                 }
             )
         rows[user_id].sort(key=lambda row: (PRIORITY[row["status"]], row["identifier"]))
@@ -596,14 +594,12 @@ def _wait(key, kind, on, since, **details):
 
 
 def _request_waits(scopes, activity):
-    reviews = {(user, row["issue_id"]): row["prompt"] for user, rows in activity["qa"].items() for row in rows}
+    reviews = {(user, row["issue_id"]) for user, rows in activity["qa"].items() for row in rows}
     seen = set()
     for row in activity["requests"]:
         user, issue, recipient = row["author"], row["issue_id"], row["recipient_id"]
         public = row["room_kind"] in PUBLIC_ROOMS
-        text = row["question"] if public else (
-            reviews.get((user, issue)) or activity["summaries"].get((user, issue), "")
-        )
+        text = row["question"] if public else activity["summaries"].get((user, issue), "")
         summary = " ".join((text or "").split())[:SUMMARY_LIMIT]
         repeat = (user, issue, recipient, row["kind"], summary)
         if repeat in seen:
@@ -639,7 +635,7 @@ def _qa_waits(activity, checks):
             if not kind or (kind == "qa_answer" and (user, issue) in asked):
                 continue
             on = testers.get(issue, []) if kind == "qa_checks" else []
-            yield user, _wait(f"{kind}:{issue}", kind, on, row["updated_at"], issue_id=issue, qa=True, summary=row["prompt"])
+            yield user, _wait(f"{kind}:{issue}", kind, on, row["updated_at"], issue_id=issue, qa=True)
 
 
 def _blocker_waits(work, blockers):

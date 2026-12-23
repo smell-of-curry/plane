@@ -145,3 +145,24 @@ def test_build_nobody_was_told_about_does_not_hide_new_scope(qa, monkeypatch):
     notify.assert_called_once()
     assert notify.call_args.args[2] == str(tester.pk)
     assert "requested from you" in notify.call_args.args[4]
+
+
+
+def test_next_follow_up_requires_a_full_working_shift(qa):
+    from datetime import datetime, timedelta, timezone
+    from plane.teamqa.models import Build
+    from plane.teamqa.notices import _follow_up
+
+    fields = add_check(qa)
+    build = Build.objects.get(pk=fields["build_id"])
+    uid = qa.actor.pk
+    friday = datetime(2026, 12, 18, 15, tzinfo=timezone.utc)
+    monday = friday + timedelta(days=3)
+    Notice.objects.create(key=f"qa:{build.pk}:unclaimed:{uid}", build=build)
+    Notice.objects.filter(build=build).update(created_at=friday)
+    with _sends(qa) as (_, notify):
+        _follow_up(build, "unclaimed", uid, "Pending", monday - timedelta(minutes=1))
+        assert not notify.called
+        _follow_up(build, "unclaimed", uid, "Pending", monday)
+        _follow_up(build, "unclaimed", uid, "Pending", monday)
+        notify.assert_called_once()

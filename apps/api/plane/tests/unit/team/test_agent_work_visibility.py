@@ -27,7 +27,7 @@ from plane.db.models import (
     WorkspaceMember,
 )
 from plane.team.feed import people
-from plane.team.models import Agent, Message, Participant, Profile, Request, Room
+from plane.team.models import Agent, Message, Participant, Profile, Request, Room, Update
 from plane.team.work import add_directory_work
 from plane.teamflow.models import FlowStep
 from plane.teamqa.models import Build, Check, Review
@@ -283,3 +283,13 @@ def test_query_count_does_not_grow_with_people(env):
         ProjectMember.objects.create(project=env.project, member=user, role=15)
         add(user)
     assert count() == before
+
+
+
+def test_handoff_uses_only_shared_note_for_same_author_and_card(env):
+    issue = _issue(env.project, "Assets", env.bot)
+    _ask(env, env.bot, env.member, issue)
+    Update.objects.create(project=env.project, author=env.member, item=issue, kind="handoff", text="Unrelated")
+    assert not _row(env, env.bot)["waiting"][0]["summary"]
+    Update.objects.create(project=env.project, author=env.bot, item=issue, kind="handoff", text="Confirm delivery")
+    assert _row(env, env.bot)["waiting"][0]["summary"] == "Confirm delivery"
