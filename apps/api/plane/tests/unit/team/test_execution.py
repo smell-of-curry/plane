@@ -963,3 +963,28 @@ def test_large_reads_keep_small_supporting_files_and_revision_receipts(env):
     assert [row["path"] for row in data["observations"]] == ["small", "target"]
     assert [row["path"] for row in data["recent_reads"]] == ["small", "large", "target"]
     assert all("source" not in row and row["ref"] == BASE for row in data["recent_reads"])
+
+
+def test_reviewer_resumes_with_current_diff_before_asking_for_it(env, decide, work_gate, monkeypatch):
+    context = _work_context(env, [env["human"]])
+    context.update(prs=[{"url": VERIFIED_PR, "head": BASE, "ci": "pending"}], last_update="No patch available")
+    job, _ = _work_job(env, env["reviewer"], context)
+    diff = {"repo": "beh", "pr": 7, "ref": BASE, "files": [{"path": "src/app.py", "patch": "+print(1)"}]}
+    read = Mock(return_value=diff)
+    monkeypatch.setattr(runtime.repository, "read_repository", read)
+    decide.return_value = {"action": "review", "summary": "Reviewed the updated test. CI pending."}
+    _run(job)
+    assert read.call_args.args[1] == {"action": "read", "repo": "beh", "pr": 7}
+    assert decide.call_args.args[1]["observations"] == [diff]
+    assert job.status == "completed" and job.result["heads"] == {"beh/7": BASE}
+    assert work_gate[-1]["action"] == "delivered"
+
+
+def test_prefetch_rejects_new_heads_before_inference(env, decide, work_gate, monkeypatch):
+    context = _work_context(env, [env["human"]])
+    context["prs"] = [{"url": VERIFIED_PR, "head": BASE}]
+    job, _ = _work_job(env, env["reviewer"], context)
+    monkeypatch.setattr(runtime.repository, "read_repository", Mock(return_value={"ref": BLOB}))
+    _run(job)
+    decide.assert_not_called()
+    assert job.status == "cancelled"
