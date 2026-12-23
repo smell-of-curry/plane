@@ -8,6 +8,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState 
 import Link from "next/link";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react";
+import { AttachmentLink } from "@/components/issues/attachment/preview";
 import { useFileSize } from "@/hooks/use-file-size";
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { AppSidebarToggleButton } from "@/components/sidebar/sidebar-toggle-button";
@@ -974,13 +975,13 @@ function MessageCard(props: MessageCardProps) {
                 return (
                   <li key={file.id} className="flex min-w-0 flex-col gap-1">
                     {isImageType(file.type) && href ? (
-                      <a href={href} target="_blank" rel="noreferrer">
+                      <AttachmentLink name={file.name} href={href} kind="image" className="block w-fit max-w-full">
                         <img
                           src={href}
                           alt={file.name}
                           className="max-h-48 max-w-full rounded-md border border-subtle"
                         />
-                      </a>
+                      </AttachmentLink>
                     ) : null}
                     {isVideoType(file.type, file.name) && href ? (
                       <video

@@ -6,6 +6,7 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { AttachmentLink } from "@/components/issues/attachment/preview";
 import { getFileURL } from "@plane/utils";
 import {
   ActionButton,
@@ -161,9 +162,12 @@ function DraftReview({ release }: { release: Release }) {
             </p>
             {change.risks && <p className="whitespace-pre-wrap">Known issues · {change.risks}</p>}
             {change.screenshot ? (
-              <a href={getFileURL(change.screenshot)} target="_blank" rel="noreferrer" className={linkClass}>
-                Gameplay screenshot
-              </a>
+              <AttachmentLink
+                name="Gameplay screenshot"
+                href={getFileURL(change.screenshot)}
+                kind="image"
+                className={linkClass}
+              />
             ) : (
               <p>Gameplay screenshot needed</p>
             )}

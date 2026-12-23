@@ -6,6 +6,7 @@
 
 import { API_BASE_URL } from "@plane/constants";
 import { getFileURL } from "@plane/utils";
+import { AttachmentLink } from "@/components/issues/attachment/preview";
 import { qaPath } from "./client";
 import { lineClass, linkClass } from "./fields";
 import { compact, displayDate } from "./helpers";
@@ -87,15 +88,13 @@ function Automated({ build, path, run = build.run }: { build: Build; path: strin
         ))}
         <div className={lineClass}>
           {run.artifacts?.map((file) => (
-            <a
+            <AttachmentLink
               key={file.index}
+              name={`${file.kind} ${file.index + 1}`}
+              kind={file.kind === "screenshot" ? "image" : "video"}
               className={linkClass}
               href={`${API_BASE_URL}${path}builds/${build.id}/runs/${run.id}/artifacts/${file.index}/`}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {file.kind} {file.index + 1}
-            </a>
+            />
           ))}
         </div>
       </div>
@@ -168,11 +167,7 @@ export function History({ entries }: { entries: Entry[] }) {
                 </p>
               ) : null;
             })}
-            {row.file && (
-              <a href={getFileURL(row.file.url)} className={linkClass} target="_blank" rel="noreferrer">
-                {row.file.name}
-              </a>
-            )}
+            {row.file && <AttachmentLink name={row.file.name} href={getFileURL(row.file.url)} className={linkClass} />}
           </li>
         ))}
       </ol>
