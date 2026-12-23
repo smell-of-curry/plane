@@ -4,10 +4,11 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { createPortal } from "react-dom";
 import { observer } from "mobx-react";
+import { useFileSize } from "@/hooks/use-file-size";
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { AppSidebarToggleButton } from "@/components/sidebar/sidebar-toggle-button";
 import { TeamNotifications } from "../team-nav/notifications";
@@ -44,6 +45,8 @@ import { cn, convertBytesToSize, getFileURL } from "@plane/utils";
 import { teamClient } from "./client";
 import { TeamShareDialog } from "./dialogs";
 import {
+  attachmentFiles,
+  attachmentProblem,
   canCreateWorkItem,
   canDeleteMessage,
   discussionLinkPath,
@@ -142,6 +145,8 @@ export function TeamConversation(props: ConversationProps) {
   const [share, setShare] = useState<{ messageId: number; excerpt: string } | null>(null);
   const [focusMessageId, setFocusMessageId] = useState<number | null>(highlightMessageId ?? null);
   const [searchOpen, setSearchOpen] = useState(false);
+  const addAttachments = useRef<((files: File[]) => void) | null>(null);
+  const [dragging, setDragging] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
   const threadRef = useRef<HTMLElement>(null);
   const threadListRef = useRef<HTMLDivElement>(null);
@@ -178,6 +183,7 @@ export function TeamConversation(props: ConversationProps) {
 
   useEffect(() => {
     setOlder([]);
+    setDragging(false);
     setThreadId(null);
     setAppliedSearch("");
     setSearch("");
@@ -432,7 +438,36 @@ export function TeamConversation(props: ConversationProps) {
   );
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-surface-1">
+    <div
+      className="relative flex h-full min-h-0 flex-col overflow-hidden bg-surface-1"
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files") || !event.currentTarget.contains(event.target as Node)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = addAttachments.current ? "copy" : "none";
+        setDragging(Boolean(addAttachments.current));
+      }}
+      onDragLeave={(event) => {
+        if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDragging(false);
+      }}
+      onDrop={(event) => {
+        setDragging(false);
+        if (!event.currentTarget.contains(event.target as Node)) return;
+        const files = attachmentFiles(event.dataTransfer);
+        if (!files.length && !event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.stopPropagation();
+        addAttachments.current?.(files);
+      }}
+    >
+      {dragging && (
+        <div
+          role="status"
+          className="pointer-events-none absolute inset-2 z-20 grid place-items-center rounded-xl border-2 border-dashed border-accent-strong bg-surface-1/90 p-4 text-center text-body-md-medium text-accent-primary"
+        >
+          {threadParent ? "Drop files to attach to this thread" : "Drop files to attach to your message"}
+        </div>
+      )}
       {docked && actionsHost ? (
         createPortal(actions, actionsHost)
       ) : (
@@ -636,6 +671,7 @@ export function TeamConversation(props: ConversationProps) {
             {!threadParent.deleted && (
               <Composer
                 key={`thread-${room.id}-${threadParent.id}`}
+                attachmentRef={addAttachments}
                 workspaceSlug={workspaceSlug}
                 index={index}
                 room={room}
@@ -659,6 +695,7 @@ export function TeamConversation(props: ConversationProps) {
       {!threadParent && (
         <Composer
           key={`room-${room.id}`}
+          attachmentRef={addAttachments}
           workspaceSlug={workspaceSlug}
           index={index}
           room={room}
@@ -1226,6 +1263,7 @@ function UploadPreview({ file }: { file: File }) {
 type ComposerRequest = "question" | "asset" | "review" | "decision";
 
 type ComposerProps = {
+  attachmentRef: React.Ref<(incoming: File[]) => void>;
   workspaceSlug: string;
   index: TeamIndex;
   room: TeamRoom;
@@ -1253,6 +1291,25 @@ function Composer(props: ComposerProps) {
       input.style.height = Math.min(input.scrollHeight, 128) + "px";
     }
   }, [text]);
+  const { maxFileSize } = useFileSize();
+  const attach = (incoming: File[]) => {
+    if (sending) return;
+    const next = [...files, ...incoming];
+    const problem = incoming.length ? attachmentProblem(next, maxFileSize) : "empty";
+    if (problem) {
+      const errors = {
+        count: "Attach up to eight files per message.",
+        empty: "Choose nonempty files instead of folders.",
+        size: `Keep the combined attachments under ${convertBytesToSize(maxFileSize)}.`,
+      };
+      setToast({ type: "error", title: "Could not attach files", message: errors[problem] });
+      return;
+    }
+    setFiles(next);
+    composerRef.current?.focus({ preventScroll: true });
+  };
+  // Only one composer is mounted. A thread receives drops while its reply box is open.
+  useImperativeHandle(props.attachmentRef, () => attach);
   const typingTimer = useRef<number | null>(null);
   const mention = mentionQueryAtCursor(text, cursor);
   const mentionPeople = mention
@@ -1334,9 +1391,9 @@ function Composer(props: ComposerProps) {
       )}
       {files.length > 0 && (
         <ul className="mb-2 flex flex-wrap gap-2">
-          {files.map((file) => (
+          {files.map((file, position) => (
             <li
-              key={`${file.name}-${file.size}`}
+              key={`${file.name}-${file.size}-${position}`}
               className="flex max-w-full items-center gap-1 rounded-md bg-layer-1 px-2 py-1"
             >
               {isImageType(file.type) ? <UploadPreview file={file} /> : null}
@@ -1344,7 +1401,8 @@ function Composer(props: ComposerProps) {
               <button
                 type="button"
                 aria-label={`Remove ${file.name}`}
-                onClick={() => setFiles((current) => current.filter((item) => item !== file))}
+                disabled={sending}
+                onClick={() => setFiles((current) => current.filter((_, i) => i !== position))}
               >
                 <CloseOutline className="size-3.5" />
               </button>
@@ -1399,7 +1457,8 @@ function Composer(props: ComposerProps) {
             multiple
             className="hidden"
             onChange={(event) => {
-              setFiles((current) => [...current, ...Array.from(event.target.files ?? [])]);
+              const picked = Array.from(event.currentTarget.files ?? []);
+              if (picked.length) attach(picked);
               event.target.value = "";
             }}
           />
@@ -1409,10 +1468,18 @@ function Composer(props: ComposerProps) {
             variant="ghost"
             size="md"
             icon={<Icon icon={AttachOutline} />}
+            disabled={sending}
             onClick={() => fileRef.current?.click()}
           />
           <textarea
             ref={composerRef}
+            readOnly={sending}
+            onPaste={(event) => {
+              const pasted = attachmentFiles(event.clipboardData);
+              if (!pasted.length) return;
+              event.preventDefault();
+              attach(pasted);
+            }}
             rows={1}
             className="max-h-32 min-h-8 min-w-0 flex-1 resize-none border-0 bg-transparent px-1 py-1.5 text-body-sm-regular leading-5 text-primary outline-none placeholder:text-tertiary"
             value={text}
