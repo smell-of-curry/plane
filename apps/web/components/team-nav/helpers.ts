@@ -169,8 +169,8 @@ export function sidebarRows(index: TTeamIndex, kind: "people" | "groups", includ
   }
   const entries = orderedRows(rows, sidebar?.[kind] ?? []);
   if (kind !== "people" || !includePinnedGroups) return entries;
-  // Group order and the people limit stay independent even when they share a heading.
-  return [...sidebarRows(index, "groups").filter((row) => row.pinned), ...entries];
+  // In the combined sidebar, only a deliberate pin earns a spot, even when another chat is unread.
+  return [...sidebarRows(index, "groups"), ...entries].filter((row) => row.pinned);
 }
 
 export function sidebarRowIsGroup(item: SidebarRow): boolean {

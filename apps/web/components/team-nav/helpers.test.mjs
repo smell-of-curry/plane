@@ -154,7 +154,7 @@ test("single-workspace People shows pinned group conversations without changing 
   );
 });
 
-test("pinned groups precede people without taking recent slots or mixing saved orders", () => {
+test("single-workspace pins preserve independent group and person order without filling empty slots", () => {
   const index = {
     me: "me",
     people: Array.from({ length: 8 }, (_, i) => ({ id: "person" + i, name: "Person " + i, automated: false })),
@@ -169,16 +169,16 @@ test("pinned groups precede people without taking recent slots or mixing saved o
   const rows = sidebarRows(index, "people", true);
   assert.deepEqual(
     rows.map((row) => row.id),
-    ["b", "a", "person6", "person7", "person0", "person1", "person2"]
+    ["b", "a", "person6"]
   );
   const reordered = sidebarReorder(moveRow(rows, 1, 0), index.sidebar, "people", true);
   assert.deepEqual(reordered, {
     groups: ["a", "b", "hidden"],
-    people: ["person6", "person7", "person0", "person1", "person2"],
+    people: ["person6", "person7"],
   });
   assert.deepEqual(
     sidebarRows({ ...index, sidebar: { ...index.sidebar, ...reordered } }, "people", true).map((row) => row.id),
-    ["a", "b", "person6", "person7", "person0", "person1", "person2"]
+    ["a", "b", "person6"]
   );
 });
 
@@ -258,4 +258,22 @@ test("live events URL uses /live/team/{slug}/events", () => {
     teamEventsUrl("acme", "https://live.example", "/live", "https://plane.example"),
     "https://live.example/live/team/acme/events"
   );
+});
+
+
+test("People stays empty after unpinning the last contact despite an unread DM and saved sort order", () => {
+  const people = Array.from({ length: 8 }, (_, i) => ({ id: "u" + i, name: "Person " + i, permissions: "" }));
+  const index = {
+    me: "me",
+    people,
+    sidebar: { pins: [], people: ["u2", "u1"], groups: [], hidden: [] },
+    rooms: [{ ...rooms[1], unread: 3 }],
+  };
+  assert.deepEqual(sidebarRows(index, "people", true).map((row) => row.id), ["u2"]);
+  index.rooms[0].pinned = false;
+  assert.deepEqual(sidebarRows(index, "people", true), []);
+  assert.equal(sidebarSectionUnread(index, "people"), 3);
+  assert.equal(directoryRooms(index.rooms, new Set(), "All", true).length, 1);
+  index.sidebar.pins = ["u1", "u3", "u4", "u5", "u6", "u7"];
+  assert.deepEqual(sidebarRows(index, "people", true).map((row) => row.id), index.sidebar.pins);
 });
