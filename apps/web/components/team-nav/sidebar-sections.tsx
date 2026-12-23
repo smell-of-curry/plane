@@ -29,6 +29,7 @@ import {
   sidebarRowIsGroup,
   sidebarRows,
   sidebarSectionUnread,
+  unreadTotal,
   visibleSections,
 } from "./helpers";
 import type { SidebarRow } from "./helpers";
@@ -153,6 +154,9 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
   const rows = sidebarRows(index, kind, !!singleWorkspaceSlug);
   const groupUnread = people && singleWorkspaceSlug ? sidebarSectionUnread(index, "groups") : 0;
   const count = sidebarSectionUnread(index, kind) + groupUnread;
+  const otherUnread = people && singleWorkspaceSlug
+    ? count - unreadTotal(rows.flatMap(({ room }) => room ? [room] : []))
+    : 0;
   const contacts = people ? new Map(index.people.map((person) => [person.id, person])) : null;
   const directory = peopleHref(slug);
   const reorder = (items: SidebarRow[]) => {
@@ -198,13 +202,13 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
             />
           )}
         />
-        {!rows.length && (
+        {!people && !rows.length && (
           <Link
-            href={people ? peopleHref(slug) : directory}
+            href={directory}
             onClick={onNavigate}
             className="px-3 py-1.5 text-body-xs-regular text-tertiary hover:text-primary"
           >
-            {people ? "Find a teammate" : "Find a group"}
+            Find a group
           </Link>
         )}
         {people && (
@@ -217,7 +221,7 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
           >
             <MembersOutline className="size-4 shrink-0" aria-hidden />
             View all
-            <UnreadBadge count={groupUnread} />
+            <UnreadBadge count={otherUnread} />
           </Link>
         )}
       </div>
