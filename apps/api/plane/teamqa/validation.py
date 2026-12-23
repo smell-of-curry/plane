@@ -47,6 +47,7 @@ class Checklist(serializers.Serializer):
 
 class TestResult(serializers.Serializer):
     device = serializers.CharField(max_length=150, allow_blank=True, default="")
+    device_model = serializers.CharField(max_length=150, allow_blank=True, default="")
     client_version = serializers.CharField(max_length=60, allow_blank=True, default="")
     actual = serializers.CharField(max_length=3000, allow_blank=True, default="")
     context = serializers.CharField(max_length=500, allow_blank=True, default="")

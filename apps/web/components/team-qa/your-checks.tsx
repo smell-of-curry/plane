@@ -16,7 +16,7 @@ export const YourQAChecks = observer(function YourQAChecks({ workspaceSlug }: { 
   const { data: user } = useUser();
   const url = qaPath(workspaceSlug);
   const { data, error, mutate } = useSWR(user?.id && workspaceSlug ? [url, user.id] : null, () => qaClient.list(url), {
-    refreshInterval: 120000,
+    refreshInterval: 30000,
     shouldRetryOnError: false,
   });
   useReviewRefresh(mutate);

@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Kontext hinzufügen",
+    "context_saved": "Kontext gespeichert",
+    "context_hint": "Sie können Notizen oder eine Datei hinzufügen, ohne das Ergebnis zu ändern oder den Test zu übernehmen.",
+    "partial": "Teilweise",
+    "needs_device": "Der Test muss noch auf {device} bestanden werden.",
+    "select_device": "Gerät auswählen",
+    "model": "Gerätemodell (optional)",
+    "drop": "Screenshot oder Videoclip hier ablegen oder eine Datei auswählen",
+    "drop_image": "Screenshot hier ablegen oder eine Datei auswählen",
+    "invalid_file": "Jeweils nur eine Datei in einem unterstützten Format auswählen.",
+    "lead_actions": "Aktionen für die Testleitung",
+    "last_result": "Letztes Ergebnis",
+    "latest_context": "Neuester Kontext",
+    "before": "Vor dem Start",
+    "action": "Testschritte",
+    "expected": "Erwartete Anzeige",
+    "notes": "Notizen",
+    "result_saved": "Ergebnis gespeichert"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "Wir arbeiten daran. Wenn Sie sofortige Hilfe benötigen,",
     "reach_out_to_us": "kontaktieren Sie uns",

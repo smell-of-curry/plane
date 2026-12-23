@@ -32,18 +32,31 @@ export const qaClient = new ReviewService(API_BASE_URL);
 // The team socket carries an invalidation only. Always re-read with this user's current permissions.
 export function useReviewRefresh(revalidate: () => Promise<unknown>) {
   useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const refresh = () => {
-      if (timer) return;
-      timer = setTimeout(() => {
-        timer = undefined;
-        void revalidate();
-      }, 750);
+    let active = true;
+    let pending = false;
+    let running = false;
+    const refresh = async () => {
+      if (document.hidden) return;
+      if (running) {
+        pending = true;
+        return;
+      }
+      running = true;
+      try {
+        do {
+          pending = false;
+          await revalidate();
+        } while (active && pending);
+      } finally {
+        running = false;
+      }
     };
     window.addEventListener(TEAM_REFRESH_EVENT, refresh);
+    document.addEventListener("visibilitychange", refresh);
     return () => {
+      active = false;
       window.removeEventListener(TEAM_REFRESH_EVENT, refresh);
-      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refresh);
     };
   }, [revalidate]);
 }

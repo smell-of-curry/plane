@@ -242,6 +242,116 @@ def test_single_claim_and_membership_revocation(qa):
     assert Check.objects.get().tester == qa.actor
 
 
+def test_wrong_device_reopens_for_a_matching_tester_and_prevents_approval(qa):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    wrong = {**fields, **DETAILS, "device": "Mobile", "device_model": "iPad"}
+    post(qa, "passed", wrong, 409)
+    post(qa, "claim", fields)
+    result = post(qa, "passed", wrong)
+    assert result["summary"] == {"partial": 1}
+    row = result["build"]["checks"][0]
+    assert row["status"] == "partial" and row["tester_id"] is None
+    assert row["records"][0]["action"] == "partial"
+    assert row["records"][0]["details"]["device_model"] == "iPad"
+    assert Record.objects.get(action="partial").actor_id == qa.actor.pk
+    post(qa, "approve", fields, 409)
+    post(qa, "passed", wrong, 409)
+    todo = client.get(qa.base).data[0]
+    assert todo["open_checks"] == todo["pending"] == 1 and not todo["mine"]
+    post(qa, "claim", fields, client=client)
+    assert post(qa, "release", fields, client=client)["summary"] == {"partial": 1}
+    post(qa, "claim", fields, client=client)
+    passed = post(qa, "passed", {**fields, **DETAILS}, client=client)
+    assert passed["summary"] == {"passed": 1}
+    assert passed["build"]["checks"][0]["tester_id"] == tester.pk
+    assert Record.objects.filter(action="partial").count() == 1
+    post(qa, "approve", fields)
+
+
+def test_legacy_pass_is_reconciled_once_preserving_authorship_and_time(qa):
+    fields = add_check(qa)
+    check = Check.objects.get()
+    Check.objects.update(status=Check.Status.PASSED, tester=qa.actor)
+    original = Record.objects.create(
+        build=check.build, test_case=check, actor=qa.actor, action="passed", details={**DETAILS, "device": "PS5"}
+    )
+    assert qa.client.get(qa.path).data["summary"] == {"partial": 1}
+    post(qa, "approve", fields, 409)
+    refresh(qa.issue.pk)
+    refresh(qa.issue.pk)
+    check.refresh_from_db()
+    assert check.tester_id is None and check.status == Check.Status.UNTESTED
+    row = qa.client.get(qa.path).data["build"]["checks"][0]
+    assert row["status"] == "partial"
+    entry = row["records"][0]
+    assert entry["action"] == "partial" and entry["id"] == original.pk and entry["at"] == original.at
+    assert entry["actor"] and entry["details"]["device"] == "PS5"
+    assert list(check.records.values_list("action", flat=True)) == ["passed", "add"]
+    post(qa, "claim", fields)
+    assert post(qa, "passed", {**fields, **DETAILS})["summary"] == {"passed": 1}
+    refresh(qa.issue.pk)
+    assert Check.objects.get().status == Check.Status.PASSED
+
+
+def test_legacy_signed_off_build_is_not_reopened(qa):
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    post(qa, "passed", {**fields, **DETAILS})
+    post(qa, "approve", fields)
+    Record.objects.filter(action="passed").update(details={**DETAILS, "device": "Android"})
+    refresh(qa.issue.pk)
+    assert qa.client.get(qa.path).data["summary"] == {"passed": 1}
+    assert Check.objects.get().status == Check.Status.PASSED
+
+
+@pytest.mark.parametrize("outcome", ["passed", "failed"])
+def test_context_keeps_another_testers_claim_result_and_bug(qa, outcome):
+    fields = add_check(qa)
+    tester, client = member(qa)
+    post(qa, "context", {**fields, "actual": "Non-tester"}, 403, client)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    post(qa, "context", {**fields, "actual": "First observation"}, client=client)
+    assert Check.objects.get().status == Check.Status.UNTESTED
+    post(qa, "claim", fields)
+    post(qa, "context", {**fields, "device": "Mobile"}, 400, client)
+    post(qa, "context", {**fields, "context": "Second observation"}, client=client)
+    assert Check.objects.get().tester_id == qa.actor.pk
+    post(qa, "passed", {**fields, **DETAILS}, 409, client)
+    # A real failure is actionable even when found on another device.
+    device = "PS5" if outcome == "failed" else "Windows"
+    post(qa, outcome, {**fields, **DETAILS, "actual": "Result", "device": device})
+    before = Check.objects.get()
+    evidence = FileAsset.objects.create(
+        project=qa.project,
+        workspace=qa.workspace,
+        issue=qa.code,
+        asset="example.png",
+        attributes={"type": "image/png", "name": "example.png"},
+        is_uploaded=True,
+        entity_type=FileAsset.EntityTypeContext.ISSUE_ATTACHMENT,
+    )
+    upload = {**fields, "evidence_id": str(evidence.pk)}
+    post(qa, "context", upload, 400, client)
+    FileAsset.objects.filter(pk=evidence.pk).update(issue=qa.issue)
+    post(qa, "context", upload, client=client)
+    post(qa, "context", {**fields, "actual": "New detail"}, client=client)
+    row = qa.client.get(qa.path).data["build"]["checks"][0]
+    assert row["tester_id"] == qa.actor.pk and row["status"] == outcome
+    assert row["records"][0]["details"]["actual"] == "New detail"
+    assert row["records"][1]["file"]["id"] == evidence.pk
+    assert row["records"][2]["action"] == outcome
+    assert Record.objects.filter(action="context", actor=tester).count() == 4
+    assert Check.objects.get().bug_id == before.bug_id
+    assert bool(before.bug_id) == (outcome == "failed")
+    post(qa, "context", {**fields, "check_id": str(uuid4()), "actual": "Wrong check"}, 409, client)
+    post(qa, "pause", {})
+    post(qa, "context", {**fields, "actual": "Paused"}, 409, client)
+
+
 def test_restricted_guest_and_issue_move(qa):
     add_check(qa)
     _, guest = member(qa, 5)
@@ -258,7 +368,7 @@ def test_failure_reopens_only_affected_work_and_preserves_history(qa):
     other = Check.objects.get(spec__platform="Xbox")
     xbox = {**fields, "check_id": str(other.pk)}
     post(qa, "claim", xbox)
-    post(qa, "passed", {**xbox, **DETAILS})
+    post(qa, "passed", {**xbox, **DETAILS, "device": "Xbox Series S"})
     post(qa, "claim", fields)
     post(qa, "failed", {**fields, **DETAILS}, 400)
     post(qa, "failed", {**fields, **DETAILS, "actual": "The inventory is empty.", "evidence_id": str(uuid4())}, 400)

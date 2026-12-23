@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "添加补充信息",
+    "context_saved": "已保存补充信息",
+    "context_hint": "您可以添加备注或文件，无需更改结果或认领测试。",
+    "partial": "部分通过",
+    "needs_device": "仍需在 {device} 上通过测试。",
+    "select_device": "请选择您的设备",
+    "model": "设备型号（选填）",
+    "drop": "将屏幕截图或视频片段拖放到此处，或选择文件",
+    "drop_image": "将屏幕截图拖放到此处，或选择文件",
+    "invalid_file": "每次请选择一个支持的文件。",
+    "lead_actions": "负责人操作",
+    "last_result": "上次结果",
+    "latest_context": "最新补充信息",
+    "before": "开始前的准备",
+    "action": "操作步骤",
+    "expected": "预期显示内容",
+    "notes": "备注",
+    "result_saved": "已保存结果"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "我们正在处理此问题。如果您需要紧急协助，",
     "reach_out_to_us": "请联系我们",

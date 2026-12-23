@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Bağlam ekle",
+    "context_saved": "Bağlam kaydedildi",
+    "context_hint": "Sonucu değiştirmeden veya testi üstlenmeden not ya da dosya ekleyebilirsiniz.",
+    "partial": "Kısmi",
+    "needs_device": "Testin {device} üzerinde de başarıyla tamamlanması gerekiyor.",
+    "select_device": "Cihazınızı seçin",
+    "model": "Cihaz modeli (isteğe bağlı)",
+    "drop": "Buraya bir ekran görüntüsü veya video klibi bırakın ya da dosya seçin",
+    "drop_image": "Buraya bir ekran görüntüsü bırakın ya da dosya seçin",
+    "invalid_file": "Her seferinde desteklenen tek bir dosya seçin.",
+    "lead_actions": "Ekip lideri işlemleri",
+    "last_result": "Son sonuç",
+    "latest_context": "En son eklenen bağlam",
+    "before": "Başlamadan önce",
+    "action": "Yapılacaklar",
+    "expected": "Görmeniz gerekenler",
+    "notes": "Notlar",
+    "result_saved": "Sonuç kaydedildi"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "Bu konuda çalışıyoruz. Acil yardıma ihtiyacınız varsa,",
     "reach_out_to_us": "bize ulaşın",

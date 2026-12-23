@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Context toevoegen",
+    "context_saved": "Context opgeslagen",
+    "context_hint": "Voeg notities of een bestand toe zonder het resultaat te wijzigen of de test op je te nemen.",
+    "partial": "Gedeeltelijk",
+    "needs_device": "De test moet nog slagen op {device}.",
+    "select_device": "Selecteer je apparaat",
+    "model": "Apparaatmodel (optioneel)",
+    "drop": "Sleep een schermafbeelding of videoclip hierheen of kies een bestand",
+    "drop_image": "Sleep een schermafbeelding hierheen of kies een bestand",
+    "invalid_file": "Kies één ondersteund bestand per keer.",
+    "lead_actions": "Acties voor de teamleider",
+    "last_result": "Laatste resultaat",
+    "latest_context": "Meest recente context",
+    "before": "Voordat je begint",
+    "action": "Wat je moet doen",
+    "expected": "Wat je zou moeten zien",
+    "notes": "Notities",
+    "result_saved": "Resultaat opgeslagen"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "We werken hieraan. Als je direct hulp nodig hebt,",
     "reach_out_to_us": "neem contact met ons op",

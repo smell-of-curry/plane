@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "補足情報を追加",
+    "context_saved": "補足情報を保存しました",
+    "context_hint": "結果を変更したり、テストを担当したりせずに、メモやファイルを追加できます。",
+    "partial": "一部合格",
+    "needs_device": "{device}でもテストに合格する必要があります。",
+    "select_device": "お使いのデバイスを選択してください",
+    "model": "デバイスの機種（任意）",
+    "drop": "スクリーンショットや動画をここにドロップするか、ファイルを選択してください",
+    "drop_image": "スクリーンショットをここにドロップするか、ファイルを選択してください",
+    "invalid_file": "対応形式のファイルを1つずつ選択してください。",
+    "lead_actions": "リーダー向けの操作",
+    "last_result": "前回の結果",
+    "latest_context": "最新の補足情報",
+    "before": "開始前の準備",
+    "action": "操作手順",
+    "expected": "期待される表示",
+    "notes": "メモ",
+    "result_saved": "結果を保存しました"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "現在この問題に取り組んでいます。緊急のサポートが必要な場合は、",
     "reach_out_to_us": "お問い合わせください",

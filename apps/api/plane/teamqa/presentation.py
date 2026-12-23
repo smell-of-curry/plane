@@ -11,6 +11,7 @@ from plane.db.models import Issue
 
 from .access import feature, permissions, review_step, scope, scoped_reviews, unavailable
 from .connectors import digest, project_settings
+from .devices import covers_device
 from .lead_request import ASKED
 from .models import Build, Check, Release
 from .notices import staff_copy
@@ -115,7 +116,7 @@ def _records(review, records):
     ]
 
 
-def _check(review, check, records):
+def _check(review, check, records, *, active):
     bug = check.bug
     if bug and (
         bug.project_id != review.project_id
@@ -125,14 +126,27 @@ def _check(review, check, records):
         or bug.archived_at
     ):
         bug = None
+    history = _records(review, records)
+    status = check.status
+    if active or status == Check.Status.UNTESTED:
+        # Preserve original timestamps, tester and evidence for older free-form
+        # passes. Reflect the corrected coverage even before the next sync.
+        for entry in history:
+            if entry["action"] == "passed" and not covers_device(check.spec["platform"], entry["details"]):
+                entry["action"] = "partial"
+        if status in (Check.Status.PASSED, Check.Status.UNTESTED):
+            decisions = {"passed", "partial", "retest", "blocked", "exception", "failed"}
+            latest = next((row["action"] for row in history if row["action"] in decisions), None)
+            if latest == "partial":
+                status = "partial"
     return {
         **check.spec,
         "id": check.pk,
-        "status": check.status,
-        "tester_id": check.tester_id,
-        "tester": _name(check.tester),
+        "status": status,
+        "tester_id": check.tester_id if status != "partial" else None,
+        "tester": _name(check.tester) if status != "partial" else None,
         "requested_tester": _name(check.requested_tester),
-        "records": _records(review, records),
+        "records": history,
         "bug": {"id": bug.id, "name": f"{review.project.identifier}-{bug.sequence_id}"} if bug else None,
     }
 
@@ -157,7 +171,8 @@ def _build_data(review, build, can_release):
     current, retired = [], []
     for row in rows:
         collection = retired if row.revised_at else current
-        collection.append(_check(review, row, groups.get(row.pk, [])))
+        active = not (row.revised_at or build.approved_at or build.superseded_at)
+        collection.append(_check(review, row, groups.get(row.pk, []), active=active))
     return {
         **build.evidence,
         "id": build.pk,

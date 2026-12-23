@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Add context",
+    "context_saved": "Context saved",
+    "context_hint": "Add notes or a file without changing the result or taking the check.",
+    "partial": "Partial",
+    "needs_device": "Still needs a pass on {device}.",
+    "select_device": "Select your device",
+    "model": "Device model (optional)",
+    "drop": "Drop a screenshot or clip here, or choose a file",
+    "drop_image": "Drop a screenshot here, or choose a file",
+    "invalid_file": "Choose one supported file at a time.",
+    "lead_actions": "Lead actions",
+    "last_result": "Last result",
+    "latest_context": "Latest context",
+    "before": "Before you start",
+    "action": "What to do",
+    "expected": "What you should see",
+    "notes": "Notes",
+    "result_saved": "Result saved"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "We're working on this. If you need immediate assistance,",
     "reach_out_to_us": "reach out to us",

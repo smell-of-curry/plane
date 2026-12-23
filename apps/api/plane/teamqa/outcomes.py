@@ -17,6 +17,7 @@ from plane.teamflow.models import FlowStep
 
 from .access import Conflict, feature, module_links, roster, scope
 from .connectors import clean
+from .devices import covers_device
 from .models import Check, Record
 from .validation import TestResult, evidence, validated
 
@@ -81,11 +82,12 @@ def _bug(review, build, check, actor, details, requested, target):
         raise ValidationError("Link an open bug on this project.")
     if not bug:
         server = build.evidence
+        device = " · ".join(filter(None, (details["device"], details["device_model"], details["client_version"])))
         fields = [
             ("Review", f"{issue.project.identifier}-{issue.sequence_id}"),
             ("Test build", f"{server['server']} · BEH {server['beh']} · RES {server['res']}"),
             ("Recorded", f"{timezone.now().isoformat()} · {actor.user_timezone}"),
-            ("Device", f"{details['device']} · {details['client_version']}"),
+            ("Device", device),
             ("Setup", check.spec["setup"]),
             ("Action", check.spec["action"]),
             ("Expected", check.spec["expected"]),
@@ -164,7 +166,7 @@ def _check_details(issue, payload):
             raise ValidationError("Choose an existing bug from this project.")
         bug_id = match
     target_id = data.pop("target_id", None)
-    for key in ("device", "client_version", "actual", "context"):
+    for key in ("device", "device_model", "client_version", "actual", "context"):
         data[key] = clean(data[key], len(data[key]))
     return data, asset, bug_id, target_id
 
@@ -175,9 +177,14 @@ def test_action(review, build, actor, access, action, data):
         raise Conflict("This check has been replaced.")
     details, asset, bug_id, target_id = _check_details(review.issue, data)
     details["timezone"] = actor.user_timezone
+    if action == "context":
+        if not (details["actual"] or details["context"] or asset):
+            raise ValidationError("Add a note or an attachment.")
+        Record.objects.create(build=build, test_case=check, actor=actor, asset=asset, action=action, details=details)
+        return action
     if action == "claim":
         if check.status == Check.Status.CLAIMED and check.tester_id == actor.pk:
-            return
+            return action
         if build.questions:
             raise Conflict("A lead must answer the open checklist questions before you can claim a check.")
         if check.status not in (Check.Status.UNTESTED, Check.Status.RETEST, Check.Status.BLOCKED):
@@ -217,7 +224,15 @@ def test_action(review, build, actor, access, action, data):
             raise ValidationError("Describe what happened or what prevented testing.")
         if action == "failed":
             _reopen(review, build, check, actor, details, bug_id, target_id, access.manage)
-        check.status = action
+        if action == "passed" and not covers_device(check.spec["platform"], details):
+            # Partial is evidence, never a terminal workflow state. Return this
+            # check to the pool so a qualified tester can claim it immediately.
+            action = "partial"
+            check.status = Check.Status.UNTESTED
+            check.tester = None
+            check.requested_tester = None
+        else:
+            check.status = action
     check.save(update_fields=["status", "tester", "requested_tester", "bug"])
     Record.objects.create(
         actor=actor,
@@ -233,6 +248,7 @@ def test_action(review, build, actor, access, action, data):
         and not outstanding.exclude(status__in=[Check.Status.FAILED, Check.Status.BLOCKED]).exists()
     ):
         move(review.issue, StateGroup.UNSTARTED, actor)
+    return action
 
 
 def release_stale_claims(review, build):

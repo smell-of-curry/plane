@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "新增補充資訊",
+    "context_saved": "已儲存補充資訊",
+    "context_hint": "您可以新增備註或檔案，無須變更結果或認領測試。",
+    "partial": "部分通過",
+    "needs_device": "仍須在 {device} 上通過測試。",
+    "select_device": "請選取您的裝置",
+    "model": "裝置型號（選填）",
+    "drop": "將螢幕截圖或影片片段拖放至此處，或選取檔案",
+    "drop_image": "將螢幕截圖拖放至此處，或選取檔案",
+    "invalid_file": "請一次選取一個支援的檔案。",
+    "lead_actions": "負責人操作",
+    "last_result": "上次結果",
+    "latest_context": "最新補充資訊",
+    "before": "開始前的準備",
+    "action": "操作步驟",
+    "expected": "預期顯示內容",
+    "notes": "備註",
+    "result_saved": "已儲存結果"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "我們正在處理此問題。如果您需要緊急協助，",
     "reach_out_to_us": "請聯絡我們",

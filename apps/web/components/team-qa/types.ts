@@ -42,7 +42,7 @@ export type Pull = {
   incomplete?: boolean;
 };
 
-export type TestStatus = "untested" | "claimed" | "passed" | "failed" | "blocked" | "retest" | "exception";
+export type TestStatus = "untested" | "claimed" | "partial" | "passed" | "failed" | "blocked" | "retest" | "exception";
 
 type FileRef = { id: string; name: string; url: string };
 

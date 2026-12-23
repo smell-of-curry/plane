@@ -4,6 +4,7 @@
  * See the LICENSE file for details.
  */
 
+import { useTranslation } from "@plane/i18n";
 import { API_BASE_URL } from "@plane/constants";
 import { getFileURL } from "@plane/utils";
 import { AttachmentLink } from "@/components/issues/attachment/preview";
@@ -41,7 +42,7 @@ export function Pulls({ prs }: { prs: Pull[] }) {
               {pr.branch} · {compact(pr.head)}
             </summary>
             <code className="block break-all">{pr.head}</code>
-            {pr.checks.map((check) => (
+            {pr.checks?.map((check) => (
               <p key={check.name}>
                 {check.name} · {check.status}
               </p>
@@ -147,30 +148,55 @@ export function Preview({ build, slug, issueId }: { build: Build; slug: string; 
   );
 }
 
-export function History({ entries }: { entries: Entry[] }) {
-  if (!entries.length) return null;
+export function EvidenceEntry({ row, label }: { row: Entry; label?: string }) {
+  const metadata = [
+    row.details.device,
+    row.details.device_model,
+    row.details.client_version ?? row.details.client,
+    row.details.scenario,
+    row.details.stage,
+  ].filter((value) => typeof value === "string" && value);
   return (
+    <div className="space-y-1 text-secondary">
+      <p className="text-body-xs-regular">
+        <span className="text-body-xs-medium text-primary">{row.actor || "System"}</span>
+        {" · "}
+        {label || row.action} · <time dateTime={row.at}>{displayDate(row.at)}</time>
+        {!!metadata.length && <> · {metadata.join(" · ")}</>}
+      </p>
+      {["actual", "context", "questions", "answer", "detail", "version", "change", "risks"].map((key) => {
+        const value = row.details[key];
+        return typeof value === "string" && value ? (
+          <p key={key} className="whitespace-pre-wrap">
+            {value}
+          </p>
+        ) : null;
+      })}
+      {row.file && <AttachmentLink name={row.file.name} href={getFileURL(row.file.url)} className={linkClass} />}
+    </div>
+  );
+}
+
+export function History({ entries, inline }: { entries: Entry[]; inline?: boolean }) {
+  const { t } = useTranslation();
+  if (!entries.length) return null;
+  const list = (
+    <ol className="divide-y divide-subtle text-body-xs-regular text-secondary">
+      {entries.map((row) => (
+        <li className="py-2" key={row.id}>
+          <EvidenceEntry row={row} />
+        </li>
+      ))}
+    </ol>
+  );
+  return inline ? (
+    list
+  ) : (
     <details>
-      <summary className="cursor-pointer text-body-xs-medium text-secondary">History ({entries.length})</summary>
-      <ol className="divide-y divide-subtle text-body-xs-regular text-secondary">
-        {entries.map((row) => (
-          <li className="space-y-1 py-2" key={row.id}>
-            <p className="text-primary">
-              {row.actor || "System"} · {row.action} · {displayDate(row.at)}
-            </p>
-            <p>{[row.details.device, row.details.client_version, row.details.timezone].filter(Boolean).join(" · ")}</p>
-            {["actual", "context", "questions", "answer", "detail", "version", "change", "risks"].map((key) => {
-              const value = row.details[key];
-              return typeof value === "string" && value ? (
-                <p key={key} className="whitespace-pre-wrap">
-                  {value}
-                </p>
-              ) : null;
-            })}
-            {row.file && <AttachmentLink name={row.file.name} href={getFileURL(row.file.url)} className={linkClass} />}
-          </li>
-        ))}
-      </ol>
+      <summary className="cursor-pointer text-body-xs-medium text-secondary">
+        {t("history")} ({entries.length})
+      </summary>
+      {list}
     </details>
   );
 }

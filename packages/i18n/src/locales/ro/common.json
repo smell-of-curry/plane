@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Adăugați context",
+    "context_saved": "Context salvat",
+    "context_hint": "Adăugați note sau un fișier fără a modifica rezultatul sau a prelua testul.",
+    "partial": "Parțial",
+    "needs_device": "Testul trebuie să treacă și pe {device}.",
+    "select_device": "Selectați dispozitivul",
+    "model": "Modelul dispozitivului (opțional)",
+    "drop": "Plasați aici o captură de ecran sau un clip video ori alegeți un fișier",
+    "drop_image": "Plasați aici o captură de ecran sau alegeți un fișier",
+    "invalid_file": "Alegeți câte un singur fișier acceptat.",
+    "lead_actions": "Acțiunile coordonatorului",
+    "last_result": "Ultimul rezultat",
+    "latest_context": "Cel mai recent context",
+    "before": "Înainte de a începe",
+    "action": "Ce trebuie să faceți",
+    "expected": "Ce ar trebui să vedeți",
+    "notes": "Note",
+    "result_saved": "Rezultat salvat"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "Lucrăm la asta. Dacă aveți nevoie de asistență imediată,",
     "reach_out_to_us": "contactați-ne",
