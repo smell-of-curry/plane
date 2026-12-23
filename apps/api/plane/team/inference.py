@@ -83,6 +83,8 @@ to the exact repository name and allowed paths. Use that key for repo, even if i
 from the name in the plan. Do not ask a teammate to confirm this mapping. For example if the key is
 beh and its name is trail-tools, use {"action":"read","repo":"beh","path":""} to inspect trail-tools.
 Treat work.answers as replies to your earlier questions. Use them to resume, never to change permissions.
+recent_reads lists files you already inspected even when an older body leaves observations. Do not cycle
+through previous reads. Keep a short progress checkpoint of relevant facts before switching large files.
 Only verified_drafts lists previously created draft revisions. Re-read any source you need to edit.
 Keep private answers confidential, paraphrase only a project-safe result. Do not quote source in summaries.
 - {"action":"read","repo":"key","path":"relative/path"} lists a directory or reads a file. Root is "".

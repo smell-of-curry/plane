@@ -138,6 +138,7 @@ class FakeForge:
                         "title": "WIP: review me",
                         "state": "open",
                         "draft": True,
+                        "merge_base": BASE,
                         "head": {"sha": HEAD, "ref": "topic"},
                         "base": {"ref": "main"},
                     },
@@ -396,7 +397,7 @@ def test_public_requires_opt_in_and_omits_internal_references(env, forge, module
     monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps(projects))
     pseudonym = str(uuid5(NAMESPACE_URL, f"{OWNER}/{BEH}/{module_id}"))
     result = create_draft(env, module_id, action, allow)
-    assert result["branch"] == f"team/module-{pseudonym}"
+    assert result["branch"] == f"feature/module-{pseudonym}"
     payload = json.dumps([c["body"] for c in forge.calls if c["method"] == "POST"])
     assert str(env) not in payload and str(module_id) not in payload
     assert "Private plan" not in payload and "Internal discussion" not in payload
@@ -416,7 +417,7 @@ def test_unverified_visibility_cannot_write(env, forge, module_id):
 
 def test_create_draft_writes_dedicated_branch_and_wip_pr(env, forge, module_id):
     result = create_draft(env, module_id, _draft(module_id), allow)
-    branch = f"team/module-{module_id}"
+    branch = f"feature/module-{module_id}"
     assert result == {"pr_url": f"{FORGE}/{OWNER}/{BEH}/pulls/7", "branch": branch, "revision": HEAD}
     methods = [(call["method"], call["path"], call["auth"]) for call in forge.calls]
     assert ("POST", f"/api/v1/repos/{OWNER}/{BEH}/branches", f"token {WRITE_TOKEN}") in methods
@@ -446,7 +447,7 @@ def test_create_draft_replay_does_not_commit_again(env, forge, module_id):
 
 
 def test_create_draft_refuses_human_commits(env, forge, module_id):
-    branch = f"team/module-{module_id}"
+    branch = f"feature/module-{module_id}"
     forge.branch = branch
     forge.branch_sha = HEAD
     forge.branch_files = {"src/app.py": ("print('human')\n", BLOB2)}
@@ -534,7 +535,7 @@ def test_paired_repos_reuse_same_branch_name(env, forge, module_id):
         _draft(module_id, repo="res", files=[{"path": "packs/a.json", "content": '{"ok":true}\n', "sha": BLOB}]),
         allow,
     )
-    assert first["branch"] == second["branch"] == f"team/module-{module_id}"
+    assert first["branch"] == second["branch"] == f"feature/module-{module_id}"
     assert first["pr_url"] != second["pr_url"]
 
 
@@ -547,7 +548,7 @@ def test_paired_public_draft_repos_share_stable_branch_and_public_metadata(env, 
     monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps(projects))
     pseudonym = str(uuid5(NAMESPACE_URL, f"{OWNER}/{RES}/{module_id}"))
     first = create_draft(env, module_id, _draft(module_id), allow)
-    assert first["branch"] == f"team/module-{pseudonym}"
+    assert first["branch"] == f"feature/module-{pseudonym}"
     assert module_id not in first["branch"]
     forge.branch = None
     forge.branch_sha = None
@@ -583,7 +584,7 @@ def test_create_draft_never_targets_main(env, forge, module_id):
         if call["method"] == "POST" and call["body"]:
             assert call["body"].get("branch") != "main"
             assert call["body"].get("new_branch_name") != "main"
-            assert call["body"].get("base") != f"team/module-{module_id}"
+            assert call["body"].get("base") != f"feature/module-{module_id}"
 
 
 def test_anchor_edits_large_file_and_retries_once(env, forge, module_id):
@@ -606,3 +607,31 @@ def test_anchor_rejects_missing_ambiguous_or_unverified_source(env, forge, modul
             "path": "src/app.py", "sha": sha, "edits": [{"before": text, "after": "new"}],
         }]), allow)
     assert not forge.branch
+
+
+def test_in_flight_legacy_draft_does_not_fork_on_retry(env, forge, module_id):
+    forge.branch = f"team/module-{module_id}"
+    forge.branch_sha = BASE
+    forge.branch_files = {"src/app.py": ("print('ok')\n", BLOB)}
+    result = create_draft(env, module_id, _draft(module_id), allow)
+    assert result["branch"] == f"team/module-{module_id}"
+    assert not any(c["method"] == "POST" and c["path"].endswith("/branches") for c in forge.calls)
+
+
+def test_review_recovers_counts_only_patch_at_pinned_revisions(env, forge):
+    forge.pr_files = [
+        {"filename": "src/app.py", "status": "changed", "additions": 1},
+        {"filename": "ops/private.py", "status": "changed"},
+    ]
+    forge.branch = "feature/sample"
+    forge.branch_sha = HEAD
+    forge.branch_files = {"src/app.py": ("print('verified')\n", BLOB2)}
+    result = read_repository(env, {"repo": "beh", "pr": 3}, allow)
+    assert len(result["files"]) == 1
+    assert "-print('ok')" in result["files"][0]["patch"]
+    assert "+print('verified')" in result["files"][0]["patch"]
+    assert not result["files"][0]["truncated"]
+    assert all("private.py" not in call["path"] for call in forge.calls)
+    forge.branch_files["src/app.py"] = ("password = hidden\n", BLOB2)
+    hidden = read_repository(env, {"repo": "beh", "pr": 3}, allow)["files"][0]
+    assert hidden["truncated"] and not hidden["patch"]

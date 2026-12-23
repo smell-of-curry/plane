@@ -180,6 +180,7 @@ def work_context(job):
         "turns_remaining": MAX_TURNS - result.get("turn", 0),
         "observations": list(result.get("observations", [])),
         "verified_drafts": result.get("drafts", {}),
+        "recent_reads": result.get("recent_reads", []),
         "colleagues": team(job)[1],
     }
     while payload["observations"] and len(compact(payload).encode()) > 84000:
@@ -245,6 +246,16 @@ def group(job, decision):
 
 def observe(state, item):
     entries = state.get("observations", [])
+    if item.get("kind") == "file":
+        # File bodies may leave the context window before a change is ready.
+        # Keep the revision receipts so an engineer can continue without a read loop.
+        record = {key: item.get(key) for key in ("repo", "path", "sha", "ref", "truncated")}
+        recent = [r for r in state.get("recent_reads", []) if r != record]
+        state["recent_reads"] = (recent + [record])[-12:]
+        entries = [
+            row for row in entries
+            if row.get("kind") != "file" or (row.get("repo"), row.get("path")) != (record["repo"], record["path"])
+        ]
     if len(compact(item).encode()) > 54000:
         item = {
             "repo": item.get("repo"),
@@ -254,7 +265,8 @@ def observe(state, item):
         }
     entries.append(item)
     while len(entries) > 1 and len(compact(entries).encode()) > 70000:
-        entries.pop(0)
+        # Drop older large bodies first. Small supporting files usually fit alongside the latest read.
+        entries.pop(max(range(len(entries) - 1), key=lambda i: len(compact(entries[i]).encode())))
     state["observations"] = entries[-12:]
 
 
