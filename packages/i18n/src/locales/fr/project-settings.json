@@ -357,6 +357,14 @@
         "toggle_title": "Activer les pages",
         "toggle_description": "Les membres du projet pourront créer et modifier des pages."
       },
+      "board": {
+        "title": "Tableau",
+        "short_title": "Tableau",
+        "description": "Rassemblez des images, esquissez des idées et organisez des notes sur des tableaux de conception.",
+        "toggle_title": "Activer le tableau",
+        "toggle_description": "Les membres du projet pourront ouvrir et modifier les tableaux de conception.",
+        "disabled_title": "Le tableau n’est pas activé pour ce projet."
+      },
       "intake": {
         "intake_responsibility": "Responsabilité d'ingestion",
         "intake_sources": "Sources d'ingestion",

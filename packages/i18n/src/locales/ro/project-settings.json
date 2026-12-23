@@ -357,6 +357,14 @@
         "toggle_title": "Activați paginile",
         "toggle_description": "Membrii proiectului vor putea crea și edita pagini."
       },
+      "board": {
+        "title": "Panou",
+        "short_title": "Panou",
+        "description": "Adună imagini, schițează idei și aranjează notițe pe panouri de design.",
+        "toggle_title": "Activează panoul",
+        "toggle_description": "Membrii proiectului vor putea deschide și edita panouri de design.",
+        "disabled_title": "Panoul nu este activat pentru acest proiect."
+      },
       "intake": {
         "intake_responsibility": "Responsabilitate de primire",
         "intake_sources": "Surse de primire",

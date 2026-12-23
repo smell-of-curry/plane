@@ -357,6 +357,14 @@
         "toggle_title": "Ativar páginas",
         "toggle_description": "Os membros do projeto poderão criar e editar páginas."
       },
+      "board": {
+        "title": "Quadro",
+        "short_title": "Quadro",
+        "description": "Reúna imagens, esboce ideias e organize notas em quadros de design.",
+        "toggle_title": "Ativar quadro",
+        "toggle_description": "Os membros do projeto poderão abrir e editar quadros de design.",
+        "disabled_title": "O quadro não está ativado para este projeto."
+      },
       "intake": {
         "intake_responsibility": "Responsabilidade de recebimento",
         "intake_sources": "Fontes de recebimento",

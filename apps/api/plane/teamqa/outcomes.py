@@ -182,6 +182,9 @@ def test_action(review, build, actor, access, action, data):
             raise Conflict("A lead must answer the open checklist questions before you can claim a check.")
         if check.status not in (Check.Status.UNTESTED, Check.Status.RETEST, Check.Status.BLOCKED):
             raise Conflict("This check is already claimed or complete.")
+        if check.status == Check.Status.UNTESTED:
+            # An initial request is spent by a claim. Left in place, a release or a new build would call it a retest.
+            check.requested_tester = None
         check.tester = actor
         check.status = Check.Status.CLAIMED
         if review.issue.state.group in (StateGroup.UNSTARTED, StateGroup.BACKLOG):

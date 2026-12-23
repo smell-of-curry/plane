@@ -357,6 +357,14 @@
         "toggle_title": "Enable pages",
         "toggle_description": "Project members will be able to create and edit pages."
       },
+      "board": {
+        "title": "Board",
+        "short_title": "Board",
+        "description": "Collect images, sketch ideas, and arrange notes on design boards.",
+        "toggle_title": "Enable board",
+        "toggle_description": "Project members will be able to open and edit design boards.",
+        "disabled_title": "Board is not enabled for the project."
+      },
       "intake": {
         "intake_responsibility": "Intake responsibility",
         "intake_sources": "Intake sources",

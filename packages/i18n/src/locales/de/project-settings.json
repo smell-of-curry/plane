@@ -357,6 +357,14 @@
         "toggle_title": "Seiten aktivieren",
         "toggle_description": "Projektmitglieder können Seiten erstellen und bearbeiten."
       },
+      "board": {
+        "title": "Board",
+        "short_title": "Board",
+        "description": "Sammle Bilder, skizziere Ideen und ordne Notizen auf Design-Boards an.",
+        "toggle_title": "Board aktivieren",
+        "toggle_description": "Projektmitglieder können Design-Boards öffnen und bearbeiten.",
+        "disabled_title": "Board ist für dieses Projekt nicht aktiviert."
+      },
       "intake": {
         "intake_responsibility": "Intake-Verantwortung",
         "intake_sources": "Intake-Quellen",

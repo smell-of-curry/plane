@@ -109,7 +109,7 @@ export function TeamProfilePanel(props: ProfileProps) {
 
       {person.automated && (
         <>
-          <AgentWork slug={workspaceSlug} person={current ?? person} />
+          <AgentWork slug={workspaceSlug} person={current ?? person} index={index} />
           <AgentActivity workspaceSlug={workspaceSlug} userId={person.id} admin={index.admin} />
         </>
       )}
@@ -192,22 +192,28 @@ export function TeamProfilePanel(props: ProfileProps) {
       )}
 
       {!person.automated && !mine && (
-        <section className="mb-6">
-          <h3 className="mb-2 text-body-sm-medium text-primary">Work</h3>
-          {data.work.length === 0 && <p className="text-body-xs-regular text-tertiary">No linked work.</p>}
-          <ul className="flex flex-col gap-1">
-            {data.work.map((item) => (
-              <li key={item.id}>
-                <Link
-                  href={itemPath(workspaceSlug, item.identifier)}
-                  className="text-body-sm-regular text-accent-primary"
-                >
-                  {item.identifier} {item.name}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <>
+          <AgentWork slug={workspaceSlug} person={current ?? person} index={index} />
+          {data.work.length > (current?.work?.length ?? 0) && (
+            <details className="mb-6">
+              <summary className="cursor-pointer text-body-xs-medium text-secondary">
+                All assigned work · {data.work.length}
+              </summary>
+              <ul className="mt-1 flex flex-col gap-1">
+                {data.work.map((item) => (
+                  <li key={item.id}>
+                    <Link
+                      href={itemPath(workspaceSlug, item.identifier)}
+                      className="text-body-sm-regular text-accent-primary"
+                    >
+                      {item.identifier} {item.name}
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </>
       )}
 
       {!mine && (

@@ -41,6 +41,7 @@ from plane.db.models import (
     WorkspaceMember,
 )
 from plane.db.models.intake import IntakeIssueStatus
+from plane.db.models.project import board_view_enabled
 from plane.utils.host import base_host
 from plane.utils.order_queryset import PROJECT_ORDER_BY_ALLOWLIST, sanitize_order_by
 
@@ -189,6 +190,7 @@ class ProjectViewSet(BaseViewSet):
             "page_view",
             "inbox_view",
             "guest_view_all_features",
+            "icon_prop",
             "project_lead",
             "network",
             "created_at",
@@ -221,6 +223,9 @@ class ProjectViewSet(BaseViewSet):
                 )
                 | Q(network=2)
             )
+        projects = list(projects)
+        for project in projects:
+            project["board_view"] = board_view_enabled(project.pop("icon_prop"))
         return Response(projects, status=status.HTTP_200_OK)
 
     @allow_permission(allowed_roles=[ROLE.ADMIN, ROLE.MEMBER, ROLE.GUEST], level="WORKSPACE")

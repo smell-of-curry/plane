@@ -357,6 +357,14 @@
         "toggle_title": "Bật trang",
         "toggle_description": "Thành viên dự án sẽ có thể tạo và chỉnh sửa trang."
       },
+      "board": {
+        "title": "Bảng",
+        "short_title": "Bảng",
+        "description": "Thu thập hình ảnh, phác thảo ý tưởng và sắp xếp ghi chú trên bảng thiết kế.",
+        "toggle_title": "Bật bảng",
+        "toggle_description": "Thành viên dự án có thể mở và chỉnh sửa bảng thiết kế.",
+        "disabled_title": "Bảng chưa được bật cho dự án này."
+      },
       "intake": {
         "intake_responsibility": "Trách nhiệm tiếp nhận",
         "intake_sources": "Nguồn tiếp nhận",

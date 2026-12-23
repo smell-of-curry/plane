@@ -533,6 +533,11 @@ def _suppress_reason(alert):
             return "gone"
         if alert.project_id and issue.project_id != alert.project_id:
             return "scope"
+    if alert.key.startswith("coord:request:"):
+        from .coordination import reminder_current
+
+        if not reminder_current(alert):
+            return "request_closed"
     if alert.kind == "qa" and alert.key.startswith("qa:"):
         from plane.teamqa.notices import still_needed
 

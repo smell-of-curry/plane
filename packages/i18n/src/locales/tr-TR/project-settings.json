@@ -357,6 +357,14 @@
         "toggle_title": "Sayfaları etkinleştir",
         "toggle_description": "Proje üyeleri sayfalar oluşturabilir ve düzenleyebilir."
       },
+      "board": {
+        "title": "Pano",
+        "short_title": "Pano",
+        "description": "Tasarım panolarında görselleri toplayın, fikirleri çizin ve notları düzenleyin.",
+        "toggle_title": "Panoyu etkinleştir",
+        "toggle_description": "Proje üyeleri tasarım panolarını açıp düzenleyebilir.",
+        "disabled_title": "Bu proje için pano etkin değil."
+      },
       "intake": {
         "intake_responsibility": "Alım sorumluluğu",
         "intake_sources": "Alım kaynakları",

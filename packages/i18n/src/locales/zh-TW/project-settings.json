@@ -357,6 +357,14 @@
         "toggle_title": "啟用頁面",
         "toggle_description": "專案成員將能夠建立和編輯頁面。"
       },
+      "board": {
+        "title": "看板",
+        "short_title": "看板",
+        "description": "在設計看板上收集圖片、勾畫想法並整理便箋。",
+        "toggle_title": "啟用看板",
+        "toggle_description": "專案成員將可以開啟和編輯設計看板。",
+        "disabled_title": "此專案未啟用看板。"
+      },
       "intake": {
         "intake_responsibility": "接收責任",
         "intake_sources": "接收來源",

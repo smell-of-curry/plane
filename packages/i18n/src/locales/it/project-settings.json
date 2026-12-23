@@ -357,6 +357,14 @@
         "toggle_title": "Abilita pagine",
         "toggle_description": "I membri del progetto potranno creare e modificare pagine."
       },
+      "board": {
+        "title": "Bacheca",
+        "short_title": "Bacheca",
+        "description": "Raccogli immagini, abbozza idee e organizza note nelle bacheche di design.",
+        "toggle_title": "Abilita bacheca",
+        "toggle_description": "I membri del progetto potranno aprire e modificare le bacheche di design.",
+        "disabled_title": "La bacheca non è abilitata per questo progetto."
+      },
       "intake": {
         "intake_responsibility": "Responsabilità di accettazione",
         "intake_sources": "Fonti di accettazione",

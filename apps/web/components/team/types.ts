@@ -8,9 +8,44 @@ export type TeamRoomKind = "direct" | "group" | "project" | "issue";
 
 export type TeamRequestKind = "question" | "asset" | "review" | string;
 
+export type TeamTask = import("../team-nav/types").AgentTask & {
+  state_group?: string | null;
+  start_date?: string | null;
+  target_date?: string | null;
+};
+
+export type TeamWait = {
+  id: string;
+  kind: string;
+  on: string[];
+  since: string;
+  summary: string;
+  identifier: string | null;
+  name: string;
+  project: string;
+  qa: boolean;
+  room_id: string | null;
+  message_id: number | null;
+  target: { identifier: string; name: string } | null;
+};
+
+export type TeamCheck = {
+  identifier: string;
+  name: string;
+  project: string;
+  claimed: number;
+  requested: number;
+  on_hold: boolean;
+  updated_at: string;
+};
+
 export type TeamPerson = {
   runs?: import("../team-nav/types").AgentRun[];
-  work?: import("../team-nav/types").AgentTask[];
+  work?: TeamTask[];
+  waiting?: TeamWait[];
+  checks?: TeamCheck[];
+  last_activity?: { at: string; identifier: string | null } | null;
+  idle?: string | null;
   qa?: import("../team-nav/types").AgentActivity[];
   questions?: import("../team-nav/types").AgentActivity[];
   id: string;

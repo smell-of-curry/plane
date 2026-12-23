@@ -357,6 +357,14 @@
         "toggle_title": "Pagina's inschakelen",
         "toggle_description": "Projectleden kunnen pagina's aanmaken en bewerken."
       },
+      "board": {
+        "title": "Bord",
+        "short_title": "Bord",
+        "description": "Verzamel afbeeldingen, schets ideeën en orden notities op ontwerpborden.",
+        "toggle_title": "Bord inschakelen",
+        "toggle_description": "Projectleden kunnen ontwerpborden openen en bewerken.",
+        "disabled_title": "Bord is niet ingeschakeld voor dit project."
+      },
       "intake": {
         "intake_responsibility": "Intakeverantwoordelijkheid",
         "intake_sources": "Intakebronnen",

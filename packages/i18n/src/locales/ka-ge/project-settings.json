@@ -357,6 +357,14 @@
         "toggle_title": "Enable pages",
         "toggle_description": "Project members will be able to create and edit pages."
       },
+      "board": {
+        "title": "დაფა",
+        "short_title": "დაფა",
+        "description": "შეაგროვეთ სურათები, დახატეთ ესკიზები და დაალაგეთ ჩანაწერები დიზაინის დაფებზე.",
+        "toggle_title": "დაფის ჩართვა",
+        "toggle_description": "პროექტის წევრები შეძლებენ დიზაინის დაფების გახსნასა და რედაქტირებას.",
+        "disabled_title": "ამ პროექტისთვის დაფა გამორთულია."
+      },
       "intake": {
         "intake_responsibility": "Intake responsibility",
         "intake_sources": "Intake sources",

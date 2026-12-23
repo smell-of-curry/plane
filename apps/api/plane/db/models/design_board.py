@@ -4,14 +4,14 @@
 from django.db import models
 
 from .base import BaseModel
-from .project import ROLE, ProjectBaseModel, ProjectMember
+from .project import ROLE, ProjectBaseModel, ProjectMember, board_view_enabled
 
 
 def board_role(user, workspace_slug, project_id):
-    """Return the active project role with access to design boards."""
+    """Return the active project role with access to design boards, or None when Board is off."""
     if not user.is_authenticated:
         return None
-    return (
+    membership = (
         ProjectMember.objects.filter(
             member=user,
             is_active=True,
@@ -26,9 +26,12 @@ def board_role(user, workspace_slug, project_id):
         .filter(
             models.Q(role__in=[ROLE.ADMIN.value, ROLE.MEMBER.value]) | models.Q(project__guest_view_all_features=True)
         )
-        .values_list("role", flat=True)
+        .values_list("role", "project__icon_prop")
         .first()
     )
+    if membership is None or not board_view_enabled(membership[1]):
+        return None
+    return membership[0]
 
 
 class DesignBoard(ProjectBaseModel):

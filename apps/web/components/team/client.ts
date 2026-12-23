@@ -23,6 +23,9 @@ import type {
   TeamUpdateRoomPayload,
 } from "./types";
 
+/** `removed` lists recently deleted message ids so pages loaded earlier can be redacted. */
+type TeamMessagesResult = TeamMessagesPage & { removed?: number[] };
+
 const teamPath = (workspaceSlug: string, suffix: string) => `/api/workspaces/${workspaceSlug}/team/${suffix}`;
 
 class TeamClient extends APIService {
@@ -73,7 +76,7 @@ class TeamClient extends APIService {
   }
 
   messages(workspaceSlug: string, roomId: string, params?: { before?: number; q?: string; around?: number }) {
-    return this.unwrap<TeamMessagesPage>(this.get(teamPath(workspaceSlug, `rooms/${roomId}/messages/`), { params }));
+    return this.unwrap<TeamMessagesResult>(this.get(teamPath(workspaceSlug, `rooms/${roomId}/messages/`), { params }));
   }
 
   sendMessage(workspaceSlug: string, roomId: string, payload: TeamSendMessagePayload) {

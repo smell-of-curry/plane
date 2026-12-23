@@ -357,6 +357,14 @@
         "toggle_title": "Habilitar páginas",
         "toggle_description": "Los miembros del proyecto podrán crear y editar páginas."
       },
+      "board": {
+        "title": "Tablero",
+        "short_title": "Tablero",
+        "description": "Reúne imágenes, esboza ideas y organiza notas en tableros de diseño.",
+        "toggle_title": "Activar tablero",
+        "toggle_description": "Los miembros del proyecto podrán abrir y editar tableros de diseño.",
+        "disabled_title": "El tablero no está activado para este proyecto."
+      },
       "intake": {
         "intake_responsibility": "Responsabilidad de ingreso",
         "intake_sources": "Fuentes de ingreso",

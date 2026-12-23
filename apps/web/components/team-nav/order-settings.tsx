@@ -64,6 +64,8 @@ export function SidebarOrderSettings({ slug }: { slug: string }) {
   if (!data?.sidebar) return null;
   const saved = data.sidebar.sections;
   const sections = visibleSections(saved, !!singleWorkspaceSlug).map((id) => ({ id, label: sectionLabel[id] }));
+  const pinsOnly = !!singleWorkspaceSlug;
+  const groups = sidebarRows(data, "groups").filter((entry) => !pinsOnly || entry.pinned);
   return (
     <section className="flex flex-col gap-2">
       <div className="flex items-center justify-between">
@@ -87,24 +89,16 @@ export function SidebarOrderSettings({ slug }: { slug: string }) {
           })
         }
       />
-      {(["groups", "people"] as const).map((kind) => {
-        const pinsOnly = kind === "groups" && !!singleWorkspaceSlug;
-        const rows = sidebarRows(data, kind).filter((entry) => !pinsOnly || entry.pinned);
-        return (
-          rows.length > 1 && (
-            <details key={kind} className="text-body-sm-regular text-secondary">
-              <summary className="cursor-pointer py-1">
-                Arrange {pinsOnly ? "pinned groups" : sectionLabel[kind]}
-              </summary>
-              <p className="mb-2 text-body-xs-regular text-tertiary">Pinned conversations stay at the top.</p>
-              <OrderList
-                rows={rows}
-                save={(items) => void saveOrder(slug, sidebarReorder(items, data.sidebar, kind, false))}
-              />
-            </details>
-          )
-        );
-      })}
+      {groups.length > 1 && (
+        <details className="text-body-sm-regular text-secondary">
+          <summary className="cursor-pointer py-1">Arrange {pinsOnly ? "pinned groups" : sectionLabel.groups}</summary>
+          <p className="mb-2 text-body-xs-regular text-tertiary">Pinned conversations stay at the top.</p>
+          <OrderList
+            rows={groups}
+            save={(items) => void saveOrder(slug, sidebarReorder(items, data.sidebar, "groups", false))}
+          />
+        </details>
+      )}
     </section>
   );
 }
