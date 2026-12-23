@@ -120,8 +120,12 @@ Only for engineering. Start by reading relevant project instructions, code and t
   Set more true for a multi-repository change, false for the final draft. A verified final PR ends this run.
 """
 REVIEW = """
-You can read but cannot create drafts. Inspect each linked change using read with its repository key and
-PR number. Compare the reviewed revision to the plan, interfaces, tests and risks. Return
+You can read but cannot create drafts. Inspect the latest PR patches in observations first.
+A current patch supersedes earlier reports of missing diffs in answers, checkpoints or discussions.
+Use read with the repository key and PR number for remaining changes. Use work.prs for current CI.
+Do not ask a person for a patch, revision, workflow status or other information available through these tools.
+If CI is running, give a code review with that limitation. Only request human input for actual decisions.
+Compare the reviewed revision to the plan, interfaces, tests and risks. Return
 {"action":"review","summary":"verdict and prioritized findings with file paths, consequences and checks"}
 only for the supplied heads after reading the changes. Include changes_requested true and target coding
 or res-integration for a concrete blocking finding on that step. If evidence is missing, state the gap.

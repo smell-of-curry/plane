@@ -393,6 +393,28 @@ def work(job, decision):
     return False, state
 
 
+def _start_review(job):
+    """Supply fresh evidence on every start, including retries after a previously missing diff."""
+    allowed = policy(job)
+    for key, number in list(changes(job))[:2]:
+        if key not in allowed:
+            continue
+        try:
+            work(job, {"action": "read", "repo": key, "pr": number})
+        except repository.RepositoryError:
+            observe(job.result, {"repo": key, "pr": number, "error": "Could not read this change. Retry the read."})
+    data = work_context(job)
+    # A large response can be omitted from the bounded model payload. Do not count it as reviewed.
+    shown = {
+        (row.get("repo"), row.get("pr")) for row in data["observations"]
+        if row.get("files") and any(file.get("patch") for file in row["files"])
+    }
+    for key, number in changes(job):
+        if (key, number) not in shown:
+            job.result.get("reviewed", {}).pop(f"{key}/{number}", None)
+    return data
+
+
 def perform(job):
     check(job)
     turn = job.result.get("turn", 0)
@@ -408,7 +430,7 @@ def perform(job):
                     {"summary": "Review the previous draft. Its revision or scope changed."},
                 )
                 return True, {"outcome": "failed"}
-        data = work_context(job)
+        data = _start_review(job) if turn == 0 and job.agent.role == "reviewer" else work_context(job)
     elif job.kind == "reply":
         data = reply_context(job)
     elif job.kind == "qa":
