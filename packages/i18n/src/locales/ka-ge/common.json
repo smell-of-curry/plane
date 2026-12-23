@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "კონტექსტის დამატება",
+    "context_saved": "კონტექსტი შენახულია",
+    "context_hint": "დაამატეთ შენიშვნები ან ფაილი შედეგის შეცვლისა და შემოწმების საკუთარ თავზე აღების გარეშე.",
+    "partial": "ნაწილობრივ",
+    "needs_device": "საჭიროა ტესტის წარმატებით გავლა {device}-ზეც.",
+    "select_device": "აირჩიეთ თქვენი მოწყობილობა",
+    "model": "მოწყობილობის მოდელი (არასავალდებულო)",
+    "drop": "ჩააგდეთ აქ ეკრანის სურათი ან ვიდეოკლიპი, ან აირჩიეთ ფაილი",
+    "drop_image": "ჩააგდეთ აქ ეკრანის სურათი ან აირჩიეთ ფაილი",
+    "invalid_file": "ერთ ჯერზე აირჩიეთ მხარდაჭერილი ფორმატის ერთი ფაილი.",
+    "lead_actions": "ხელმძღვანელის მოქმედებები",
+    "last_result": "ბოლო შედეგი",
+    "latest_context": "უახლესი კონტექსტი",
+    "before": "დაწყებამდე",
+    "action": "რა უნდა გააკეთოთ",
+    "expected": "რას უნდა ხედავდეთ",
+    "notes": "შენიშვნები",
+    "result_saved": "შედეგი შენახულია"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "We're working on this. If you need immediate assistance,",
     "reach_out_to_us": "reach out to us",

@@ -18,7 +18,7 @@ from .release import MILESTONES, record_milestone, save_draft
 from .service import enroll, refresh, still_current
 from .validation import Specification, TestResult, evidence, validated
 
-TEST_ACTIONS = {"claim", "release", "passed", "failed", "blocked", "exception", "retest"}
+TEST_ACTIONS = {"claim", "release", "passed", "failed", "blocked", "exception", "retest", "context"}
 LIVE_ACTIONS = {"claim", "passed", "failed", "approve"}
 MANAGE_ACTIONS = {"track", "pause", "resume", "add", "revise", "approve", "clarify", "exception", "retest"}
 
@@ -96,7 +96,7 @@ def _late_report(review, build, actor, data):
     asset = evidence(review.issue, values.get("evidence_id"))
     if not values.get("actual"):
         raise ValidationError("Describe the observed behavior on the previous build.")
-    details = {k: clean(values[k], 3000) for k in ("device", "client_version", "actual", "context")}
+    details = {k: clean(values[k], 3000) for k in ("device", "device_model", "client_version", "actual", "context")}
     Record.objects.create(build=build, test_case=check, actor=actor, asset=asset, action="late report", details=details)
 
 
@@ -187,7 +187,7 @@ def perform(issue, actor, data):
         if action != "release" and (unavailable(review) or not still_current(review, build)):
             raise Conflict("The review is paused, unavailable or has changed.")
         if action in TEST_ACTIONS:
-            test_action(review, build, actor, allowed, action, data)
+            action = test_action(review, build, actor, allowed, action, data)
         elif action in ("add", "revise"):
             _edit(build, actor, data, action)
         elif action == "clarify":
@@ -204,5 +204,5 @@ def perform(issue, actor, data):
             build.save(update_fields=["questions", "updated_at"])
         elif action == "approve":
             _approve(review, build, actor)
-        if action in {"failed", "blocked", "add", "clarify", "retest"}:
+        if action in {"failed", "blocked", "partial", "add", "clarify", "retest"}:
             _enqueue(issue.id)

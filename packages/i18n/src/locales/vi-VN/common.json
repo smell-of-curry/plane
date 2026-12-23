@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Thêm thông tin",
+    "context_saved": "Đã lưu thông tin",
+    "context_hint": "Thêm ghi chú hoặc tệp mà không thay đổi kết quả hay nhận việc kiểm thử.",
+    "partial": "Đạt một phần",
+    "needs_device": "Vẫn cần kiểm thử đạt yêu cầu trên {device}.",
+    "select_device": "Chọn thiết bị của bạn",
+    "model": "Mẫu thiết bị (không bắt buộc)",
+    "drop": "Thả ảnh chụp màn hình hoặc đoạn video vào đây hoặc chọn một tệp",
+    "drop_image": "Thả ảnh chụp màn hình vào đây hoặc chọn một tệp",
+    "invalid_file": "Mỗi lần chỉ chọn một tệp có định dạng được hỗ trợ.",
+    "lead_actions": "Thao tác của trưởng nhóm",
+    "last_result": "Kết quả gần nhất",
+    "latest_context": "Thông tin bổ sung mới nhất",
+    "before": "Trước khi bắt đầu",
+    "action": "Việc cần làm",
+    "expected": "Nội dung dự kiến hiển thị",
+    "notes": "Ghi chú",
+    "result_saved": "Đã lưu kết quả"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "Chúng tôi đang xử lý vấn đề này. Nếu bạn cần hỗ trợ ngay lập tức,",
     "reach_out_to_us": "hãy liên hệ với chúng tôi",

@@ -6,13 +6,14 @@
 
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { useTranslation } from "@plane/i18n";
 import { setToast } from "@plane/blocks/toast";
 import { ActionButton, Choices, EvidenceField, Field, formClass, gridClass, inputClass, lineClass } from "./fields";
 import { checkActions, fileField, formFields } from "./helpers";
 import type { Panel, TestCase } from "./types";
 
-type Mode = "passed" | "failed" | "blocked" | "exception" | "retest" | "late report";
-const titles: Record<Mode, string> = {
+type Mode = "context" | "passed" | "failed" | "blocked" | "exception" | "retest" | "late report";
+const titles: Record<Exclude<Mode, "context">, string> = {
   passed: "Save pass",
   failed: "Send problem report",
   blocked: "Save as blocked",
@@ -21,7 +22,7 @@ const titles: Record<Mode, string> = {
   "late report": "Add historical evidence",
 };
 
-const resultLabels: Record<Mode, string> = {
+const resultLabels: Record<Exclude<Mode, "context">, string> = {
   passed: "Notes (optional)",
   failed: "What happened?",
   blocked: "What stopped you?",
@@ -30,8 +31,7 @@ const resultLabels: Record<Mode, string> = {
   "late report": "What happened?",
 };
 
-const savedMessages: Record<Mode, string> = {
-  passed: "Pass saved",
+const savedMessages: Record<Exclude<Mode, "context" | "passed">, string> = {
   failed: "Problem reported",
   blocked: "Check marked as blocked",
   exception: "Exception recorded",
@@ -39,32 +39,51 @@ const savedMessages: Record<Mode, string> = {
   "late report": "Evidence saved to the earlier preview",
 };
 
-function DeviceFields({ item, client }: { item: TestCase; client: boolean }) {
+const devices = ["PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch"];
+
+function DeviceFields({ item, client, pass }: { item: TestCase; client: boolean; pass: boolean }) {
+  const { t } = useTranslation();
+  const [selected, setSelected] = useState("");
   const device = client ? "Device" : "Device (optional)";
   const version = client ? "Minecraft version" : "Minecraft version (optional)";
   return (
-    <div className={gridClass}>
-      <Field title={device}>
-        <input
-          aria-label={device}
-          className={inputClass}
-          name="device"
-          required={client}
-          maxLength={150}
-          placeholder={item.platform === "Any" ? "Your device" : item.platform}
-        />
-      </Field>
-      <Field title={version}>
-        <input
-          aria-label={version}
-          className={inputClass}
-          name="client_version"
-          required={client}
-          maxLength={60}
-          placeholder="On the Minecraft home screen"
-        />
-      </Field>
-    </div>
+    <>
+      <div className={gridClass}>
+        <Field title={device}>
+          <select
+            aria-label={device}
+            className={inputClass}
+            name="device"
+            required={client}
+            value={selected}
+            onChange={(event) => setSelected(event.target.value)}
+          >
+            <option value="">{t("team_qa.select_device")}</option>
+            {devices.map((option) => (
+              <option key={option}>{option}</option>
+            ))}
+          </select>
+        </Field>
+        <Field title={t("team_qa.model")}>
+          <input className={inputClass} name="device_model" maxLength={150} />
+        </Field>
+        <Field title={version}>
+          <input
+            aria-label={version}
+            className={inputClass}
+            name="client_version"
+            required={client}
+            maxLength={60}
+            placeholder="1.26.70"
+          />
+        </Field>
+      </div>
+      {pass && selected && item.platform !== "Any" && item.platform !== selected && (
+        <p role="status" className="text-warning-primary">
+          {t("team_qa.partial")} · {t("team_qa.needs_device", { device: item.platform })}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -110,57 +129,70 @@ function BugFields({ review, item }: { review: Panel["review"]; item: TestCase }
 
 function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase; mode: Mode; close: () => void }) {
   const { review, send, files, busy } = panel;
+  const { t } = useTranslation();
+  const context = mode === "context";
+  const title = context ? t("team_qa.add_context") : titles[mode];
+  const notes = context ? t("team_qa.notes") : resultLabels[mode];
   const client = mode === "passed" || mode === "failed";
-  const outcome = client || mode === "late report" || mode === "blocked";
+  const outcome = context || client || mode === "late report" || mode === "blocked";
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     const fields = { ...formFields(form), check_id: item.id };
     if (await send(mode, fields, fileField(form, "evidence_id"))) {
-      setToast({ type: "success", title: savedMessages[mode] });
+      setToast({
+        type: "success",
+        title: context
+          ? t("team_qa.context_saved")
+          : mode === "passed"
+            ? t("team_qa.result_saved")
+            : savedMessages[mode],
+      });
       close();
     }
   };
   return (
     <form onSubmit={submit} className={formClass}>
       <h5 className="text-body-sm-medium text-primary">
-        {titles[mode]} · {panel.build.server}
+        {title} · {panel.build.server}
       </h5>
 
-      {outcome && <DeviceFields item={item} client={client} />}
-      <Field title={resultLabels[mode]}>
+      {outcome && <DeviceFields item={item} client={client} pass={mode === "passed"} />}
+      {context && <p className="text-secondary">{t("team_qa.context_hint")}</p>}
+      <Field title={notes}>
         <textarea
-          aria-label={resultLabels[mode]}
+          aria-label={notes}
           className={inputClass}
           name="actual"
-          required={mode !== "passed"}
+          required={!context && mode !== "passed"}
           maxLength={3000}
           rows={3}
         />
       </Field>
       {outcome && (
-        <details className="space-y-2">
-          <summary className="cursor-pointer text-accent-primary">Add a screenshot, clip or more details</summary>
-          <Field title="Context (optional)">
-            <input
-              className={inputClass}
-              aria-label="Context (optional)"
-              name="context"
-              placeholder="When it happened, steps to reproduce, other players"
-              maxLength={500}
-            />
-          </Field>
+        <div className="space-y-2">
+          {!context && (
+            <Field title="Context (optional)">
+              <input
+                className={inputClass}
+                aria-label="Context (optional)"
+                name="context"
+                placeholder="When it happened, steps to reproduce, other players"
+                maxLength={500}
+              />
+            </Field>
+          )}
           <EvidenceField files={files} />
           <p className="text-body-xs-regular text-secondary">
             Hide personal details in clips and screenshots. Uploaded files appear on this Review.
           </p>
-        </details>
+        </div>
       )}
 
       {mode === "failed" && <BugFields item={item} review={review} />}
       {mode === "late report" && <p>Evidence stays with this build. Current coverage will stay unchanged.</p>}
       <div className={lineClass}>
-        <ActionButton submit primary disabled={busy} label={titles[mode]} />
+        <ActionButton submit primary disabled={busy} label={title} />
         <ActionButton label="Cancel" disabled={busy} onClick={close} />
       </div>
     </form>
@@ -208,12 +240,7 @@ export function EditCheck({ panel, item, close }: { panel: Panel; item?: TestCas
         />
       </Field>
       <div className={gridClass}>
-        <Choices
-          label="Device"
-          name="platform"
-          options={["Any", "PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch"]}
-          value={item?.platform}
-        />
+        <Choices label="Device" name="platform" options={["Any", ...devices]} value={item?.platform} />
         <Field title="Players needed">
           <input
             type="number"
@@ -245,38 +272,46 @@ export function EditCheck({ panel, item, close }: { panel: Panel; item?: TestCas
 }
 
 type ActionMode = Mode | "edit";
-type ActionProps = { panel: Panel; item: TestCase; onStart: () => void };
+type ActionProps = {
+  panel: Panel;
+  item: TestCase;
+  onStart: () => void;
+  leadOpen: boolean;
+  onContext?: (active: boolean) => void;
+};
 
 function LeadActions({ item, busy, choose }: { item: TestCase; busy: boolean; choose: (mode: ActionMode) => void }) {
   return (
-    <details>
-      <summary className="cursor-pointer text-body-xs-medium text-secondary hover:text-primary">Lead actions</summary>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {!["claimed", "failed"].includes(item.status) && (
-          <ActionButton label="Edit check" onClick={() => choose("edit")} disabled={busy} />
-        )}
-        {!["passed", "exception"].includes(item.status) && (
-          <ActionButton label="Accept exception" onClick={() => choose("exception")} disabled={busy} />
-        )}
-        {["passed", "blocked", "exception"].includes(item.status) && (
-          <ActionButton label="Request retest" onClick={() => choose("retest")} disabled={busy} />
-        )}
-      </div>
-    </details>
+    <div className="flex flex-wrap gap-2 border-t border-subtle pt-2">
+      {!["claimed", "failed"].includes(item.status) && (
+        <ActionButton label="Edit check" onClick={() => choose("edit")} disabled={busy} />
+      )}
+      {!["passed", "exception"].includes(item.status) && (
+        <ActionButton label="Accept exception" onClick={() => choose("exception")} disabled={busy} />
+      )}
+      {["passed", "blocked", "exception"].includes(item.status) && (
+        <ActionButton label="Request retest" onClick={() => choose("retest")} disabled={busy} />
+      )}
+    </div>
   );
 }
 
-export function CheckActions({ panel, item, onStart }: ActionProps) {
+export function CheckActions({ panel, item, onStart, leadOpen, onContext }: ActionProps) {
+  const { t } = useTranslation();
   const { build, review, send, busy } = panel;
   const [mode, setMode] = useState<ActionMode | null>(null);
   const choices = checkActions(review, build, item);
-  const choose = (choice: ActionMode) => setMode(choice);
-  const close = () => setMode(null);
+  const choose = (choice: ActionMode | null) => {
+    onContext?.(choice === "context");
+    setMode(choice);
+  };
+  const close = () => choose(null);
   const start = async () => {
     if (await send("claim", { check_id: item.id })) onStart();
   };
   if (!review.can_test) return null;
-  if (mode === "edit" && choices.manage) return <EditCheck panel={panel} item={item} close={close} />;
+  if (mode === "edit" && choices.manage && !["claimed", "failed"].includes(item.status))
+    return <EditCheck panel={panel} item={item} close={close} />;
   if (mode && mode !== "edit" && canSubmit(mode, choices))
     return <ResultForm key={mode} panel={panel} item={item} mode={mode} close={close} />;
   return (
@@ -297,16 +332,20 @@ export function CheckActions({ panel, item, onStart }: ActionProps) {
             disabled={busy}
           />
         )}
+        {choices.context && (
+          <ActionButton label={t("team_qa.add_context")} onClick={() => choose("context")} disabled={busy} />
+        )}
         {choices.history && (
           <ActionButton label="Add historical evidence" onClick={() => choose("late report")} disabled={busy} />
         )}
       </div>
-      {choices.manage && <LeadActions item={item} choose={choose} busy={busy} />}
+      {leadOpen && choices.manage && <LeadActions item={item} choose={choose} busy={busy} />}
     </>
   );
 }
 
 function canSubmit(mode: Mode, choices: ReturnType<typeof checkActions>) {
+  if (mode === "context") return choices.context;
   if (mode === "late report") return choices.history;
   if (mode === "exception" || mode === "retest") return choices.manage;
   return choices.record;

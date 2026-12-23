@@ -49,7 +49,7 @@ function LeadQuestion({ panel }: { panel: Panel }) {
   );
 }
 
-function nextStep(panel: Panel, state: ReturnType<typeof testingState>): [string, string] {
+function nextStep(panel: Panel, state: Exclude<ReturnType<typeof testingState>, "ready" | "mine">): [string, string] {
   const { review, build } = panel;
   switch (state) {
     case "past":
@@ -78,12 +78,8 @@ function nextStep(panel: Panel, state: ReturnType<typeof testingState>): [string
       return ["Ready for review", "A lead needs to review the results and any exceptions before approval."];
     case "readonly":
       return ["View only", "You can read the steps and results. Ask a project lead if you need to record a result."];
-    case "mine":
-      return ["Continue your checks", "Open a check marked “Yours” and record what happened."];
     case "taken":
       return ["No checks to start", "The remaining checks are in progress or waiting for a fix."];
-    case "ready":
-      return ["Ready to test", "Pick a check for your device, read the steps and select “Start check”."];
   }
 }
 
@@ -101,13 +97,7 @@ function AnswerForTesters({ build }: Pick<Panel, "build">) {
 }
 
 function PreviewDirections({ panel, state }: { panel: Panel; state: ReturnType<typeof testingState> }) {
-  const { build, review, busy, send } = panel;
-  const showJoin =
-    state === "ready" ||
-    state === "mine" ||
-    (state === "question" && build.checks.some((item) => ownsCheck(item, review.me)));
-  if (showJoin && build.join)
-    return <p className="mt-1.5 text-body-sm-medium text-primary">Join in Minecraft · {build.join}</p>;
+  const { review, busy, send } = panel;
   if (state !== "unavailable" || !review.can_test || !review.tracking) return null;
   return (
     <div className="mt-2">
@@ -119,6 +109,7 @@ function PreviewDirections({ panel, state }: { panel: Panel; state: ReturnType<t
 export function TestingGuide({ panel }: { panel: Panel }) {
   const { review, build } = panel;
   const state = testingState(review, build);
+  if (state === "ready" || state === "mine") return <AnswerForTesters build={build} />;
   const [title, message] = nextStep(panel, state);
   const waiting = ["question", "paused", "unavailable", "empty"].includes(state);
   const StatusIcon = waiting ? ClockOutline : state === "approved" ? TickOutline : InfoOutline;

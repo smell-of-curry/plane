@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Tambahkan konteks",
+    "context_saved": "Konteks disimpan",
+    "context_hint": "Tambahkan catatan atau file tanpa mengubah hasil atau mengambil alih pengujian.",
+    "partial": "Sebagian",
+    "needs_device": "Pengujian masih harus berhasil di {device}.",
+    "select_device": "Pilih perangkat Anda",
+    "model": "Model perangkat (opsional)",
+    "drop": "Letakkan tangkapan layar atau klip video di sini, atau pilih file",
+    "drop_image": "Letakkan tangkapan layar di sini atau pilih file",
+    "invalid_file": "Pilih satu file yang didukung setiap kali.",
+    "lead_actions": "Tindakan ketua tim",
+    "last_result": "Hasil terakhir",
+    "latest_context": "Konteks terbaru",
+    "before": "Sebelum memulai",
+    "action": "Langkah yang perlu dilakukan",
+    "expected": "Yang seharusnya Anda lihat",
+    "notes": "Catatan",
+    "result_saved": "Hasil disimpan"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "Kami sedang mengerjakan ini. Jika Anda memerlukan bantuan segera,",
     "reach_out_to_us": "hubungi kami",

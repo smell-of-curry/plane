@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Aggiungi contesto",
+    "context_saved": "Contesto salvato",
+    "context_hint": "Può aggiungere note o un file senza modificare il risultato né prendere in carico il test.",
+    "partial": "Parziale",
+    "needs_device": "Il test deve ancora essere superato su {device}.",
+    "select_device": "Selezioni il dispositivo",
+    "model": "Modello del dispositivo (facoltativo)",
+    "drop": "Trascini qui una schermata o un filmato oppure scelga un file",
+    "drop_image": "Trascini qui una schermata oppure scelga un file",
+    "invalid_file": "Scelga un solo file supportato alla volta.",
+    "lead_actions": "Azioni del responsabile",
+    "last_result": "Ultimo risultato",
+    "latest_context": "Ultimo contesto aggiunto",
+    "before": "Prima di iniziare",
+    "action": "Cosa fare",
+    "expected": "Cosa dovrebbe vedere",
+    "notes": "Note",
+    "result_saved": "Risultato salvato"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "Stiamo lavorando su questo. Se hai bisogno di assistenza immediata,",
     "reach_out_to_us": "contattaci",

@@ -10,6 +10,7 @@ from plane.teamflow.models import Brief, FlowStep
 
 from .access import Conflict, pause_reason, review_step, scope, scoped_reviews, signal
 from .connectors import Unavailable, beta_matches, beta_review, digest, links_for, project_settings
+from .devices import reopen_mismatches
 from .models import Build, Check, Record, Review
 from .preview import identity, observe
 
@@ -81,6 +82,8 @@ def _start_build(review, report, fingerprint):
                     Record.objects.get_or_create(build=latest, action="bot run", details={"run": old_run})
                 latest.evidence = report
                 latest.save(update_fields=["evidence"])
+            if reopen_mismatches(latest):
+                signal(review)
             return latest
         if latest.questions:
             from .lead_request import close_request

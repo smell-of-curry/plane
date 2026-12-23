@@ -15,6 +15,10 @@ import {
   errorMessage,
   expectedSteps,
   matchesCheck,
+  latestResult,
+  latestClientRun,
+  revisedSpec,
+  validDrop,
   progress,
   queue,
   queueAction,
@@ -172,11 +176,92 @@ test("a lead can manage someone else's check but only its tester can submit a re
 test("an unavailable build permits releasing a check, closed builds allow only historical evidence", () => {
   const lead = { ...review, can_manage: true };
   const paused = checkActions({ ...lead, paused: true }, { ...preview, available: false }, mine);
-  assert.deepEqual(paused, { start: false, record: false, manage: false, release: true, history: false });
+  assert.deepEqual(paused, {
+    start: false,
+    record: false,
+    context: false,
+    manage: false,
+    release: true,
+    history: false,
+  });
   for (const changes of [{ approved_at: "today" }, { superseded_at: "today" }]) {
     const build = { ...preview, ...changes };
     const closed = checkActions(lead, build, mine);
-    assert.deepEqual(closed, { start: false, record: false, manage: false, release: false, history: true });
+    assert.deepEqual(closed, {
+      start: false,
+      record: false,
+      context: false,
+      manage: false,
+      release: false,
+      history: true,
+    });
     assert.ok(!checkActions({ ...lead, can_test: false }, build, mine).history);
   }
+});
+
+test("supplemental evidence stays open for teammates without changing the latest decision", () => {
+  const decision = { action: "failed", actor: "Sam" };
+  const entries = [{ action: "context" }, { action: "claim" }, decision, { action: "partial" }];
+  assert.equal(latestResult(entries), decision);
+  assert.equal(latestResult(entries.slice(0, 2)), undefined);
+  for (const status of ["claimed", "passed", "failed", "untested", "partial"]) {
+    const row = { status, tester_id: "other" };
+    assert.equal(checkActions(review, preview, row).context, true);
+    assert.equal(checkActions(review, preview, row).record, false);
+    assert.equal(checkActions({ ...review, can_test: false }, preview, row).context, false);
+  }
+});
+
+test("partial coverage stays visible and claimable without counting as a pass", () => {
+  const partial = { ...check, status: "partial" };
+  assert.equal(progress([partial]).ready, false);
+  assert.equal(progress([partial]).passed, 0);
+  assert.equal(checkActions(review, preview, partial).start, true);
+  for (const state of ["attention", "partial", "available"])
+    assert.ok(matchesCheck(partial, state, "PC", review.me, true));
+  assert.ok(!matchesCheck(partial, "passed", "PC", review.me, true));
+});
+
+test("inline revision preserves setup and device constraints without copying claims", () => {
+  const spec = {
+    action: "Join",
+    setup: "Warm",
+    expected: "Walk.",
+    platform: "Xbox",
+    pack: "fresh",
+    players: 2,
+    save: "either",
+    target: "coding",
+  };
+  for (const field of ["action", "setup", "expected"]) {
+    assert.deepEqual(revisedSpec({ ...mine, ...spec }, field, "New"), { ...spec, [field]: "New" });
+  }
+});
+
+test("file drop respects photo-only fields and never silently drops extra files", () => {
+  const photo = { type: "image/png", size: 10 },
+    clip = { type: "video/mp4", size: 5 };
+  assert.ok(validDrop([photo], true));
+  assert.ok(validDrop([clip]));
+  assert.ok(!validDrop([clip], true));
+  for (const files of [[], [photo, clip], [{ ...photo, size: 0 }], [{ type: "text/plain", size: 12 }]])
+    assert.ok(!validDrop(files));
+});
+
+test("only show proof for the active bot run and matching capture", () => {
+  const file = { name: "grid.png" };
+  const details = { manager_run: "new", sha256: "verified" };
+  const result = { action: "Client QA passed", details, actor: "Quinn" };
+  const proof = { action: "Preview evidence", details, file };
+  const stale = { ...proof, details: { ...details, manager_run: "old" } };
+  const run = { id: "new" };
+  assert.equal(latestClientRun({ records: [result] }), null);
+  assert.equal(latestClientRun({ run, records: [{ ...result, details: stale.details }] }), null);
+  assert.equal(latestClientRun({ run, records: [result, stale] }).file, null);
+  assert.equal(latestClientRun({ run, records: [result, proof] }).file, file);
+  assert.equal(
+    latestClientRun({ run, records: [{ ...result, action: "Client QA failed" }, result, proof] }).file,
+    null
+  );
+  assert.equal(latestResult([result, proof]), undefined);
 });

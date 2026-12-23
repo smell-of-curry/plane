@@ -8,6 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { Link, useLocation } from "@/app/compat/workspace-router";
 import useSWR, { mutate as revalidate } from "swr";
+import { useTranslation } from "@plane/i18n";
 import { EntityDetailWidgetSection } from "@plane/blocks/entity-detail";
 import { setToast } from "@plane/blocks/toast";
 import { itemPath } from "@/components/team/helpers";
@@ -15,9 +16,9 @@ import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useUser } from "@/hooks/store/user";
 import { Checklist } from "./checklist";
 import { qaClient, qaPath, useReviewRefresh } from "./client";
-import { History, Preview, Pulls } from "./evidence";
-import { ActionButton, CopyDraft, lineClass, linkClass } from "./fields";
-import { displayDate, errorMessage, progress } from "./helpers";
+import { EvidenceEntry, History, Preview, Pulls } from "./evidence";
+import { ActionButton, lineClass, linkClass } from "./fields";
+import { displayDate, errorMessage, latestClientRun, progress } from "./helpers";
 import { TestingGuide } from "./testing-guide";
 import { ReleasePreparation } from "./release";
 import type { Operation, Panel, Related, ReviewProps } from "./types";
@@ -43,9 +44,15 @@ function LinkedEvidence({ related, slug }: Related & { slug: string }) {
 function BuildPanel({ panel }: { panel: Panel }) {
   const { build, review, busy, send } = panel;
   const current = !build.superseded_at;
+  const clientRun = latestClientRun(build);
   return (
     <>
       <TestingGuide panel={panel} />
+      {clientRun && (
+        <div className="rounded-md border border-subtle bg-surface-2 px-3 py-2 text-body-xs-regular" role="status">
+          <EvidenceEntry row={clientRun} />
+        </div>
+      )}
       <Checklist panel={panel} />
       <details className="group/details border-t border-subtle pt-3 text-secondary">
         <summary className="cursor-pointer text-body-sm-medium text-secondary hover:text-primary">
@@ -85,7 +92,6 @@ function BuildPanel({ panel }: { panel: Panel }) {
           <Preview build={build} slug={panel.workspaceSlug} issueId={review.issue_id} />
         </div>
       </details>
-      {build.staff && review.can_manage && <CopyDraft text={build.staff} title="Staff testing request" />}
       <History entries={build.records} />
       <ReleasePreparation panel={panel} />
     </>
@@ -127,6 +133,7 @@ function WaitingForBuild({ review, send, busy }: Pick<Panel, "review" | "send" |
 
 export const ReviewQA = observer(function ReviewQA(props: ReviewProps) {
   const { workspaceSlug, issueId, projectId, issueServiceType, disabled } = props;
+  const { t } = useTranslation();
   const { data: user } = useUser();
   const { attachment, issue } = useIssueDetail(issueServiceType);
   const section = useRef<HTMLDivElement>(null);
@@ -139,8 +146,10 @@ export const ReviewQA = observer(function ReviewQA(props: ReviewProps) {
     user?.id ? [path, user.id, selected] : null,
     () => qaClient.review(path, selected),
     {
-      refreshInterval: (state) => (state?.enabled && state.tracking && !state.paused ? 120000 : 0),
+      refreshInterval: (state) =>
+        state?.enabled && state.tracking && !state.paused && open && !selected && !state.build?.approved_at ? 5000 : 0,
       shouldRetryOnError: false,
+      dedupingInterval: 500,
     }
   );
   useReviewRefresh(mutate);
@@ -192,7 +201,7 @@ export const ReviewQA = observer(function ReviewQA(props: ReviewProps) {
       }
       const saved = await qaClient.action(path, payload);
       if (selected) await mutate();
-      else await mutate(saved, false);
+      else await mutate(saved, true);
       void revalidate([qaPath(workspaceSlug), user?.id]);
       return true;
     } catch (exception) {
@@ -204,6 +213,7 @@ export const ReviewQA = observer(function ReviewQA(props: ReviewProps) {
     }
   };
   const stats = build && progress(build.checks);
+  const partial = review.summary.partial ?? 0;
   return (
     <div id="qa" ref={section} className="min-w-0 scroll-mt-4 wrap-anywhere">
       <EntityDetailWidgetSection
@@ -211,14 +221,18 @@ export const ReviewQA = observer(function ReviewQA(props: ReviewProps) {
         titleAccessory={
           build && stats && build.checks.length > 0 ? (
             <span className="text-body-xs-regular text-secondary" aria-live="polite">
-              {stats.passed} of {build.checks.length} passed{stats.excepted > 0 && ` · ${stats.excepted} excepted`}
+              {stats.passed} of {build.checks.length} passed{partial > 0 && ` · ${partial} ${t("team_qa.partial")}`}
+              {stats.excepted > 0 && ` · ${stats.excepted} excepted`}
             </span>
           ) : undefined
         }
         isOpen={open}
         onToggle={() => setOpen(!open)}
       >
-        <div className="min-w-0 space-y-3 text-body-sm-regular text-primary" aria-busy={busy}>
+        <div
+          className="min-w-0 space-y-3 text-body-sm-regular text-primary [&_button:focus-visible]:outline-2 [&_button:focus-visible]:outline-accent-strong motion-safe:[&_button]:transition-colors motion-safe:[&_button]:duration-150"
+          aria-busy={busy}
+        >
           {review.history.length > 1 && (
             <select
               aria-label="Review build history"

@@ -1,4 +1,24 @@
 {
+  "team_qa": {
+    "add_context": "Přidat podrobnosti",
+    "context_saved": "Podrobnosti uloženy",
+    "context_hint": "Přidejte poznámky nebo soubor bez změny výsledku nebo převzetí testu.",
+    "partial": "Částečně",
+    "needs_device": "Test musí ještě úspěšně proběhnout na zařízení {device}.",
+    "select_device": "Vyberte své zařízení",
+    "model": "Model zařízení (volitelné)",
+    "drop": "Sem přetáhněte snímek obrazovky či videoklip nebo vyberte soubor",
+    "drop_image": "Sem přetáhněte snímek obrazovky nebo vyberte soubor",
+    "invalid_file": "Vždy vyberte jen jeden soubor v podporovaném formátu.",
+    "lead_actions": "Akce vedoucího",
+    "last_result": "Poslední výsledek",
+    "latest_context": "Nejnovější podrobnosti",
+    "before": "Než začnete",
+    "action": "Co udělat",
+    "expected": "Co byste měli vidět",
+    "notes": "Poznámky",
+    "result_saved": "Výsledek uložen"
+  },
   "cloud_maintenance_message": {
     "we_are_working_on_this_if_you_need_immediate_assistance": "Pracujeme na tom. Pokud potřebujete okamžitou pomoc,",
     "reach_out_to_us": "kontaktujte nás",

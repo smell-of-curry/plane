@@ -9,6 +9,7 @@ import type { Build, Entry, QueueItem, Review, TestCase, TestStatus } from "./ty
 export const stateLabels: Record<TestStatus, string> = {
   untested: "Not started",
   claimed: "In progress",
+  partial: "Partial",
   passed: "Passed",
   failed: "Failed",
   blocked: "Blocked",
@@ -50,7 +51,7 @@ export function queueAction(row: QueueItem) {
 }
 
 export function selectable(status: TestStatus) {
-  return status === "untested" || status === "blocked" || status === "retest";
+  return status === "partial" || status === "untested" || status === "blocked" || status === "retest";
 }
 
 export function canEditChecks(review: Review, build: Build) {
@@ -75,6 +76,7 @@ export function checkActions(review: Review, build: Build, item: TestCase) {
   return {
     start: canStart(review, build) && selectable(item.status),
     record: open && mine,
+    context: open,
     manage: open && review.can_manage,
     release: review.can_test && !closed && item.status === "claimed" && (mine || review.can_manage),
     history: review.can_test && closed,
@@ -89,7 +91,8 @@ export function matchesCheck(item: TestCase, state: string, device: string, me: 
   if (device && item.platform !== "Any" && item.platform !== device) return false;
   if (state === "mine") return ownsCheck(item, me);
   if (state === "available") return available && selectable(item.status);
-  if (state === "attention") return ["failed", "blocked", "retest"].includes(item.status);
+  if (state === "partial") return item.status === "partial";
+  if (state === "attention") return ["partial", "failed", "blocked", "retest"].includes(item.status);
   if (state === "passed") return item.status === "passed";
   return true;
 }
@@ -148,4 +151,42 @@ export function errorMessage(error: unknown) {
     if (typeof value === "string") return value;
   }
   return "Could not save this change. Check your connection and reload the Review.";
+}
+
+export function latestResult(entries: Entry[]) {
+  return entries.find(({ action }) => ["passed", "partial", "failed", "blocked", "exception"].includes(action));
+}
+
+export function revisedSpec(item: TestCase, field: "setup" | "action" | "expected", value: string) {
+  const { action, setup, expected, platform, players, pack, save, target } = item;
+  return { action, setup, expected, platform, players, pack, save, target, [field]: value };
+}
+
+export function validDrop(files: FileList, imageOnly = false) {
+  return (
+    files.length === 1 &&
+    files[0].size > 0 &&
+    (files[0].type.startsWith("image/") || (!imageOnly && files[0].type.startsWith("video/")))
+  );
+}
+
+// Client runs belong to one manager run. Never promote them to a tester's decision.
+export function latestClientRun(build: Pick<Build, "records" | "run">) {
+  const run = build.run?.id;
+  if (!run) return null;
+  const latest = build.records.find(
+    (entry) => entry.action.startsWith("Client QA ") && entry.details.manager_run === run
+  );
+  if (!latest) return null;
+  const proof =
+    latest.action === "Client QA passed" && typeof latest.details.sha256 === "string"
+      ? build.records.find(
+          (entry) =>
+            entry.action === "Preview evidence" &&
+            entry.details.manager_run === run &&
+            entry.details.sha256 === latest.details.sha256 &&
+            entry.file
+        )
+      : undefined;
+  return { ...latest, file: latest.file ?? proof?.file ?? null };
 }
