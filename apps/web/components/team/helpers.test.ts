@@ -6,6 +6,8 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  attachmentFiles,
+  attachmentProblem,
   canCreateWorkItem,
   canDeleteMessage,
   containsRoomLink,
@@ -320,5 +322,30 @@ describe("work items, media, and reviewed sharing", () => {
     expect(defaultShareProjectId([{ id: "p1", name: "Core", identifier: "CORE" }], "p1")).toBe("p1");
     expect(reviewedShareSummary("  Ship login.  ", "acme", "room-1")).toBe("Ship login.");
     expect(reviewedShareSummary("see /acme/people/room-1/", "acme", "room-1")).toBe("");
+  });
+});
+
+
+describe("chat attachments", () => {
+  const image = { name: "image.png", size: 4 } as File;
+  const item = { kind: "file", getAsFile: () => image };
+
+  it("copies files immediately, without duplicating clipboard items", () => {
+    const files = [image];
+    const captured = attachmentFiles({ files, items: [item] } as unknown as DataTransfer);
+    files.length = 0;
+    expect(captured).toEqual([image]);
+    expect(attachmentFiles({ files, items: [item] } as unknown as DataTransfer)).toEqual([image]);
+  });
+
+  it("leaves plain text alone and ignores non-file clipboard entries", () => {
+    expect(attachmentFiles({ files: [], items: [{ kind: "string" }] } as unknown as DataTransfer)).toEqual([]);
+  });
+
+  it("checks the whole draft against the server limits", () => {
+    expect(attachmentProblem(Array(8).fill(image), 32)).toBeNull();
+    expect(attachmentProblem(Array(9).fill(image), 100)).toBe("count");
+    expect(attachmentProblem([image, image], 7)).toBe("size");
+    expect(attachmentProblem([{ size: 0 } as File], 50)).toBe("empty");
   });
 });

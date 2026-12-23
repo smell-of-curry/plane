@@ -352,3 +352,20 @@ export const findIssueRoom = (rooms: TeamRoom[], issueId: string) =>
 
 export const myOpenRequests = (index: TeamIndex) =>
   index.requests.filter((request) => request.recipient_id === index.me);
+
+/** Snapshot ephemeral drag/clipboard data before the event or file input is cleared. */
+export function attachmentFiles(transfer: DataTransfer): File[] {
+  const files = Array.from(transfer.files ?? []);
+  if (files.length) return files;
+  return Array.from(transfer.items ?? []).flatMap((item) => {
+    const file = item.kind === "file" && item.getAsFile();
+    return file ? [file] : [];
+  });
+}
+
+export function attachmentProblem(files: File[], maxBytes: number) {
+  if (files.length > 8) return "count";
+  if (files.some((file) => !file.size)) return "empty";
+  if (files.reduce((total, file) => total + file.size, 0) > maxBytes) return "size";
+  return null;
+}
