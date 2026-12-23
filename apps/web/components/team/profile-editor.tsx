@@ -24,7 +24,14 @@ export const profileFields = [
   { key: "timezone", label: "Timezone", limit: 64 },
 ] as const;
 
-type Props = { slug: string; person: TeamPerson; people: TeamPerson[]; wide?: boolean; canManage?: boolean };
+type Props = {
+  slug: string;
+  person: TeamPerson;
+  people: TeamPerson[];
+  wide?: boolean;
+  canManage?: boolean;
+  onSelfSaved?: (saved: TeamPerson) => Promise<unknown>;
+};
 const control =
   "w-full min-w-0 rounded-md border border-strong bg-surface-1 px-3 py-2 text-body-sm-regular text-primary focus:border-accent-strong";
 const label = "flex min-w-0 flex-col gap-1 text-body-xs-medium text-secondary";
@@ -38,8 +45,9 @@ export function TeamProfileEditor({ slug, person, people, wide = false, canManag
     if (saving || !Object.keys(draft).length) return;
     setSaving(true);
     try {
-      await teamClient.updateProfile(slug, draft, canManage ? person.id : undefined);
-      await Promise.all([refreshTeamProfile(slug, person.id), refreshTeamIndex(slug)]);
+      const saved = await teamClient.updateProfile(slug, draft, canManage ? person.id : undefined);
+      if (props.onSelfSaved) await props.onSelfSaved(saved);
+      else await Promise.all([refreshTeamProfile(slug, person.id), refreshTeamIndex(slug)]);
       setDraft({});
       setToast({
         type: "success",
@@ -83,23 +91,25 @@ export function TeamProfileEditor({ slug, person, people, wide = false, canManag
             )}
           </label>
         ))}
-        <label className={label}>
-          Backup
-          <select
-            className={control}
-            value={draft.backup ?? person.backup ?? ""}
-            onChange={(event) => setDraft({ ...draft, backup: event.target.value })}
-          >
-            <option value="">None</option>
-            {people
-              .filter((entry) => entry.id !== person.id)
-              .map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.name}
-                </option>
-              ))}
-          </select>
-        </label>
+        {!props.onSelfSaved && (
+          <label className={label}>
+            Backup
+            <select
+              className={control}
+              value={draft.backup ?? person.backup ?? ""}
+              onChange={(event) => setDraft({ ...draft, backup: event.target.value })}
+            >
+              <option value="">None</option>
+              {people
+                .filter((entry) => entry.id !== person.id)
+                .map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
         <fieldset className="col-span-full min-w-0">
           <legend className="mb-2 text-body-xs-medium text-secondary">QA testing platforms</legend>
           <div className="flex flex-wrap gap-x-4 gap-y-2">

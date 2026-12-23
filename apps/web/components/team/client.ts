@@ -49,6 +49,10 @@ class TeamClient extends APIService {
     return this.unwrap<TeamIndex>(this.get(teamPath(workspaceSlug, "index/")));
   }
 
+  ownProfile(workspaceSlug: string) {
+    return this.unwrap<TeamPerson>(this.get(teamPath(workspaceSlug, "profile/")));
+  }
+
   profile(workspaceSlug: string, userId: string) {
     return this.unwrap<TeamProfile>(this.get(teamPath(workspaceSlug, `profile/${userId}/`)));
   }

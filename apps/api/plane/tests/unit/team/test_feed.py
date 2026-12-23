@@ -653,3 +653,41 @@ def test_workspace_admin_can_manage_member_profile_but_not_bot_or_other_roles(te
     assert unavailable.status_code == 404
     assert not Profile.objects.filter(workspace=workspace, user=guest).exists()
     assert WorkspaceMember.objects.get(workspace=workspace, member=teammate).role == 15
+
+
+@pytest.mark.django_db
+def test_guest_can_edit_own_team_fields_without_access_to_other_people(team_env):
+    from rest_framework.test import APIClient
+
+    env = team_env
+    guest = env["guest"]
+    workspace = env["workspace"]
+    client = APIClient()
+    client.force_authenticate(user=guest)
+    base = f"/api/workspaces/{workspace.slug}/team/"
+    membership = WorkspaceMember.objects.get(workspace=workspace, member=guest)
+    url = base + "profile/"
+    Profile.objects.create(workspace=workspace, user=guest, backup=str(env["me"].pk))
+    with mock.patch("plane.team.feed.people", side_effect=AssertionError("must not read directory")):
+        before = client.get(url)
+        assert before.status_code == 200
+        assert before.data["id"] == str(guest.id) and before.data["projects"] == [] and before.data["backup"] == ""
+        edits = {"role": "Artist", "availability": "Weekends", "timezone": "Europe/Paris", "devices": ["Xbox"]}
+        with mock.patch("plane.team.feed.refresh"):
+            saved = client.post(url, edits, format="json")
+        assert saved.status_code == 200
+        after = client.get(url)
+        assert all(after.data[key] == value for key, value in edits.items())
+        for update in ({"devices": ["Fake"]}, {"timezone": "Invalid/Zone"}, {"backup": str(env["me"].pk)},
+                       {"user_id": str(env["me"].pk)}, {"permissions": ["work"]}):
+            assert client.post(url, update, format="json").status_code == 400
+    membership.refresh_from_db()
+    assert membership.role == 5 and not ProjectMember.objects.filter(member=guest, workspace=workspace).exists()
+    assert Profile.objects.get(workspace=workspace, user=guest).backup == str(env["me"].pk)
+    for route in ["index/", "feed/", f"profile/{env['me'].id}/"]:
+        assert client.get(base + route).status_code == 403
+    assert client.post(base + f"profile/{env['me'].id}/", edits, format="json").status_code == 403
+    membership.is_active = False
+    membership.save(update_fields=["is_active"])
+    assert client.get(url).status_code == 403
+    assert client.post(url, edits, format="json").status_code == 403

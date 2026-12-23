@@ -12,7 +12,7 @@ urlpatterns = [
     path("mobile/android/", MobileAndroidView.as_view()),
     path("index/", rooms.IndexView.as_view()),
     path("stream/", rooms.StreamView.as_view()),
-    path("profile/", feed.ProfileView.as_view()),
+    path("profile/", feed.OwnProfileView.as_view()),
     path("profile/<uuid:user_id>/", feed.ProfileView.as_view()),
     path("agents/<uuid:user_id>/", rooms.AgentView.as_view()),
     path("agents/<uuid:user_id>/activity/", AgentActivityView.as_view()),

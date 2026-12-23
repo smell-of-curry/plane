@@ -639,6 +639,9 @@ class ProfileView(TeamView):
 
     @transaction.atomic
     def post(self, request, slug, **kwargs):
+        guest = self.membership.role == ROLE.GUEST.value
+        if guest and set(request.data) - ((set(PROFILE_FIELDS) - {"backup"}) | {"devices"}):
+            raise ValidationError({"detail": "Only personal team profile fields may be updated."})
         target_id = kwargs.get("user_id")
         target = request.user
         if target_id is not None and str(target_id) != str(request.user.id):
@@ -690,11 +693,28 @@ class ProfileView(TeamView):
                     detail={"fields": sorted(updates)},
                 )
             refresh(self.workspace.id, [target.pk, request.user.pk])
+        if guest:
+            return Response(_own_profile(target, profile))
         roster = {row["id"]: row for row in people(self.workspace.id, request.user.id)}
         person = roster.get(str(target.id))
         if person is None:
             raise NotFound("Profile unavailable.")
         return Response(person)
+
+
+def _own_profile(user, profile):
+    # A former member may have a saved backup contact. Do not expose it to a guest.
+    return {**_person(user, profile, None, []), "backup": ""}
+
+
+class OwnProfileView(ProfileView):
+    """Only the route without a target ID permits guest access. Never load the team directory here."""
+
+    minimum_workspace_role = ROLE.GUEST.value
+
+    def get(self, request, slug):
+        profile = Profile.objects.filter(workspace=self.workspace, user=request.user).first()
+        return Response(_own_profile(request.user, profile))
 
 
 class PreferencesView(TeamView):
