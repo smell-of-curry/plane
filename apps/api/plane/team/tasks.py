@@ -182,6 +182,9 @@ def execute(job_id):
         if job.result.get("retries", 0) > MAX_RETRIES or job.attempts > runtime.MAX_TURNS + MAX_RETRIES:
             fail(job, "The execution limit was reached.")
             return
+        if job.result.get("turn", 0) >= runtime.MAX_TURNS:
+            fail(job, "The execution limit was reached.")
+            return
         complete, result = runtime.perform(job)
         if not complete:
             result.update(turn=job.result.get("turn", 0) + 1, retries=0)

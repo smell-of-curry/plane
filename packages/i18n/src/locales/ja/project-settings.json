@@ -357,6 +357,14 @@
         "toggle_title": "ページを有効にする",
         "toggle_description": "プロジェクトメンバーはページを作成および編集できるようになります。"
       },
+      "board": {
+        "title": "ボード",
+        "short_title": "ボード",
+        "description": "デザインボードで画像を集め、アイデアをスケッチし、メモを整理します。",
+        "toggle_title": "ボードを有効にする",
+        "toggle_description": "プロジェクトメンバーはデザインボードを開いて編集できます。",
+        "disabled_title": "このプロジェクトではボードが有効になっていません。"
+      },
       "intake": {
         "intake_responsibility": "受付責任",
         "intake_sources": "受付ソース",

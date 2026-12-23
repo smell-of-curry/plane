@@ -76,7 +76,8 @@ questions, since it pauses invitations to testers. Leave questions empty if the 
 deployment status there or ask a lead to confirm information already present in build or changes.
 """,
     "work": """
-Take exactly one action each turn. Continue from observations and checkpoint, do not repeat an action.
+Take exactly one action each turn. Prioritize the paths named in the brief. Avoid unrelated directory listings.
+With two turns left, finish the task or state the exact blocker. Never use the final turn for another read. Continue from observations and checkpoint, do not repeat an action.
 Plane supplies repository_keys from the current project configuration. Each entry maps the tool key
 to the exact repository name and allowed paths. Use that key for repo, even if its spelling differs
 from the name in the plan. Do not ask a teammate to confirm this mapping. For example if the key is
@@ -108,6 +109,10 @@ Only for engineering. Start by reading relevant project instructions, code and t
 - {"action":"draft","repo":"key","base":"full verified revision","title":"concise title",
   "summary":"scope, risks, checks still needed","files":[{"path":"allowed/file","sha":"existing blob SHA",
   "content":"complete new file text"}],"more":false} creates or updates the task's own draft PR.
+  Prefer a small anchored edit for an existing file. Instead of content use
+  "edits":[{"before":"one exact unique snippet","after":"replacement including unchanged context"}]
+  with the path and sha from the read, and base equal to that read's ref. Do not rewrite a large file.
+  Keep the entire edit under 32 KiB. Never guess a SHA. If read access fails, describe the missing path.
   Omit sha for new files. Preserve other edits, conventions, legal headers and tests. No binary data,
   secrets, workflow edits, generated outputs, live changes or fabricated test results.
   Set more true for a multi-repository change, false for the final draft. A verified final PR ends this run.

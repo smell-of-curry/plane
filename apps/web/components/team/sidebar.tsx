@@ -325,7 +325,7 @@ export function TeamSidebar(props: SidebarProps) {
       </div>
       <div key={tab} className="mt-2 min-h-0 flex-1 overflow-y-auto px-0.5 pb-5">
         {tab === "Agents" && (
-          <AgentDirectory slug={workspaceSlug} agents={directory.agents} onMessage={onSelectPerson} />
+          <AgentDirectory slug={workspaceSlug} agents={directory.agents} index={index} onMessage={onSelectPerson} />
         )}
         {tab === "Groups" && !directory.shownRooms.length && (
           <p className="py-10 text-center text-body-sm-regular text-tertiary">No matching group conversations.</p>

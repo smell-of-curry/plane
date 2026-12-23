@@ -7,23 +7,24 @@
 import { useState } from "react";
 import Link from "next/link";
 import { Avatar } from "@makeplane/propel/components/avatar";
-import { calculateTimeAgo, cn, getFileURL } from "@plane/utils";
-import type { AgentTask } from "../team-nav/types";
+import { calculateTimeAgo, cn, getFileURL, renderFormattedDate, renderFormattedPayloadDate } from "@plane/utils";
 import { itemPath } from "./helpers";
-import type { TeamPerson } from "./types";
+import type { TeamCheck, TeamPerson, TeamTask, TeamWait } from "./types";
+import {
+  checkLabel,
+  idleReason,
+  isOverdue,
+  nextAction,
+  stateLabels,
+  taskStatus,
+  waitHref,
+  waitText,
+  waitingOn,
+} from "./work-summary";
+import type { WorkIndex } from "./work-summary";
 
-const stateLabels: Record<AgentTask["status"], string> = {
-  running: "Working",
-  waiting: "Waiting",
-  queued: "Queued",
-  assigned: "Assigned",
-  delivered: "In review",
-  recovering: "Recovering",
-  held: "Blocked",
-  failed: "Needs help",
-  manual: "Handed off",
-  paused: "Paused",
-};
+const card =
+  "block space-y-1 rounded-md border border-subtle p-2 hover:bg-layer-1-hover focus-visible:ring-2 focus-visible:ring-accent-strong";
 const runLabels = {
   pending: "Queued",
   running: "Working",
@@ -32,30 +33,22 @@ const runLabels = {
   cancelled: "Cancelled",
 };
 
-function activity(person: TeamPerson, task: AgentTask) {
-  const review = person.qa?.find((row) => row.identifier === task.identifier);
-  const question = person.questions?.find((row) => row.identifier === task.identifier);
-  let label = stateLabels[task.status];
-  if (person.paused) label = "Paused";
-  else if (task.status === "assigned") label = "Assigned · no active run";
-  else if (task.status === "waiting" && question) label = "Waiting for an answer";
-  else if (task.status === "waiting" && review) label = "Waiting on QA";
-  const updated = (question || review)?.updated_at ?? task.updated_at;
-  return { label, updated, qa: Boolean(review) };
-}
-
 export function AgentStatus({ person, compact = false }: { person: TeamPerson; compact?: boolean }) {
   const task = person.work?.[0];
   const state = person.paused ? "paused" : task?.status;
   if (compact && !state) return null;
-  const label = !compact && task ? activity(person, task).label : state ? stateLabels[state] : "Idle";
+  const label = !compact && task ? taskStatus(person, task).label : state ? stateLabels[state] : "Idle";
   return (
     <span
       className={cn(
         "inline-flex shrink-0 items-center gap-1 rounded text-caption-md-medium",
         state === "running" ? "text-accent-primary" : state === "failed" ? "text-danger-primary" : "text-tertiary"
       )}
-      title={task ? `${label} · ${task.identifier} ${task.name}` : "Automated teammate"}
+      title={
+        task
+          ? `${label} · ${task.identifier} ${task.name}`
+          : idleReason(person) || (person.automated ? "Automated teammate" : "Member")
+      }
     >
       {state && <span aria-hidden className="size-1.5 rounded-full bg-current" />}
       {label}
@@ -63,46 +56,137 @@ export function AgentStatus({ person, compact = false }: { person: TeamPerson; c
   );
 }
 
-export function AgentWork({ slug, person }: { slug: string; person: TeamPerson }) {
+export function TaskCard({ slug, person, task }: { slug: string; person: TeamPerson; task: TeamTask }) {
+  const detail = taskStatus(person, task);
+  const overdue = isOverdue(task.target_date, renderFormattedPayloadDate(new Date()) ?? "");
+  return (
+    <Link className={card} href={itemPath(slug, task.identifier) + (detail.qa ? "#qa" : "")}>
+      <span className="flex items-center justify-between gap-2 text-body-xs-medium">
+        <span className="text-accent-primary">{task.identifier}</span>
+        <span className="text-right text-secondary">{detail.label}</span>
+      </span>
+      <span className="block text-body-sm-medium break-words text-primary">{task.name}</span>
+      <span className="block truncate text-caption-md-regular text-tertiary">
+        {task.project} · {task.state}
+      </span>
+      <span className="flex flex-wrap gap-x-2 text-caption-md-regular text-tertiary">
+        {task.start_date && <span>Starts {renderFormattedDate(task.start_date)}</span>}
+        {task.target_date && (
+          <span className={cn(overdue && "text-danger-primary")}>
+            {overdue ? "Overdue" : "Due"} {renderFormattedDate(task.target_date)}
+          </span>
+        )}
+        {detail.updated && <time dateTime={detail.updated}>Updated {calculateTimeAgo(detail.updated)}</time>}
+      </span>
+    </Link>
+  );
+}
+
+export function WaitCard(props: { slug: string; person: TeamPerson; wait: TeamWait; index: WorkIndex }) {
+  const { slug, person, wait, index } = props;
+  const href = waitHref(slug, wait, index);
+  const text = waitText(wait, index);
+  const subject = [wait.identifier, wait.name || wait.project].filter(Boolean).join(" · ");
+  const body = (
+    <>
+      <span className="block text-body-xs-medium break-words text-primary">
+        {person.id === index.me ? "You are" : `${person.name} is`} waiting on {waitingOn(wait, index, person.id)}
+      </span>
+      {text && <span className="line-clamp-3 text-body-xs-regular break-words text-secondary">{text}</span>}
+      <span className="block text-body-xs-regular break-words text-secondary">Next: {nextAction(wait)}</span>
+      <span className="flex flex-wrap gap-x-2 text-caption-md-regular text-tertiary">
+        {subject && <span className="break-words">{subject}</span>}
+        <time dateTime={wait.since}>Since {calculateTimeAgo(wait.since)}</time>
+      </span>
+    </>
+  );
+  return href ? (
+    <Link className={card} href={href}>
+      {body}
+    </Link>
+  ) : (
+    <div className="space-y-1 rounded-md border border-subtle p-2">{body}</div>
+  );
+}
+
+export function CheckCard({ slug, check }: { slug: string; check: TeamCheck }) {
+  return (
+    <Link className={card} href={`${itemPath(slug, check.identifier)}#qa`}>
+      <span className="flex items-center justify-between gap-2 text-body-xs-medium">
+        <span className="text-accent-primary">{check.identifier}</span>
+        <span className="text-right text-secondary">QA checks: {checkLabel(check)}</span>
+      </span>
+      <span className="block text-body-sm-medium break-words text-primary">{check.name}</span>
+      <span className="flex flex-wrap gap-x-2 text-caption-md-regular text-tertiary">
+        <span>{check.project}</span>
+        <time dateTime={check.updated_at}>Updated {calculateTimeAgo(check.updated_at)}</time>
+      </span>
+    </Link>
+  );
+}
+
+export function LastActivity({ slug, person }: { slug: string; person: TeamPerson }) {
+  // An older API response has no field. Do not report that as silence.
+  if (person.last_activity === undefined) return null;
+  if (!person.last_activity)
+    return <p className="text-caption-md-regular text-tertiary">No shared project activity in the last 21 days.</p>;
+  const { at, identifier } = person.last_activity;
+  return (
+    <p className="text-caption-md-regular text-tertiary">
+      Last project activity <time dateTime={at}>{calculateTimeAgo(at)}</time>
+      {identifier && (
+        <>
+          {" on "}
+          <Link className="text-accent-primary hover:underline" href={itemPath(slug, identifier)}>
+            {identifier}
+          </Link>
+        </>
+      )}
+    </p>
+  );
+}
+
+export function AgentWork({ slug, person, index }: { slug: string; person: TeamPerson; index: WorkIndex }) {
   const [expanded, setExpanded] = useState(false);
   const tasks = person.work ?? [];
+  const waits = person.waiting ?? [];
+  const checks = person.checks ?? [];
+  const reason = idleReason(person);
   return (
     <section aria-label={`Current work for ${person.name}`} className="mb-4 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-body-sm-medium text-primary">Current work</h3>
-        <AgentStatus person={person} />
+        {(person.automated || tasks.length > 0) && <AgentStatus person={person} />}
       </div>
-      {!tasks.length ? (
-        <p className="text-body-xs-regular text-secondary">
-          {person.paused ? "Paused by a workspace administrator." : "No current work in projects you can access."}
-        </p>
-      ) : (
-        <ul className="space-y-1">
-          {(expanded ? tasks : tasks.slice(0, 3)).map((task) => {
-            const detail = activity(person, task);
-            return (
-              <li key={task.id}>
-                <Link
-                  className="block space-y-1 rounded-md border border-subtle p-2 hover:bg-layer-1-hover focus-visible:ring-2 focus-visible:ring-accent-strong"
-                  href={itemPath(slug, task.identifier) + (detail.qa ? "#qa" : "")}
-                >
-                  <span className="flex items-center justify-between gap-2 text-body-xs-medium">
-                    <span className="text-accent-primary">{task.identifier}</span>
-                    <span className="text-right text-secondary">{detail.label}</span>
-                  </span>
-                  <span className="block text-body-sm-medium break-words text-primary">{task.name}</span>
-                  <span className="block truncate text-caption-md-regular text-tertiary">
-                    {task.project} · {task.state}
-                  </span>
-                  {detail.updated && (
-                    <time className="block text-caption-md-regular text-tertiary" dateTime={detail.updated}>
-                      Updated {calculateTimeAgo(detail.updated)}
-                    </time>
-                  )}
-                </Link>
-              </li>
-            );
-          })}
+      <LastActivity slug={slug} person={person} />
+      {(reason || (!tasks.length && !checks.length)) && (
+        <p className="text-body-xs-regular text-secondary">{reason || "No current work in projects you can access."}</p>
+      )}
+      {waits.length > 0 && (
+        <ul className="space-y-1" aria-label="Waiting">
+          {waits.map((wait) => (
+            <li key={wait.id}>
+              <WaitCard slug={slug} person={person} wait={wait} index={index} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {checks.length > 0 && (
+        <ul className="space-y-1" aria-label="QA assignments">
+          {checks.map((check) => (
+            <li key={check.identifier}>
+              <CheckCard slug={slug} check={check} />
+            </li>
+          ))}
+        </ul>
+      )}
+      {tasks.length > 0 && (
+        <ul className="space-y-1" aria-label="Work items">
+          {(expanded ? tasks : tasks.slice(0, 3)).map((task) => (
+            <li key={task.id}>
+              <TaskCard slug={slug} person={person} task={task} />
+            </li>
+          ))}
         </ul>
       )}
       {tasks.length > 3 && (
@@ -147,10 +231,12 @@ export function AgentWork({ slug, person }: { slug: string; person: TeamPerson }
 export function AgentDirectory({
   slug,
   agents,
+  index,
   onMessage,
 }: {
   slug: string;
   agents: TeamPerson[];
+  index: WorkIndex;
   onMessage: (id: string) => void;
 }) {
   return (
@@ -173,7 +259,7 @@ export function AgentDirectory({
             </span>
             <span className="pr-1 text-body-xs-medium text-accent-primary">Message</span>
           </button>
-          <AgentWork slug={slug} person={agent} />
+          <AgentWork slug={slug} person={agent} index={index} />
         </article>
       ))}
     </section>

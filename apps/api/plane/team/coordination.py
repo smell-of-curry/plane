@@ -28,6 +28,7 @@ from plane.db.models import (
 )
 from plane.db.models.module import ModuleStatus
 from plane.db.models.state import StateGroup
+from plane.teamqa.access import scoped_reviews
 from plane.teamqa.models import Check, Review
 from plane.teamqa.notices import working_minutes
 
@@ -355,24 +356,37 @@ def _escalate(project, agent, kinds=None):
         row.user_id: row for row in Profile.objects.filter(workspace_id=project.workspace_id, user_id__in=humans)
     }
     adopted = {step.issue_id: step for step in _active_steps(project)}
-    for row in _open_requests(project).select_related("recipient", "issue", "issue__state", "message"):
+    for row in _open_requests(project).select_related(
+        "recipient", "issue", "issue__state", "message__author", "message__room"
+    ):
         if kinds and row.kind not in kinds:
             continue
         if row.recipient_id not in humans or row.recipient.is_bot:
             continue
         step = adopted.get(row.issue_id)
-        if not step or not _step_live(step):
+        if step and not _step_live(step):
+            continue
+        # An explicit project-pinned work request is sufficient to follow up. It never opts a card into coding.
+        if not step and not _live_request(project, row):
             continue
         age = _age(row.created_at, humans[row.recipient_id], profiles.get(row.recipient_id), now)
         kind = row.kind if row.kind in ("question", "asset", "decision") else "question"
         issue_id = str(row.issue_id) if row.issue_id else None
+        sender = row.message.author.display_name if row.message.author else "A teammate"
+        label = f"{project.identifier}-{row.issue.sequence_id}"
+        if 120 <= age < DAY:
+            notify(
+                project.workspace_id, project.id, row.recipient_id, kind,
+                f"{sender} needs your {kind if kind != 'question' else 'answer'} on {label}. Open the request to reply.",
+                issue_id, f"coord:request:{row.id}:first",
+            )
         if age >= DAY:
             notify(
                 project.workspace_id,
                 project.id,
                 row.recipient_id,
                 kind,
-                "A work request is still waiting.",
+                f"{sender} is still waiting for your reply on {label}.",
                 issue_id,
                 f"coord:request:{row.id}:day1",
             )
@@ -384,7 +398,7 @@ def _escalate(project, agent, kinds=None):
                     project.id,
                     lead,
                     kind,
-                    "A work request needs a lead review.",
+                    f"{label} needs a lead to follow up on an unanswered {kind}.",
                     issue_id,
                     f"coord:request:{row.id}:day2",
                 )
@@ -513,14 +527,12 @@ def _qa_gaps(project, steps):
     gaps = []
     reviews = {
         row.issue_id: row
-        for row in Review.objects.filter(project_id=project.id, workspace_id=project.workspace_id).select_related(
-            "issue"
-        )
+        for row in scoped_reviews().filter(project_id=project.id, workspace_id=project.workspace_id)
     }
-    for issue_id, step in steps.items():
-        if step.key != "review":
-            continue
-        issue = step.issue
+    # Pinned release reviews can be enrolled directly, without a template.
+    candidates = {pk: step.issue for pk, step in steps.items() if step.key == "review"}
+    candidates.update({pk: review.issue for pk, review in reviews.items()})
+    for issue_id, issue in candidates.items():
         if not issue or issue.deleted_at or issue.is_draft or (issue.state and issue.state.group in CLOSED):
             continue
         review = reviews.get(issue_id)
@@ -594,6 +606,45 @@ def _open_requests(project):
         issue__archived_at__isnull=True,
         issue__is_draft=False,
     ).exclude(issue__state__group=StateGroup.TRIAGE)
+
+
+def _live_request(project, row):
+    from .agents import eligible
+
+    if (row.message.room.kind != "direct" or row.message.room.purpose != "work"
+            or row.message.item_id != row.issue_id or not row.issue.state or row.issue.state.group in CLOSED):
+        return False
+    if _steps(project).filter(issue_id=row.issue_id).exists():
+        return False  # paused, taken over or otherwise excluded from the active step list
+    if not eligible(project.workspace_id, project.pk).filter(
+        profile__user_id=row.message.author_id, permissions__contains=["coordinate"]
+    ).exists():
+        return False
+    if not row.message.room.participants.filter(user=row.recipient).exists():
+        return False
+    links = ModuleIssue.objects.filter(project=project, issue_id=row.issue_id)
+    if links.exclude(module__status=ModuleStatus.IN_PROGRESS, module__archived_at=None, module__deleted_at=None).exists():
+        return False
+    return not Review.objects.filter(issue_id=row.issue_id, paused=True).exists()
+
+
+def reminder_current(alert):
+    parts = alert.key.split(":")
+    if len(parts) != 4 or not alert.project_id or not _coordinate(alert.project_id):
+        return False
+    try:
+        request_id = UUID(parts[2])
+    except ValueError:
+        return False
+    row = _open_requests(alert.project).filter(pk=request_id, issue_id=alert.issue_id).first()
+    if not row or not projects(alert.workspace_id).filter(project=alert.project, member=row.recipient).exists():
+        return False
+    step = _active_steps(alert.project).filter(issue_id=row.issue_id).first()
+    if not step and not _live_request(alert.project, row):
+        return False
+    return alert.recipient_id == row.recipient_id or (
+        parts[3] == "day2" and alert.recipient_id == _lead(alert.project, step, {alert.recipient_id})
+    )
 
 
 def _owners(project, ids):
@@ -693,7 +744,7 @@ def _step_live(step):
 
 
 def _lead(project, step, humans):
-    for candidate in (step.module.lead_id if step.module else None, project.project_lead_id):
+    for candidate in (step.module.lead_id if step and step.module else None, project.project_lead_id):
         if candidate in humans:
             return candidate
     return None

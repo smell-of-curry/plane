@@ -32,12 +32,19 @@ from plane.utils.content_validator import (
 class ProjectSerializer(BaseSerializer):
     workspace_detail = WorkspaceLiteSerializer(source="workspace", read_only=True)
     inbox_view = serializers.BooleanField(read_only=True, source="intake_view")
+    board_view = serializers.BooleanField(required=False)
 
     class Meta:
         model = Project
         fields = "__all__"
         # Audit fields are set server-side by BaseModel.save().
         read_only_fields = ["workspace", "deleted_at", "created_by", "updated_by"]
+
+    def validate_icon_prop(self, value):
+        # A legacy client changing the icon must not reset Board access.
+        if self.instance is not None:
+            return {**(value if isinstance(value, dict) else {}), "board_view": self.instance.board_view}
+        return value
 
     def validate_estimate(self, value):
         # Only this project's own estimate (or null) can be linked
@@ -150,6 +157,7 @@ class ProjectListSerializer(DynamicBaseSerializer):
     members = serializers.SerializerMethodField()
     cover_image_url = serializers.CharField(read_only=True)
     inbox_view = serializers.BooleanField(read_only=True, source="intake_view")
+    board_view = serializers.BooleanField(read_only=True)
     next_work_item_sequence = serializers.SerializerMethodField()
 
     def get_members(self, obj):

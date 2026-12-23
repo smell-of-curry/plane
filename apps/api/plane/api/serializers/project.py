@@ -181,6 +181,9 @@ class ProjectUpdateSerializer(ProjectCreateSerializer):
         read_only_fields = ProjectCreateSerializer.Meta.read_only_fields
 
     def update(self, instance, validated_data):
+        if "icon_prop" in validated_data:
+            props = validated_data["icon_prop"]
+            validated_data["icon_prop"] = {**(props if isinstance(props, dict) else {}), "board_view": instance.board_view}
         project_name = validated_data.get("name", None)
         project_identifier = validated_data.get("identifier", None)
 

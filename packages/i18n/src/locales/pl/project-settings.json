@@ -357,6 +357,14 @@
         "toggle_title": "Włącz strony",
         "toggle_description": "Członkowie projektu będą mogli tworzyć i edytować strony."
       },
+      "board": {
+        "title": "Tablica",
+        "short_title": "Tablica",
+        "description": "Zbieraj obrazy, szkicuj pomysły i układaj notatki na tablicach projektowych.",
+        "toggle_title": "Włącz tablicę",
+        "toggle_description": "Członkowie projektu będą mogli otwierać i edytować tablice projektowe.",
+        "disabled_title": "Tablica nie jest włączona dla tego projektu."
+      },
       "intake": {
         "intake_responsibility": "Odpowiedzialność za przyjęcie",
         "intake_sources": "Źródła przyjęć",

@@ -139,7 +139,7 @@ export const ProjectNavigation = observer(function ProjectNavigation(props: TPro
         access: project?.guest_view_all_features
           ? [EUserPermissions.ADMIN, EUserPermissions.MEMBER, EUserPermissions.GUEST]
           : [EUserPermissions.ADMIN, EUserPermissions.MEMBER],
-        shouldRender: true,
+        shouldRender: project?.board_view !== false,
         sortOrder: 6,
       },
       {

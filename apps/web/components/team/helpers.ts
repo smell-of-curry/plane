@@ -274,6 +274,21 @@ export const mergeMessages = (current: TeamMessage[], incoming: TeamMessage[]) =
   return [...byId.values()].sort((a, b) => a.id - b.id);
 };
 
+/** Earlier pages are not refetched, so blank anything the server has since removed. */
+export const redactRemoved = (messages: TeamMessage[], removed: number[] = []): TeamMessage[] => {
+  if (removed.length === 0) return messages;
+  const ids = new Set(removed);
+  return messages.map((message) =>
+    ids.has(message.id) && !message.deleted
+      ? { ...message, deleted: true, text: "", mentions: [], reactions: {}, files: [], item: null, request: null }
+      : message
+  );
+};
+
+/** Mirrors the server rule: authors delete their own messages, workspace admins delete any in their rooms. */
+export const canDeleteMessage = (message: TeamMessage, index: Pick<TeamIndex, "me" | "admin">) =>
+  !message.deleted && (message.author_id === index.me || index.admin);
+
 export function topLevelMessages(
   messages: TeamMessage[],
   options: { direct?: boolean; search?: boolean; focus?: number | null } = {}

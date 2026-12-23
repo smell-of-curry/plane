@@ -357,6 +357,14 @@
         "toggle_title": "Aktifkan halaman",
         "toggle_description": "Anggota proyek akan dapat membuat dan mengedit halaman."
       },
+      "board": {
+        "title": "Papan",
+        "short_title": "Papan",
+        "description": "Kumpulkan gambar, buat sketsa ide, dan susun catatan di papan desain.",
+        "toggle_title": "Aktifkan papan",
+        "toggle_description": "Anggota proyek dapat membuka dan mengedit papan desain.",
+        "disabled_title": "Papan tidak diaktifkan untuk proyek ini."
+      },
       "intake": {
         "intake_responsibility": "Tanggung jawab penerimaan",
         "intake_sources": "Sumber penerimaan",

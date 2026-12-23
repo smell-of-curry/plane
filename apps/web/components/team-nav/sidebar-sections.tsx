@@ -207,26 +207,6 @@ function ChatSection({ slug, kind, index, onNavigate }: SectionProps) {
             {people ? "Find a teammate" : "Find a group"}
           </Link>
         )}
-        {people && index.people.some((person) => person.automated) && (
-          <Link
-            href={directory + "?directory=agents"}
-            onClick={onNavigate}
-            className="flex h-8 items-center gap-2 rounded-md px-3 text-body-sm-medium text-secondary hover:bg-layer-1-hover"
-          >
-            <span aria-hidden className="grid size-4 shrink-0 place-items-center">
-              <span className="size-2 rounded-full border-2 border-current" />
-            </span>
-            Agent activity
-            <UnreadBadge
-              count={
-                index.people.filter(
-                  (person) =>
-                    person.automated && !person.paused && person.work?.some((task) => task.status === "running")
-                ).length
-              }
-            />
-          </Link>
-        )}
         {people && (
           <Link
             href={directory}

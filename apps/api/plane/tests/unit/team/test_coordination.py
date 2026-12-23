@@ -373,3 +373,33 @@ def test_qa_gap_open_checks(env):
     payload = brief(env["project"].id, env["lead"].id)
     gap = next(row for row in payload["qa_gaps"] if row["id"] == str(review_issue.id))
     assert "open checks" in gap["reasons"]
+
+
+def test_pinned_review_without_template_counts_open_qa(env):
+    project = env["project"]
+    issue = _issue(project, "Release review", group="started")
+    review = Review.objects.create(issue=issue, project=project, workspace=env["workspace"], reason="")
+    build = Build.objects.create(review=review, fingerprint="e" * 64, evidence={})
+    Check.objects.create(build=build, spec={"platform": "PC"}, signature="d" * 64, status="untested")
+    gaps = brief(project.id, env["lead"].id)["qa_gaps"]
+    assert any(row["id"] == str(issue.id) and "open checks" in row["reasons"] for row in gaps)
+
+
+def test_explicit_project_request_is_reminded_without_adopting_work(env, monkeypatch):
+    from plane.team.coordination import reminder_current
+
+    project = env["project"]
+    monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(project.pk): {"coordinate": True}}))
+    monkeypatch.setattr("plane.team.coordination._age", lambda *args: 121)
+    issue = _issue(project, "Release review", group="started")
+    room = Room.objects.create(workspace=project.workspace, project=project, kind="direct", purpose="work")
+    Participant.objects.create(room=room, user=env["teammate"])
+    msg = Message.objects.create(room=room, author=env["manager"].profile.user, text=SECRET, item=issue)
+    req = Request.objects.create(message=msg, recipient=env["teammate"], issue=issue, kind="question")
+    sweep()
+    sweep()
+    alert = Alert.objects.get(key=f"coord:request:{req.id}:first")
+    assert reminder_current(alert) and SECRET not in alert.text
+    assert not FlowStep.objects.exists()
+    Request.objects.filter(pk=req.pk).update(resolved_at=timezone.now())
+    assert not reminder_current(alert)

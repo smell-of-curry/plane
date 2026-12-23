@@ -357,6 +357,14 @@
         "toggle_title": "Povolit stránky",
         "toggle_description": "Členové projektu budou moci vytvářet a upravovat stránky."
       },
+      "board": {
+        "title": "Nástěnka",
+        "short_title": "Nástěnka",
+        "description": "Sbírejte obrázky, skicujte nápady a uspořádejte poznámky na designových nástěnkách.",
+        "toggle_title": "Povolit nástěnku",
+        "toggle_description": "Členové projektu budou moci otevírat a upravovat designové nástěnky.",
+        "disabled_title": "Nástěnka není pro tento projekt povolena."
+      },
       "intake": {
         "intake_responsibility": "Odpovědnost za příjem",
         "intake_sources": "Zdroje příjmu",

@@ -16,7 +16,7 @@ from django.test import Client
 
 from plane.db.models import Issue, Project, ProjectMember, State, User, Workspace, WorkspaceMember
 from plane.settings.storage import S3Storage
-from plane.team.models import Alert, File, Message, Participant, Request, Room
+from plane.team.models import Alert, Audit, File, Message, Participant, Request, Room
 
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
@@ -525,6 +525,76 @@ def test_edit_and_delete_message(chat):
     history = _ok(chat["member_c"].get(f"{chat['base']}rooms/{direct['id']}/messages/"))
     found = next(item for item in history["messages"] if item["id"] == message["id"])
     assert found["deleted"] is True
+
+
+def _delete(client, base, message_id):
+    return _post(client, f"{base}messages/{message_id}/", {"delete": True})
+
+
+def test_admin_deletes_another_authors_message_and_its_content(chat, monkeypatch):
+    base, group = chat["base"], _group(chat)
+    url = f"{base}rooms/{group['id']}/messages/"
+    kept = _send(chat["peer_c"], base, group["id"], "earlier")
+    upload = SimpleUploadedFile("notes.txt", FILE_BODY, content_type="text/plain")
+    message = _ok(
+        chat["member_c"].post(
+            url,
+            data={
+                "text": SECRET,
+                "client_id": str(uuid4()),
+                "files": upload,
+                "mentions": str(chat["peer"].id),
+                "parent_id": kept["id"],
+            },
+        )
+    )
+    path = _file_path(message["files"][0]["url"])
+    assert chat["peer_c"].get(path).status_code == 200
+    assert _ok(chat["peer_c"].get(url))["removed"] == []
+
+    refreshed = []
+    monkeypatch.setattr("plane.team.messages.refresh", lambda ws, users: refreshed.append((ws, set(users))))
+    deleted = _ok(_delete(chat["admin_c"], base, message["id"]))
+    assert deleted["deleted"] is True and deleted["text"] == "" and deleted["files"] == []
+    assert refreshed == [(chat["workspace"].id, {chat["admin"].id, chat["member"].id, chat["peer"].id})]
+
+    page = _ok(chat["peer_c"].get(url))
+    assert SECRET not in json.dumps(page)
+    assert page["removed"] == [message["id"]]
+    assert page["room"]["preview"] == "earlier"
+    tombstone = next(row for row in page["messages"] if row["id"] == message["id"])
+    assert tombstone["files"] == tombstone["mentions"] == []
+    assert _ok(chat["peer_c"].get(url, {"q": SECRET}))["messages"] == []
+    _denied(chat["peer_c"].get(path))
+    _denied(chat["admin_c"].get(path))
+    assert not Alert.objects.filter(message_id=message["id"], read_at=None).exists()
+    audit = Audit.objects.get(workspace=chat["workspace"], action="message", target=str(message["id"]))
+    assert audit.actor_id == chat["admin"].id
+    assert audit.detail == {"fields": ["delete"], "author": str(chat["member"].id)}
+    # The second click of a race finds nothing left to delete.
+    assert _delete(chat["admin_c"], base, message["id"]).status_code == 404
+
+
+def test_message_deletion_requires_author_or_admin_inside_the_room(chat):
+    base, group = chat["base"], _group(chat)
+    message = _send(chat["member_c"], base, group["id"], "keep me")
+    assert _delete(chat["peer_c"], base, message["id"]).status_code == 403
+    for client in ("hidden_c", "guest_c", "stranger_c"):
+        _denied(_delete(chat[client], base, message["id"]))
+    # An admin of another workspace cannot reach the message through either slug.
+    assert _delete(chat["stranger_c"], _base(chat["other"].slug), message["id"]).status_code == 404
+    # Moderation is deletion only. Nobody can rewrite someone else's words.
+    assert _post(chat["admin_c"], f"{base}messages/{message['id']}/", {"text": "rewritten"}).status_code == 403
+
+    # Workspace admins get no access to a direct conversation they are not part of.
+    private = _direct(chat, "member_c", "peer")
+    secret = _send(chat["member_c"], base, private["id"], SECRET)
+    assert _delete(chat["admin_c"], base, secret["id"]).status_code == 404
+    assert not Message.objects.filter(pk__in=[message["id"], secret["id"]], deleted=True).exists()
+
+    WorkspaceMember.objects.filter(workspace=chat["workspace"], member=chat["admin"]).update(role=15)
+    assert _delete(chat["admin_c"], base, message["id"]).status_code == 403
+    _ok(_delete(chat["member_c"], base, message["id"]))
 
 
 def test_direct_request_stays_waiting_after_read(chat):

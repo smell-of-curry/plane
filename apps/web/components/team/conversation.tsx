@@ -38,14 +38,17 @@ import {
 import { EmojiReactionButton, EmojiReactionGroup, EmojiReactionPicker } from "@plane/blocks/emoji-reaction";
 import type { EmojiReactionType } from "@plane/blocks/emoji-reaction";
 import { stringToEmoji } from "@plane/blocks/emoji-icon-picker";
+import { ConfirmDialog } from "@plane/blocks/dialog";
 import { setToast } from "@plane/blocks/toast";
 import { cn, convertBytesToSize, getFileURL } from "@plane/utils";
 import { teamClient } from "./client";
 import { TeamShareDialog } from "./dialogs";
 import {
   canCreateWorkItem,
+  canDeleteMessage,
   discussionLinkPath,
   errorDetail,
+  errorStatus,
   extractMentions,
   filterPeople,
   insertMention,
@@ -62,6 +65,7 @@ import {
   personById,
   personName,
   presenceLabel,
+  redactRemoved,
   replyCountLabel,
   roomContextLabel,
   roomDisplayName,
@@ -153,7 +157,10 @@ export function TeamConversation(props: ConversationProps) {
 
   const room = data?.room?.id === roomId ? data.room : undefined;
   const currentRoom = index.rooms.find((candidate) => candidate.id === roomId) ?? room;
-  const messages = useMemo(() => mergeMessages(older, data?.messages ?? []), [older, data?.messages]);
+  const messages = useMemo(() => {
+    const current = redactRemoved(mergeMessages(older, data?.messages ?? []), data?.removed);
+    return appliedSearch ? current.filter((message) => !message.deleted) : current;
+  }, [older, data?.messages, data?.removed, appliedSearch]);
   const roots = useMemo(
     () =>
       topLevelMessages(messages, {
@@ -560,7 +567,7 @@ export function TeamConversation(props: ConversationProps) {
               room={room}
               message={message}
               highlighted={focusMessageId === message.id}
-              replyCount={threadReplies(messages, message.id).length}
+              replyCount={threadReplies(messages, message.id).filter((reply) => !reply.deleted).length}
               searchHit={Boolean(appliedSearch)}
               onOpenProfile={onOpenProfile}
               parent={message.parent_id ? byId.get(message.parent_id) : undefined}
@@ -626,18 +633,20 @@ export function TeamConversation(props: ConversationProps) {
                 />
               ))}
             </div>
-            <Composer
-              key={`thread-${room.id}-${threadParent.id}`}
-              workspaceSlug={workspaceSlug}
-              index={index}
-              room={room}
-              parentId={threadParent.id}
-              assetReply={threadParent.request?.kind === "asset" && threadParent.request.recipient_id === index.me}
-              onSent={() => {
-                threadAtBottom.current = true;
-                return afterWrite();
-              }}
-            />
+            {!threadParent.deleted && (
+              <Composer
+                key={`thread-${room.id}-${threadParent.id}`}
+                workspaceSlug={workspaceSlug}
+                index={index}
+                room={room}
+                parentId={threadParent.id}
+                assetReply={threadParent.request?.kind === "asset" && threadParent.request.recipient_id === index.me}
+                onSent={() => {
+                  threadAtBottom.current = true;
+                  return afterWrite();
+                }}
+              />
+            )}
           </aside>
         )}
       </div>
@@ -660,7 +669,7 @@ export function TeamConversation(props: ConversationProps) {
         />
       )}
 
-      {share && (
+      {share && !byId.get(share.messageId)?.deleted && (
         <TeamShareDialog
           open
           workspaceSlug={workspaceSlug}
@@ -744,6 +753,8 @@ function MessageCard(props: MessageCardProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [linking, setLinking] = useState(false);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const reactions: EmojiReactionType[] = Object.entries(message.reactions ?? {})
     .filter(([, users]) => users.length > 0)
@@ -774,11 +785,18 @@ function MessageCard(props: MessageCardProps) {
   };
 
   const remove = async () => {
+    setDeleting(true);
     try {
-      await teamClient.actOnMessage(workspaceSlug, message.id, { delete: true });
+      await teamClient.actOnMessage(workspaceSlug, message.id, { delete: true }).catch((error) => {
+        // Someone else already removed it, or access ended. Refreshing shows which.
+        if (errorStatus(error) !== 404) throw error;
+      });
+      setConfirmingDelete(false);
       await onChanged();
     } catch (error) {
       setToast({ type: "error", title: "Could not delete", message: errorDetail(error) });
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -842,7 +860,7 @@ function MessageCard(props: MessageCardProps) {
               title={fullLabel.format(new Date(message.created_at))}
             >
               {messageTime(message.created_at)}
-              {message.edited_at ? " · edited" : ""}
+              {message.edited_at && !message.deleted ? " · edited" : ""}
             </time>
             {room.kind === "direct" && onReply && replyCount > 0 && (
               <button
@@ -1025,21 +1043,23 @@ function MessageCard(props: MessageCardProps) {
             <div
               className={cn(
                 "md:pointer-fine:shadow-sm mt-1 flex-wrap items-center gap-1 md:pointer-fine:absolute md:pointer-fine:top-0 md:pointer-fine:right-1 md:pointer-fine:z-10 md:pointer-fine:mt-0 md:pointer-fine:flex md:pointer-fine:rounded-lg md:pointer-fine:border md:pointer-fine:border-subtle md:pointer-fine:bg-surface-1 md:pointer-fine:px-1 md:pointer-fine:opacity-0 md:pointer-fine:group-focus-within/message:opacity-100 md:pointer-fine:group-hover/message:opacity-100",
-                toolsOpen ? "flex" : "hidden"
+                toolsOpen ? "flex" : "hidden",
+                message.deleted && "invisible"
               )}
             >
-              {QUICK_REACTIONS.map((emoji) => (
-                <button
-                  key={emoji}
-                  type="button"
-                  className="rounded px-1 text-body-sm-regular hover:bg-layer-1-hover"
-                  aria-label={`React ${emoji}`}
-                  onClick={() => void react(emoji)}
-                >
-                  {emoji}
-                </button>
-              ))}
-              {onReply && replyCount === 0 && (
+              {!message.deleted &&
+                QUICK_REACTIONS.map((emoji) => (
+                  <button
+                    key={emoji}
+                    type="button"
+                    className="rounded px-1 text-body-sm-regular hover:bg-layer-1-hover"
+                    aria-label={`React ${emoji}`}
+                    onClick={() => void react(emoji)}
+                  >
+                    {emoji}
+                  </button>
+                ))}
+              {!message.deleted && onReply && replyCount === 0 && (
                 <Button variant="ghost" size="sm" stretch="auto" label="Reply" onClick={onReply} />
               )}
               {!message.deleted && (
@@ -1067,8 +1087,12 @@ function MessageCard(props: MessageCardProps) {
                     {mine && (
                       <MenuItem icon={<Icon icon={EditOutline} />} label="Edit" onClick={() => setEditing(true)} />
                     )}
-                    {mine && (
-                      <MenuItem icon={<Icon icon={DeleteOutline} />} label="Delete" onClick={() => void remove()} />
+                    {canDeleteMessage(message, index) && (
+                      <MenuItem
+                        icon={<Icon icon={DeleteOutline} />}
+                        label="Delete"
+                        onClick={() => setConfirmingDelete(true)}
+                      />
                     )}
                     <MenuItem
                       icon={<Icon icon={ShareAltOutline} />}
@@ -1096,6 +1120,16 @@ function MessageCard(props: MessageCardProps) {
           </div>
           {linking && !message.item && !message.deleted && (
             <ItemLinker messageId={message.id} onLink={linkItem} onCancel={() => setLinking(false)} />
+          )}
+          {confirmingDelete && !message.deleted && (
+            <ConfirmDialog
+              isOpen
+              isSubmitting={deleting}
+              title="Delete message"
+              content={`${mine ? "Your message" : `The message from ${author?.name ?? "Member"}`} and its attachments will be removed for everyone in this conversation. This can't be undone.`}
+              handleClose={() => setConfirmingDelete(false)}
+              handleSubmit={remove}
+            />
           )}
         </div>
       </div>

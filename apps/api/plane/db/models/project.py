@@ -65,6 +65,11 @@ def get_default_preferences():
     return {"pages": {"block_display": True}, "navigation": {"default_tab": "work_items", "hide_in_more_menu": []}}
 
 
+def board_view_enabled(icon_prop):
+    """Design boards are on unless a project admin switched them off."""
+    return not isinstance(icon_prop, dict) or icon_prop.get("board_view") is not False
+
+
 class Project(ChangeTrackerMixin, BaseModel):
     TRACKED_FIELDS = ["timezone"]
 
@@ -125,6 +130,16 @@ class Project(ChangeTrackerMixin, BaseModel):
         # Track if timezone is provided, if so, don't override it with the workspace timezone when saving
         self.is_timezone_provided = kwargs.get("timezone") is not None
         super().__init__(*args, **kwargs)
+
+    # Keep this optional project feature backward compatible with existing projects.
+    @property
+    def board_view(self):
+        return board_view_enabled(self.icon_prop)
+
+    @board_view.setter
+    def board_view(self, enabled):
+        current = self.icon_prop if isinstance(self.icon_prop, dict) else {}
+        self.icon_prop = {**current, "board_view": bool(enabled)}
 
     @property
     def cover_image_url(self):

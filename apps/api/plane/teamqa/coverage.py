@@ -1,0 +1,124 @@
+# Copyright (c) 2023-present Plane Software, Inc. and contributors
+# SPDX-License-Identifier: AGPL-3.0-only
+# See the LICENSE file for details.
+
+"""Who each untested check is asked of, and a project-safe summary of that coverage. A request is never a claim."""
+
+from collections import Counter
+
+from plane.team.models import Update
+
+from .access import feature, signal
+from .connectors import clean, digest
+from .models import Check, Notice, Record
+
+OPEN = (Check.Status.RETEST, Check.Status.UNTESTED)
+
+
+def available(profile):
+    return not profile or profile.availability.casefold().strip() not in {
+        "away",
+        "offline",
+        "vacation",
+        "unavailable",
+        "out of office",
+    }
+
+
+def qualified(profile, checks):
+    devices = {str(item).casefold() for item in ((profile and profile.devices) or [])}
+    return any(c.spec["platform"] == "Any" or c.spec["platform"].casefold() in devices for c in checks)
+
+
+def _load(project_id):
+    """Open work each tester already holds or has been asked for, on the project's current builds."""
+    rows = Check.objects.filter(
+        build__review__project_id=project_id,
+        build__superseded_at=None,
+        build__approved_at=None,
+        revised_at=None,
+        status__in=[*OPEN, Check.Status.CLAIMED],
+    ).values_list("status", "tester_id", "requested_tester_id")
+    return Counter(tester if status == Check.Status.CLAIMED else asked for status, tester, asked in rows)
+
+
+def request_testers(review, build, testers, profiles):
+    """Spread untested checks over available, equipped roster testers. A request that still fits stays put.
+
+    Only the review is locked, so two reviews coordinating at once can skew the balance slightly.
+    """
+    checks = list(build.checks.filter(revised_at=None, status=Check.Status.UNTESTED))
+    # Do not hand a check straight back to someone who released it.
+    released = set(Record.objects.filter(build=build, action="release").values_list("test_case_id", "actor_id"))
+    able = {
+        check.pk: [
+            uid
+            for uid in testers
+            if (check.pk, uid) not in released
+            and available(profiles.get(uid))
+            and qualified(profiles.get(uid), [check])
+        ]
+        for check in checks
+    }
+    stale = [check for check in checks if check.requested_tester_id not in able[check.pk]]
+    load = _load(review.project_id)
+    for check in stale:
+        load[check.requested_tester_id] -= 1
+    # Fewest candidates first, so flexible checks do not use up the only tester with a rare device.
+    for check in sorted(stale, key=lambda row: len(able[row.pk])):
+        uid = min(able[check.pk], key=lambda item: (load[item], str(item)), default=None)
+        load[uid] += 1
+        if uid != check.requested_tester_id:
+            check.requested_tester_id = uid
+            check.save(update_fields=["requested_tester"])
+
+
+def _platforms(counts):
+    return ", ".join(f"{name} ×{count}" for name, count in sorted(counts.items())) or "none"
+
+
+def publish(review, build, testers, profiles, author_id):
+    """Post to the project feed only when coverage, failures or a quarter of progress changes. No names or join."""
+    checks = list(build.checks.filter(revised_at=None))
+    if not checks:
+        return
+    ready = {uid for uid in testers if available(profiles.get(uid))}
+    covered, unsupported = Counter(), Counter()
+    for check in checks:
+        platform = check.spec["platform"]
+        if check.status == Check.Status.CLAIMED or (check.status in OPEN and check.requested_tester_id in ready):
+            covered[platform] += 1
+        elif check.status in OPEN and not any(qualified(profiles.get(uid), [check]) for uid in ready):
+            unsupported[platform] += 1
+    status = Counter(check.status for check in checks)
+    passed, excepted = status[Check.Status.PASSED], status[Check.Status.EXCEPTION]
+    failed, blocked = status[Check.Status.FAILED], status[Check.Status.BLOCKED]
+    material = [
+        len(checks),
+        sorted(covered.items()),
+        sorted(unsupported.items()),
+        bool(status[Check.Status.CLAIMED]),
+        failed,
+        blocked,
+        4 * (passed + excepted) // len(checks),
+    ]
+    key = f"qa:{build.pk}:update:{digest(material)[:32]}"
+    receipts = Notice.objects.filter(build=build, key__contains=":update:")
+    if receipts.filter(key=key).exists():
+        return
+    # Only the latest summary is remembered, so a state that returns is reported again.
+    receipts.delete()
+    Notice.objects.create(key=key, build=build)
+    lines = [
+        f"{review.project.identifier}-{review.issue.sequence_id} · {clean(feature(review.issue))} · "
+        f"QA on {clean(build.evidence['server'])}",
+        f"{passed}/{len(checks)} passed · {excepted} excepted · {status[Check.Status.CLAIMED]} in progress · "
+        f"{failed} failed · {blocked} blocked.",
+        f"Requested or testing: {_platforms(covered)}.",
+    ]
+    if unsupported:
+        lines.append(f"No available tester: {_platforms(unsupported)}.")
+    Update.objects.create(
+        project=review.project, author_id=author_id, item=review.issue, kind="qa", text="\n".join(lines)
+    )
+    signal(review)

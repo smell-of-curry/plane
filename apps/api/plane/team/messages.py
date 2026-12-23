@@ -18,6 +18,7 @@ from rest_framework.response import Response
 from rest_framework.throttling import UserRateThrottle
 
 from plane.db.models import Issue, IssueActivity, Project
+from plane.db.models.project import ROLE
 from plane.settings.storage import S3Storage
 from .access import TeamView, audience, item, project_ids, refresh, uid, visible_rooms
 from .models import Alert, Audit, File, Job, Message, Participant, Request
@@ -243,6 +244,11 @@ class MessagesView(TeamView):
             "room": one(room, user),
             "messages": [message_data(m, slug, allowed) for m in messages],
             "more": len(rows) + len(following) > 50,
+            # Clients keep earlier pages without refetching them, so name recent removals to redact there.
+            # Bound the incremental list. Reloading always uses the current message state.
+            "removed": list(
+                room.messages.filter(deleted=True).order_by("-edited_at").values_list("id", flat=True)[:200]
+            ),
         }
         if room.kind == "issue":
             linked = Message.objects.filter(
@@ -366,11 +372,14 @@ class MessageView(TeamView):
                 invalid("Choose an item from this project.")
             message.item = linked
         elif "text" in data or data.get("delete") is True:
-            if message.author_id != user:
+            deleting = data.get("delete") is True
+            # Room access was checked above, so an administrator cannot reach conversations they are not in.
+            moderator = self.membership.role == ROLE.ADMIN.value and not request.user.is_bot
+            if message.author_id != user and not (deleting and moderator):
                 raise PermissionDenied()
             if Request.objects.filter(message=message, resolved_at=None).exists():
                 invalid("Resolve the request before editing or deleting it.")
-            message.deleted = data.get("delete") is True
+            message.deleted = deleting
             message.text = "" if message.deleted else string(data, "text", 16000, True)
             message.edited_at = now()
             if message.deleted:
@@ -379,12 +388,9 @@ class MessageView(TeamView):
         else:
             invalid("Choose a message action.")
         message.save()
-        Audit.objects.create(
-            workspace_id=ws,
-            actor_id=user,
-            target=message.pk,
-            action="message",
-            detail={"fields": sorted(set(data) & {"delete", "text", "reaction", "resolve", "title", "issue_id"})},
-        )
+        detail = {"fields": sorted(set(data) & {"delete", "text", "reaction", "resolve", "title", "issue_id"})}
+        if message.deleted and message.author_id != user:
+            detail["author"] = str(message.author_id) if message.author_id else None
+        Audit.objects.create(workspace_id=ws, actor_id=user, target=message.pk, action="message", detail=detail)
         refresh(ws, audience(room))
         return Response(message_data(message, slug, allowed))

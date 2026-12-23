@@ -11,6 +11,7 @@ import { Avatar } from "@makeplane/propel/components/avatar";
 import { Button } from "@makeplane/propel/components/button";
 import { ChevronDownOutline } from "@makeplane/propel/icons";
 import { calculateTimeAgo, getFileURL } from "@plane/utils";
+import { TeamWorkBoard } from "../team/work-board";
 import { teamNavService, teamErrorDetail } from "./api";
 import { TEAM_REFRESH_EVENT, peopleHref, personName, projectName, teamFeedKey } from "./helpers";
 import { useTeamIndex } from "./use-team-index";
@@ -128,6 +129,8 @@ export function TeamHomeActivity({ workspaceSlug }: Props) {
           {formError && <p className="mt-2 text-body-xs-regular text-danger-primary">{formError}</p>}
         </div>
       )}
+
+      {index && <TeamWorkBoard slug={workspaceSlug} index={index} />}
 
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

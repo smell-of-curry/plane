@@ -15,11 +15,12 @@ from plane.teamflow.access import active_members
 
 from .access import feature, module_links, roster, scoped_reviews, unavailable
 from .connectors import Unavailable, beta_review, clean, project_settings
+from .coverage import OPEN, publish, request_testers
+from .coverage import available as _available
+from .coverage import qualified as _qualified
 from .models import Build, Check, Notice
 from .outcomes import release_stale_claims
 from .service import still_current
-
-OPEN = (Check.Status.RETEST, Check.Status.UNTESTED)
 
 
 def working_minutes(start, stop):
@@ -43,19 +44,10 @@ def _local(user, profile, now):
         return now
 
 
-def _available(profile):
-    return not profile or profile.availability.casefold().strip() not in {
-        "away",
-        "offline",
-        "vacation",
-        "unavailable",
-        "out of office",
-    }
-
-
-def _qualified(profile, checks):
-    devices = {str(item).casefold() for item in ((profile and profile.devices) or [])}
-    return any(c.spec["platform"] == "Any" or c.spec["platform"].casefold() in devices for c in checks)
+def _for_tester(checks, uid, ready):
+    """Open checks this tester should act on: their own requests, else ones no available tester was asked for."""
+    mine = [c for c in checks if c.requested_tester_id == uid]
+    return mine or [c for c in checks if c.requested_tester_id not in ready]
 
 
 def _notifications_enabled(review, build, config):
@@ -175,7 +167,12 @@ def _invite(review, build, rows, testers, qa, profiles):
     available = [row for row in rows if row.status in OPEN]
     if not available or not testers:
         return set()
-    old = review.builds.exclude(pk=build.pk).filter(verified_at__lt=build.verified_at).first()
+    # Compare with the last build testers were told about. A build nobody heard of must not hide new scope.
+    old = (
+        review.builds.exclude(pk=build.pk)
+        .filter(verified_at__lt=build.verified_at, notice__key__contains=":initial:")
+        .first()
+    )
     prior = list(old.checks.filter(revised_at=None)) if old else []
     previous = {row.signature for row in prior}
     platforms = {row.spec["platform"] for row in prior}
@@ -184,6 +181,11 @@ def _invite(review, build, rows, testers, qa, profiles):
         not old or any(c.spec["platform"] not in platforms for c in added) or len(added) * 3 >= max(len(prior), 1)
     )
     retests = _retests(available, testers, profiles)
+    requests = {}
+    for row in available:
+        if row.status == Check.Status.UNTESTED and row.requested_tester_id in testers:
+            requests.setdefault(row.requested_tester_id, []).append(row)
+    invited = set(retests)
     if new_scope:
         text = staff_copy(review, build, available)
         _once(build, "initial", text)
@@ -192,14 +194,33 @@ def _invite(review, build, rows, testers, qa, profiles):
             key.rsplit(":", 1)[-1]
             for key in Notice.objects.filter(build=build, key__contains=":retest:").values_list("key", flat=True)
         }
-        for recipient in set(testers).union(qa).difference(retests):
+        # The group post is silent. Ping the people asked; the whole roster only when nobody could be asked.
+        busy = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
+        audience = set(requests)
+        if not audience and not busy:
+            audience = set(testers).union(qa)
+        audience -= busy.union(retests)
+        for recipient in audience:
             if str(recipient) not in prior_retests:
-                _once(build, "initial", text, recipient)
+                asked = requests.get(recipient)
+                _once(build, "initial", _request_copy(review, build, asked) if asked else text, recipient)
+        invited |= audience
     for recipient, devices in retests.items():
         title = feature(review.issue)
         text = f"{title} is ready for your {', '.join(sorted(devices))} retest on {build.evidence['server']}."
+        if asked := requests.get(recipient):
+            text += f" Untested checks also requested from you: {len(asked)}."
         _once(build, "retest", text, recipient)
-    return set(testers) if new_scope else set(retests)
+    return invited
+
+
+def _request_copy(review, build, rows):
+    label = f"{review.project.identifier}-{review.issue.sequence_id}"
+    platforms = ", ".join(sorted({c.spec["platform"] for c in rows}))
+    return (
+        f"{label} · {clean(feature(review.issue))}\nChecks requested from you: {len(rows)} ({platforms}) on "
+        f"{build.evidence['server']}. Join: {build.evidence['join']}.\nOpen Review → QA and claim one."
+    )
 
 
 def _invitation_times(build, testers, invited):
@@ -217,28 +238,51 @@ def _invitation_times(build, testers, invited):
     return starts
 
 
+def _follow_up(build, purpose, uid, text, local):
+    """Follow up once per working day, starting at least one working shift after the last notice."""
+    last = (
+        Notice.objects.filter(build=build, key__startswith=f"qa:{build.pk}:{purpose}", key__endswith=f":{uid}")
+        .order_by("-created_at")
+        .first()
+    )
+    if last:
+        previous = last.created_at.astimezone(local.tzinfo)
+        if previous.date() >= local.date() or working_minutes(previous, local) < 480:
+            return
+        purpose = f"{purpose}-{local.date().isoformat()}"
+    _once(build, purpose, text, uid)
+
+
 def _remind(review, build, rows, active, testers, profiles, delay, starts):
     current = timezone.now()
     assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
     open_checks = [row for row in rows if row.status in OPEN]
     milestone = review.issue.target_date
     name = feature(review.issue)
+    ready = {uid for uid in testers if _available(profiles.get(uid))}
     for uid, person in testers.items():
         profile = profiles.get(uid)
         local = _local(person, profile, current)
         if not _available(profile) or local.weekday() >= 5 or not 9 <= local.hour < 17:
             continue
         since = starts.get(str(uid))
+        todo = _for_tester(open_checks, uid, ready)
         deadline = milestone and local.date() >= milestone - timedelta(days=1)
         if uid in assigned and deadline:
             _once(build, "due", f"Your checks for {name} are due {milestone}. Record the results or release them.", uid)
         elif (
             uid not in assigned
             and since
-            and _qualified(profile, open_checks)
+            and _qualified(profile, todo)
             and working_minutes(since.astimezone(local.tzinfo), local) >= delay
         ):
-            _once(build, "unclaimed", f"{name} still needs a tester on your platform. Claim a check in Review.", uid)
+            asked = sum(c.requested_tester_id == uid for c in todo)
+            text = (
+                f"Checks requested from you on {name} and still unclaimed: {asked}. Open Review → QA and claim one."
+                if asked
+                else f"{name} still needs a tester on your platform. Claim a check in Review."
+            )
+            _follow_up(build, "unclaimed", uid, text, local)
     if not milestone or not rows:
         return
     for role in ("manager", None):
@@ -291,6 +335,8 @@ def still_needed(alert):
     if build.questions:
         return False
     remaining = build.checks.filter(revised_at=None).exclude(status__in=[Check.Status.PASSED, Check.Status.EXCEPTION])
+    if purpose.startswith("unclaimed-"):
+        purpose = "unclaimed"
     if purpose in {"due", "coverage", "unclaimed"} and not _delay(config):
         return False
     profile = Profile.objects.filter(workspace_id=review.workspace_id, user_id=uid).first()
@@ -308,12 +354,13 @@ def still_needed(alert):
     if purpose == "due":
         return claimed and bool(milestone and today >= milestone - timedelta(days=1))
     available = list(remaining.filter(status__in=OPEN))
+    profiles = {p.user_id: p for p in Profile.objects.filter(workspace_id=review.workspace_id, user_id__in=active)}
     if purpose == "retest":
-        profiles = {p.user_id: p for p in Profile.objects.filter(workspace_id=review.workspace_id, user_id__in=active)}
         return uid in _retests(available, testers, profiles)
+    todo = _for_tester(available, uid, {item for item in testers if _available(profiles.get(item))})
     if purpose == "unclaimed":
-        return not claimed and _qualified(profile, available)
-    return purpose == "initial" and not claimed and bool(available)
+        return not claimed and _qualified(profile, todo)
+    return purpose == "initial" and not claimed and bool(todo)
 
 
 @transaction.atomic
@@ -343,6 +390,8 @@ def coordinate(build_id):
             for uid in _lead_ids(review, None, active):
                 _once(build, "questions", f"{feature(review.issue)} has a QA question. Review the checklist.", uid)
         return
+    request_testers(review, build, testers, profiles)
+    publish(review, build, testers, profiles, next(iter(qa)))
     remaining = list(
         build.checks.filter(revised_at=None).exclude(status__in=[Check.Status.PASSED, Check.Status.EXCEPTION])
     )

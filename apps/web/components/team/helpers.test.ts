@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canCreateWorkItem,
+  canDeleteMessage,
   containsRoomLink,
   defaultShareProjectId,
   discussionLinkPath,
@@ -29,6 +30,7 @@ import {
   peoplePath,
   preferencesAreValid,
   presenceLabel,
+  redactRemoved,
   replyCountLabel,
   resolveAttemptKey,
   reviewedShareSummary,
@@ -181,6 +183,22 @@ describe("messages", () => {
     expect(topLevelMessages(messages, { search: true })).toEqual(messages);
     expect(topLevelMessages(messages, { focus: 2 }).map((m) => m.id)).toEqual([1, 2, 3]);
     expect(topLevelMessages([message(71, 1)]).map((m) => m.id)).toEqual([71]);
+  });
+
+  it("redacts removed messages on pages that were loaded earlier", () => {
+    const file = { id: "f1", name: "a.png", url: "/f1", type: "image/png", size: 1 };
+    const messages = [{ ...message(1), files: [file], mentions: ["me"], reactions: { "👍": ["me"] } }, message(2, 1)];
+    const [removed, kept] = redactRemoved(messages, [1, 99]);
+    expect(removed).toMatchObject({ id: 1, deleted: true, text: "", files: [], mentions: [], reactions: {} });
+    expect(kept).toBe(messages[1]);
+    expect(redactRemoved(messages)).toBe(messages);
+  });
+
+  it("offers deletion to the author and workspace admins only", () => {
+    expect(canDeleteMessage(message(1), { me: "u1", admin: false })).toBe(true);
+    expect(canDeleteMessage(message(1), { me: "u2", admin: false })).toBe(false);
+    expect(canDeleteMessage(message(1), { me: "u2", admin: true })).toBe(true);
+    expect(canDeleteMessage({ ...message(1), deleted: true }, { me: "u1", admin: true })).toBe(false);
   });
 
   it("returns the latest visible id for read receipts", () => {
