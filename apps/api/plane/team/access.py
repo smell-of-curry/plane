@@ -140,6 +140,8 @@ def refresh(workspace_id, user_ids):
 
 
 class TeamView(BaseAPIView):
+    minimum_workspace_role = ROLE.MEMBER.value
+
     def initial(self, request, *args, **kwargs):
         super().initial(request, *args, **kwargs)
         self.membership = (
@@ -150,7 +152,7 @@ class TeamView(BaseAPIView):
                 member=request.user,
                 member__is_active=True,
                 is_active=True,
-                role__gte=ROLE.MEMBER.value,
+                role__gte=self.minimum_workspace_role,
             )
             .first()
         )
