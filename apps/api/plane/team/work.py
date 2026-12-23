@@ -242,6 +242,8 @@ def _qa_rows(workspace_id, scopes, opened, current):
                     "updated_at": stamp,
                     "status": status,
                     "wait": wait,
+                    # The Review question is already visible on this shared project item.
+                    "prompt": build.questions[:SUMMARY_LIMIT] if wait == "qa_answer" else "",
                 }
             )
         rows[user_id].sort(key=lambda row: (PRIORITY[row["status"]], row["identifier"]))
@@ -396,6 +398,17 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset()):
         _add(tasks, scopes, user, project, issue, _job_status(status, due, current))
     qa = _qa_rows(workspace_id, scopes, opened, current)
     requests = _open_requests(workspace_id, scopes, opened)
+    # Project-facing handoff notes are explicit, unlike private request messages.
+    pending = {(req["author"], req["issue_id"]): req["created_at"] for req in requests}
+    if pending:
+        notes = Update.objects.filter(
+            project_id__in=project_ids, item_id__in=[i for _, i in pending if i],
+            project_id=F("item__project_id"), kind="handoff", author_id__in=scopes,
+        ).order_by("-created_at").values_list("author_id", "item_id", "created_at", "text")
+        for author, issue, at, text in notes:
+            key = (author, issue)
+            if key in pending and at >= pending[key]:
+                summaries.setdefault(key, text[:SUMMARY_LIMIT])
     questions = _question_rows(requests)
     if activity is not None:
         activity.update(qa=qa, questions=questions, requests=requests, summaries=summaries)
@@ -583,12 +596,14 @@ def _wait(key, kind, on, since, **details):
 
 
 def _request_waits(scopes, activity):
-    reviews = {(user, row["issue_id"]) for user, rows in activity["qa"].items() for row in rows}
+    reviews = {(user, row["issue_id"]): row["prompt"] for user, rows in activity["qa"].items() for row in rows}
     seen = set()
     for row in activity["requests"]:
         user, issue, recipient = row["author"], row["issue_id"], row["recipient_id"]
         public = row["room_kind"] in PUBLIC_ROOMS
-        text = row["question"] if public else activity["summaries"].get((user, issue), "")
+        text = row["question"] if public else (
+            reviews.get((user, issue)) or activity["summaries"].get((user, issue), "")
+        )
         summary = " ".join((text or "").split())[:SUMMARY_LIMIT]
         repeat = (user, issue, recipient, row["kind"], summary)
         if repeat in seen:
@@ -624,7 +639,7 @@ def _qa_waits(activity, checks):
             if not kind or (kind == "qa_answer" and (user, issue) in asked):
                 continue
             on = testers.get(issue, []) if kind == "qa_checks" else []
-            yield user, _wait(f"{kind}:{issue}", kind, on, row["updated_at"], issue_id=issue, qa=True)
+            yield user, _wait(f"{kind}:{issue}", kind, on, row["updated_at"], issue_id=issue, qa=True, summary=row["prompt"])
 
 
 def _blocker_waits(work, blockers):

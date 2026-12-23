@@ -584,3 +584,25 @@ def test_create_draft_never_targets_main(env, forge, module_id):
             assert call["body"].get("branch") != "main"
             assert call["body"].get("new_branch_name") != "main"
             assert call["body"].get("base") != f"team/module-{module_id}"
+
+
+def test_anchor_edits_large_file_and_retries_once(env, forge, module_id):
+    original = "# unchanged\n" * 3040 + "print('ok')\n"
+    forge.files[("main", "src/app.py")] = (original, BLOB)
+    action = _draft(module_id, files=[{
+        "path": "src/app.py", "sha": BLOB, "edits": [{"before": "print('ok')", "after": "print('new')"}]
+    }])
+    result = create_draft(env, module_id, action, allow)
+    assert forge.branch_files["src/app.py"][0] == original.replace("'ok'", "'new'")
+    assert create_draft(env, module_id, action, allow) == result
+    assert len(forge.pulls) == 1
+
+
+@pytest.mark.parametrize("text,sha", [("missing", BLOB), ("repeat", BLOB), ("ok", HEAD), ("ok", None)])
+def test_anchor_rejects_missing_ambiguous_or_unverified_source(env, forge, module_id, text, sha):
+    forge.files[("main", "src/app.py")] = ("repeat repeat ok", BLOB)
+    with pytest.raises(RepositoryError):
+        create_draft(env, module_id, _draft(module_id, files=[{
+            "path": "src/app.py", "sha": sha, "edits": [{"before": text, "after": "new"}],
+        }]), allow)
+    assert not forge.branch

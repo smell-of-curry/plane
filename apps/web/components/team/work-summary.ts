@@ -114,7 +114,7 @@ export const isOverdue = (target: string | null | undefined, today: string) => B
 
 export type BoardWait = { person: TeamPerson; wait: TeamWait };
 
-/** Waits on the viewer first, then the oldest. The viewer leads the busy list. Others keep directory order. */
+/** Waits on the viewer first, then the oldest. The viewer leads the busy list. Agents and requested QA work follow. */
 export function boardRows(index: WorkIndex) {
   const waits: BoardWait[] = index.people.flatMap((person) =>
     (person.waiting ?? []).map((wait) => ({ person, wait }))
@@ -122,7 +122,9 @@ export function boardRows(index: WorkIndex) {
   const mine = (row: BoardWait) => Number(row.wait.on.includes(index.me));
   waits.sort((a, b) => mine(b) - mine(a) || Date.parse(a.wait.since) - Date.parse(b.wait.since));
   const busy = index.people.filter((person) => person.work?.length || person.checks?.length);
-  busy.sort((a, b) => Number(b.id === index.me) - Number(a.id === index.me));
+  const rank = (person: TeamPerson) =>
+    person.id === index.me ? 0 : person.automated ? 1 : person.checks?.length ? 2 : 3;
+  busy.sort((a, b) => rank(a) - rank(b));
   const active = new Set(busy.map((person) => person.id));
   return { waits, busy, idle: index.people.filter((person) => !active.has(person.id)) };
 }

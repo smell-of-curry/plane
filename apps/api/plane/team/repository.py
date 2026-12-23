@@ -113,7 +113,7 @@ def create_draft(project_id, module_id, action, authorize):
     config, repo_key, repo = _scope(project_id, action, write=True)
     module = _uuid(module_id, "module")
     branch_module = _branch_module_id(config, module)
-    base, title, summary, files = _draft_action(action, config, repo_key)
+    base, title, summary, files = _draft_action(action, config, repo_key, authorize)
     with httpx.Client(**_client()) as client:
         read = _read_token()
         write = _write_token()
@@ -541,7 +541,34 @@ def _read_pr(client, config, repo_key, repo, action, authorize, token):
     }
 
 
-def _draft_action(action, config, repo_key):
+def _edit_file(project_config, repo_key, base, path, sha, edits, authorize):
+    """Apply small, unambiguous substitutions to the exact file the worker read."""
+    if not isinstance(sha, str) or not SHA.fullmatch(sha) or not isinstance(edits, list) or not 1 <= len(edits) <= 8:
+        raise RepositoryError("Supply a verified blob SHA and one to eight edits.")
+    with httpx.Client(**_client()) as client:
+        source = _current_file(
+            client, project_config, project_config["repositories"][repo_key], path, base, authorize, _read_token()
+        )
+    if not source or source["sha"] != sha:
+        raise RepositoryError("The draft file revision is stale.")
+    text = source["content"]
+    if len(text) > MAX_SOURCE or _secretish(text):
+        raise RepositoryError("That path is unavailable.")
+    budget = MAX_FILE
+    for edit in edits:
+        if not isinstance(edit, dict) or not isinstance(edit.get("before"), str) or not isinstance(edit.get("after"), str):
+            raise RepositoryError("Each edit needs before and after text.")
+        before, after = edit["before"], edit["after"]
+        budget -= len(before.encode()) + len(after.encode())
+        if budget < 0 or not before or text.count(before) != 1 or before == after:
+            raise RepositoryError("Choose a smaller, unique matching block of text.")
+        text = text.replace(before, after, 1)
+    if not text.strip():
+        raise RepositoryError("Removing the file is not allowed.")
+    return text
+
+
+def _draft_action(action, config, repo_key, authorize):
     base = action.get("base")
     if not isinstance(base, str) or not SHA.fullmatch(base.lower()):
         raise RepositoryError("Use an exact full commit SHA.")
@@ -561,7 +588,7 @@ def _draft_action(action, config, repo_key):
     total = 0
     seen = set()
     for item in files:
-        if not isinstance(item, dict) or "content" not in item:
+        if not isinstance(item, dict) or ("content" in item) == ("edits" in item):
             raise RepositoryError("Each draft file needs a path and content.")
         if item.get("delete") or item.get("operation") == "delete":
             raise RepositoryError("Deleting files is not allowed.")
@@ -570,10 +597,12 @@ def _draft_action(action, config, repo_key):
         sha = item.get("sha")
         if path is None or not _allowed(path, prefixes) or path in seen:
             raise RepositoryError("That path is outside the project repository scope.")
+        if "edits" in item:
+            content = _edit_file(config, repo_key, base, path, sha, item["edits"], authorize)
         if not isinstance(content, str) or "\x00" in content:
             raise RepositoryError("Draft files must be text.")
         encoded = content.encode("utf-8")
-        if len(encoded) > MAX_FILE:
+        if len(encoded) > (MAX_SOURCE + MAX_FILE if "edits" in item else MAX_FILE):
             raise RepositoryError("A draft file exceeds the size limit.")
         if _secretish(content):
             raise RepositoryError("That path is unavailable.")
