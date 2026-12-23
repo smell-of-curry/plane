@@ -950,3 +950,16 @@ def test_reconcile_selects_due_active_jobs_only(env, monkeypatch):
     assert str(due.id) in seen
     assert str(later.id) not in seen
     assert str(done.id) not in seen
+
+
+
+def test_large_reads_keep_small_supporting_files_and_revision_receipts(env):
+    state = {}
+    for path, size in (("small", 5500), ("large", 34000), ("target", 38000), ("target", 38000)):
+        runtime.observe(state, {"kind": "file", "repo": "beh", "ref": BASE, "path": path, "sha": BASE,
+                                "source": "x" * size, "truncated": False})
+    job, _ = _work_job(env, env["engineer"], _work_context(env, [env["human"]]), result=state)
+    data = runtime.work_context(job)
+    assert [row["path"] for row in data["observations"]] == ["small", "target"]
+    assert [row["path"] for row in data["recent_reads"]] == ["small", "large", "target"]
+    assert all("source" not in row and row["ref"] == BASE for row in data["recent_reads"])

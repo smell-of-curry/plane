@@ -29,7 +29,7 @@ import httpx
 
 from plane.teamqa.connectors import SHA, SLUG, Unavailable, origin
 
-BRANCH = re.compile(r"team/module-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+BRANCH = re.compile(r"(?:feature|team)/module-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 REF = re.compile(r"[A-Za-z0-9._/-]{1,200}")
 AUTOMATED = "team: automated draft for module "
 MAX_BODY = 1024 * 1024
@@ -133,7 +133,7 @@ def create_draft(project_id, module_id, action, authorize):
                 raise RepositoryError("Remove internal references and links before publishing a public draft.")
             title = f"Review changes to {files[0]['path'].rsplit('/', 1)[-1]}"
             summary = "Check the changed files and CI results before marking this draft ready for review."
-        branch = f"team/module-{branch_module}"
+        branch = f"feature/module-{branch_module}"
         if not _safe_ref(default) or default == branch or BRANCH.fullmatch(default):
             raise RepositoryError("The repository default branch is unavailable.")
         _call(client, "GET", f"/api/v1/repos/{config['owner']}/{repo}/git/commits/{base}", read, authorize)
@@ -145,6 +145,15 @@ def create_draft(project_id, module_id, action, authorize):
             authorize,
             missing=True,
         )
+        if not existing:
+            # Continue an existing legacy draft on its original branch. Never fork it on replay.
+            legacy = f"team/module-{branch_module}"
+            existing = _call(
+                client, "GET", f"/api/v1/repos/{config['owner']}/{repo}/branches/{_quote_ref(legacy)}",
+                read, authorize, missing=True,
+            )
+            if existing:
+                branch = legacy
         if existing:
             _assert_ours(client, config, repo, branch, base, authorize, read)
         else:
