@@ -36,7 +36,7 @@ const control =
   "w-full min-w-0 rounded-md border border-strong bg-surface-1 px-3 py-2 text-body-sm-regular text-primary focus:border-accent-strong";
 const label = "flex min-w-0 flex-col gap-1 text-body-xs-medium text-secondary";
 
-export function TeamProfileEditor({ slug, person, people, wide = false, canManage = false }: Props) {
+export function TeamProfileEditor({ slug, person, people, wide = false, canManage = false, onSelfSaved }: Props) {
   // A live team refresh should not overwrite a draft or write stale, untouched fields back.
   const [draft, setDraft] = useState<Partial<TeamProfileFields>>({});
   const [saving, setSaving] = useState(false);
@@ -46,7 +46,7 @@ export function TeamProfileEditor({ slug, person, people, wide = false, canManag
     setSaving(true);
     try {
       const saved = await teamClient.updateProfile(slug, draft, canManage ? person.id : undefined);
-      if (props.onSelfSaved) await props.onSelfSaved(saved);
+      if (onSelfSaved) await onSelfSaved(saved);
       else await Promise.all([refreshTeamProfile(slug, person.id), refreshTeamIndex(slug)]);
       setDraft({});
       setToast({
@@ -91,7 +91,7 @@ export function TeamProfileEditor({ slug, person, people, wide = false, canManag
             )}
           </label>
         ))}
-        {!props.onSelfSaved && (
+        {!onSelfSaved && (
           <label className={label}>
             Backup
             <select
