@@ -138,6 +138,7 @@ class FakeForge:
                         "title": "WIP: review me",
                         "state": "open",
                         "draft": True,
+                        "merge_base": BASE,
                         "head": {"sha": HEAD, "ref": "topic"},
                         "base": {"ref": "main"},
                     },
@@ -615,3 +616,22 @@ def test_in_flight_legacy_draft_does_not_fork_on_retry(env, forge, module_id):
     result = create_draft(env, module_id, _draft(module_id), allow)
     assert result["branch"] == f"team/module-{module_id}"
     assert not any(c["method"] == "POST" and c["path"].endswith("/branches") for c in forge.calls)
+
+
+def test_review_recovers_counts_only_patch_at_pinned_revisions(env, forge):
+    forge.pr_files = [
+        {"filename": "src/app.py", "status": "changed", "additions": 1},
+        {"filename": "ops/private.py", "status": "changed"},
+    ]
+    forge.branch = "feature/sample"
+    forge.branch_sha = HEAD
+    forge.branch_files = {"src/app.py": ("print('verified')\n", BLOB2)}
+    result = read_repository(env, {"repo": "beh", "pr": 3}, allow)
+    assert len(result["files"]) == 1
+    assert "-print('ok')" in result["files"][0]["patch"]
+    assert "+print('verified')" in result["files"][0]["patch"]
+    assert not result["files"][0]["truncated"]
+    assert all("private.py" not in call["path"] for call in forge.calls)
+    forge.branch_files["src/app.py"] = ("password = hidden\n", BLOB2)
+    hidden = read_repository(env, {"repo": "beh", "pr": 3}, allow)["files"][0]
+    assert hidden["truncated"] and not hidden["patch"]

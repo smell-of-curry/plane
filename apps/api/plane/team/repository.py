@@ -19,6 +19,7 @@ Limitations:
 """
 
 import base64
+import difflib
 import json
 import os
 import re
@@ -503,6 +504,19 @@ def _read_path(client, config, repo_key, repo, action, authorize, token):
     }
 
 
+def _missing_patch(client, config, repo, path, base, head, authorize, token):
+    """Some Forgejo versions return only counts. Compare the exact same allowed path at both revisions."""
+    if not isinstance(base, str) or not SHA.fullmatch(base):
+        return ""
+    lines = []
+    for revision in (base, head):
+        file = _current_file(client, config, repo, path, revision, authorize, token)
+        if not file or len(file["content"]) > MAX_SOURCE or _secretish(file["content"]):
+            return ""
+        lines.append(file["content"].splitlines(keepends=True))
+    return "".join(difflib.unified_diff(*lines, fromfile="a/" + path, tofile="b/" + path))
+
+
 def _read_pr(client, config, repo_key, repo, action, authorize, token):
     number = action.get("pr")
     if not isinstance(number, int) or not 1 <= number <= 10**8:
@@ -522,11 +536,15 @@ def _read_pr(client, config, repo_key, repo, action, authorize, token):
         authorize,
     )
     rows = []
+    comparisons = 0
     for item in files if isinstance(files, list) else []:
         path = _clean_path((item or {}).get("filename") or "", allow_empty=False)
         if not path or not _allowed(path, prefixes):
             continue
         patch = item.get("patch") if isinstance(item.get("patch"), str) else ""
+        if not patch and item.get("status") in ("changed", "modified") and comparisons < 4:
+            comparisons += 1
+            patch = _missing_patch(client, config, repo, path, pull.get("merge_base"), head, authorize, token)
         if _secretish(patch) or "\x00" in patch:
             continue
         rows.append(
@@ -534,7 +552,7 @@ def _read_pr(client, config, repo_key, repo, action, authorize, token):
                 "path": path,
                 "sha": item.get("sha") if SHA.fullmatch(str(item.get("sha") or "")) else "",
                 "patch": _safe_text(patch, MAX_PATCH),
-                "truncated": len(patch) > MAX_PATCH,
+                "truncated": not patch or len(patch) > MAX_PATCH,
             }
         )
         if len(rows) >= MAX_PR_FILES:
