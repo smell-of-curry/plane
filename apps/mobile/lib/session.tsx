@@ -32,6 +32,7 @@ import { slug } from "./deployment";
 import { forgetDrafts } from "./drafts";
 import { foregroundChange, pushRoute } from "./logic";
 import { clearPreviews } from "./media-cache";
+import { createPushRegistration, serializeDevice } from "./push-registration";
 import { SignIn } from "./sign-in";
 import { demoTeam, demoFixture, setDemoMode } from "./demo";
 import { AppUpdate } from "./update-ui";
@@ -130,11 +131,13 @@ export function useAction<T = void>(
   return { busy: mutation.isPending, run };
 }
 
-async function unregisterPush() {
-  const token = await SecureStore.getItemAsync(PUSH_KEY);
-  if (!token) return;
-  await teamPost("device/", { token, remove: true });
-  await SecureStore.deleteItemAsync(PUSH_KEY);
+function unregisterPush() {
+  return serializeDevice(async () => {
+    const token = await SecureStore.getItemAsync(PUSH_KEY);
+    if (!token) return;
+    await teamPost("device/", { token, remove: true });
+    await SecureStore.deleteItemAsync(PUSH_KEY);
+  });
 }
 
 function LiveSession({ team, children, onLogout }: { team: Team; children: ReactNode; onLogout: () => Promise<void> }) {
@@ -144,6 +147,30 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
   const { isConnected, isInternetReachable } = useNetInfo();
   const offline = isConnected === false || isInternetReachable === false;
   const [pushStatus, setPushStatus] = useState("Not connected");
+  const push = useRef<ReturnType<typeof createPushRegistration> | null>(null);
+  useEffect(() => {
+    const registration = createPushRegistration({
+      sessionGeneration,
+      getPermissions: () => Notifications.getPermissionsAsync(),
+      requestPermissions: () => Notifications.requestPermissionsAsync(),
+      getNativeToken: () => Notifications.getDevicePushTokenAsync(),
+      getExpoPushToken: async (devicePushToken) => {
+        const projectId = Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
+        if (!projectId) throw Error("Unprovisioned");
+        return (await Notifications.getExpoPushTokenAsync({ projectId, devicePushToken })).data;
+      },
+      readStoredToken: () => SecureStore.getItemAsync(PUSH_KEY),
+      writeStoredToken: (token) => SecureStore.setItemAsync(PUSH_KEY, token),
+      clearStoredToken: () => SecureStore.deleteItemAsync(PUSH_KEY),
+      postDevice: (token, remove) => teamPost<void>("device/", remove ? { token, remove: true } : { token }),
+      onStatus: setPushStatus,
+    });
+    push.current = registration;
+    return () => {
+      registration.dispose();
+      push.current = null;
+    };
+  }, [team.me, team.preferences.push]);
   // Writes invalidate dependent data, including screens deeper in the stack.
   // A live signal only needs to fetch what the user can currently see.
   const refresh = useCallback(
@@ -232,43 +259,27 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
     };
   }, [active, offline, refreshTeam, sync]);
 
-  const register = useCallback(async (prompt: boolean) => {
-    const version = sessionGeneration();
-    try {
-      if (Platform.OS === "android" && !Constants.expoConfig?.extra?.plane?.androidPush) {
-        setPushStatus("In-app alerts while Plane is open. Background push needs a configured build.");
-        return;
+  const register = useCallback(
+    async (prompt: boolean) => {
+      const registration = push.current;
+      try {
+        if (Platform.OS === "android" && !Constants.expoConfig?.extra?.plane?.androidPush) {
+          setPushStatus("In-app alerts while Plane is open. Background push needs a configured build.");
+          return;
+        }
+        if (Platform.OS === "android")
+          await Notifications.setNotificationChannelAsync("team", {
+            name: "Team",
+            importance: Notifications.AndroidImportance.HIGH,
+            lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
+          });
+        if (registration === push.current) await registration?.register(prompt);
+      } catch {
+        setPushStatus("Push unavailable on this phone. Tap to retry.");
       }
-      if (Platform.OS === "android")
-        await Notifications.setNotificationChannelAsync("team", {
-          name: "Team",
-          importance: Notifications.AndroidImportance.HIGH,
-          lockscreenVisibility: Notifications.AndroidNotificationVisibility.PRIVATE,
-        });
-      const permissions = prompt
-        ? await Notifications.requestPermissionsAsync()
-        : await Notifications.getPermissionsAsync();
-      if (!permissions.granted) {
-        setPushStatus(
-          permissions.canAskAgain ? "Allow alerts on this phone" : "Allow notifications in device settings"
-        );
-        return;
-      }
-      const projectId = Constants.easConfig?.projectId || Constants.expoConfig?.extra?.eas?.projectId;
-      if (!projectId) throw Error("Unprovisioned");
-      const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-      if (version !== sessionGeneration()) return;
-      const previous = await SecureStore.getItemAsync(PUSH_KEY);
-      if (previous && previous !== token) await unregisterPush();
-      if (version !== sessionGeneration()) return;
-      await teamPost("device/", { token });
-      if (version !== sessionGeneration()) return;
-      await SecureStore.setItemAsync(PUSH_KEY, token);
-      setPushStatus("Connected to this phone");
-    } catch {
-      setPushStatus("Push unavailable on this phone. Tap to retry.");
-    }
-  }, []);
+    },
+    [team.me]
+  );
   useEffect(() => {
     if (!active || offline) return;
     if (!team.preferences.push) {
@@ -277,7 +288,9 @@ function LiveSession({ team, children, onLogout }: { team: Team; children: React
       return;
     }
     void register(false);
-    const watch = Notifications.addPushTokenListener(() => void register(false));
+    if (Platform.OS === "android" && !Constants.expoConfig?.extra?.plane?.androidPush) return;
+    const registration = push.current;
+    const watch = Notifications.addPushTokenListener((native) => void registration?.register(false, native));
     return () => watch.remove();
   }, [active, offline, register, team.preferences.push]);
   const unread = team.rooms.reduce((sum, r) => sum + (r.muted ? 0 : r.unread), 0);
