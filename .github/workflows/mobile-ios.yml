@@ -8,19 +8,9 @@ on:
       - .github/mobile-ios/**
       - .github/workflows/mobile-ios.yml
   workflow_dispatch:
-    inputs:
-      build_number:
-        description: "Release build number. Leave empty for regular checks."
-        type: string
-      identity:
-        description: Public deployment metadata (JSON)
-        type: string
-      recipient:
-        description: Public artifact encryption certificate (PEM)
-        type: string
 
 concurrency:
-  group: mobile-ios-${{ inputs.build_number || 'checks' }}-${{ github.head_ref || github.ref }}
+  group: mobile-ios-${{ github.head_ref || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -28,7 +18,6 @@ permissions:
 
 jobs:
   simulator:
-    if: ${{ !inputs.build_number }}
     name: iPhone navigation and messaging
     runs-on: macos-26
     timeout-minutes: 85
@@ -157,31 +146,3 @@ jobs:
             ${{ runner.temp }}/screen-captures/manifest.json
             ${{ runner.temp }}/summary.json
             ${{ runner.temp }}/requests.log
-
-  release:
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.build_number != '' }}
-    name: Unsigned native release
-    runs-on: macos-26
-    timeout-minutes: 65
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24.22.2
-      - name: Select Xcode
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer" >> "$GITHUB_ENV"
-      - name: Build and encrypt unsigned package
-        env:
-          PLANE_IDENTITY: ${{ inputs.identity }}
-          BUILD_NUMBER: ${{ inputs.build_number }}
-          RECIPIENT_CERT: ${{ inputs.recipient }}
-        run: bash .github/mobile-release/package.sh ios
-      - uses: actions/upload-artifact@v6
-        with:
-          name: native-ios-${{ inputs.build_number }}
-          path: ${{ runner.temp }}/output/unsigned.cms
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1

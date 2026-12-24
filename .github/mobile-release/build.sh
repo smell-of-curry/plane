@@ -16,7 +16,7 @@ case "$1" in
     [[ ${#workspaces[@]} = 1 && -d "${workspaces[0]}" ]]
     scheme=$(basename "${workspaces[0]}" .xcworkspace)
     echo 'export FORCE_BUNDLING=1' >> ios/.xcode.env.local
-    xcodebuild archive -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release \
+    xcodebuild archive -jobs 3 -workspace "${workspaces[0]}" -scheme "$scheme" -configuration Release \
       -destination 'generic/platform=iOS' -archivePath "$output/Plane.xcarchive" \
       CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
       2>&1 | awk '/error:|^\*\*|^PhaseScriptExecution .*Bundle/ {print substr($0,1,400); fflush()}'
@@ -30,7 +30,7 @@ case "$1" in
     cd android
     # React Native's generated release template uses the debug key by default.
     # Override only release signing after its buildTypes block has been evaluated.
-    echo 'android.buildTypes.release.signingConfig = null' >> app/build.gradle
+    printf "\nandroid.buildTypes.release.signingConfig = null\n" >> app/build.gradle
     bash gradlew --no-daemon --max-workers=3 :app:assembleRelease
     cd app/build/outputs/apk/release
     node -e 'const [apk] = require("./output-metadata.json").elements;
