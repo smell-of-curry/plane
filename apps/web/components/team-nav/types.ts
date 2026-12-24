@@ -70,6 +70,7 @@ export type TTeamRoom = {
 };
 
 export type TTeamRequest = {
+  read?: boolean;
   id: string;
   room_id: string;
   message_id: number;

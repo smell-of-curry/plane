@@ -691,3 +691,19 @@ def test_guest_can_edit_own_team_fields_without_access_to_other_people(team_env)
     membership.save(update_fields=["is_active"])
     assert client.get(url).status_code == 403
     assert client.post(url, edits, format="json").status_code == 403
+
+
+def test_repeated_stages_use_one_module_lookup(team_env):
+    from plane.db.models import Module, ModuleIssue
+    from plane.team.feed import feed_posts
+
+    project, actor = team_env["project"], team_env["me"]
+    module = Module.objects.create(project=project, name="Winter update")
+    stage = Issue.objects.create(project=project, name="Review", created_by=actor)
+    ModuleIssue.objects.create(project=project, module=module, issue=stage)
+    for index in range(12):
+        Update.objects.create(project=project, item=stage, author=actor, text=f"Activity {index}")
+    with CaptureQueriesContext(connection) as queries:
+        rows = feed_posts(project.workspace_id, actor.id)
+    assert sum(1 for q in queries if 'FROM "module_issues"' in q["sql"]) == 1
+    assert sum(1 for row in rows if row["item"] and row["item"]["name"] == "Winter update · Review") >= 12

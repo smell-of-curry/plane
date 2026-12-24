@@ -25,7 +25,7 @@ MILESTONES = {
 
 
 def _included(release):
-    return Build.objects.select_related("review__issue", "screenshot", "approved_by").filter(
+    return Build.objects.select_related("review__issue", "review__project", "screenshot", "approved_by").filter(
         release=release,
         review_id__in=scoped_reviews().values("issue_id"),
         review__project_id=F("release__project_id"),
@@ -46,6 +46,23 @@ def _asset(build):
     return image.asset_url
 
 
+def staff_digest(build, rows, title):
+    """Copy-paste staff checklist. Keep action, device and result; drop revision hashes."""
+    review = build.review
+    label = f"{review.project.identifier}-{review.issue.sequence_id}"
+    lines = [f"{label} · {clean(title, 100)}"]
+    join = clean((build.evidence or {}).get("join") or "")
+    if join:
+        lines.append(f"Join: {join}")
+    for row in rows:
+        step = row.spec
+        lines.append(
+            f"- [{row.status}] {step['platform']} · {clean(step.get('action'), 200)} "
+            f"→ {clean(step.get('expected'), 200)}"
+        )
+    return lines
+
+
 def release_data(release, can_release=False):
     if not release:
         return None
@@ -55,14 +72,7 @@ def release_data(release, can_release=False):
     for build in included:
         rows = list(build.checks.filter(revised_at=None))
         title = feature(build.review.issue)
-        report = build.evidence
-        staff.append(f"{title} · {report['server']} · BEH {report['beh'][:10]} · RES {report['res'][:10]}")
-        for row in rows:
-            step = row.spec
-            staff.append(
-                f"- [{row.status}] {step['platform']} · {step['players']}P · {step['setup']} "
-                f"{step['action']} → {step['expected']}"
-            )
+        staff.extend(staff_digest(build, rows, title))
         changes.append(
             {
                 "id": build.id,

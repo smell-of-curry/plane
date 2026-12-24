@@ -20,7 +20,15 @@ const idleReasons: Record<string, string> = {
   work_paused: "All current work is paused.",
 };
 
-export const idleReason = (person: TeamPerson) => (person.idle ? (idleReasons[person.idle] ?? "") : "");
+export const idleReason = (person: TeamPerson) => {
+  if (!person.idle || person.waiting?.length) return "";
+  if (["no_work", "not_started", "handed_off"].includes(person.idle)) {
+    if (person.agent_role === "manager") return "Checks active updates for missing decisions, owners and acceptance criteria.";
+    if (person.agent_role === "reviewer") return "Checks linked pull requests for new revisions. No review running.";
+    if (person.agent_role === "engineer") return "Looks for unassigned coding work with a brief and cleared blockers. No coding run active.";
+  }
+  return idleReasons[person.idle] ?? "";
+};
 
 const actions: Record<string, string> = {
   question: "Answer the question",
@@ -35,18 +43,22 @@ const actions: Record<string, string> = {
 };
 
 export const nextAction = (wait: TeamWait) =>
-  wait.target
+  wait.target && !wait.on.length
+    ? "Assign an owner to resolve this blocker"
+    : wait.target
     ? `Finish ${wait.target.identifier} · ${wait.target.name}`
     : (actions[wait.kind] ?? "Respond to the request");
 
 const unowned: Record<string, string> = {
-  blocker: "an unassigned item",
   qa_build: "a verified preview build",
   qa_answer: "a project lead",
   qa_blocked: "a project lead",
   qa_checks: "an available QA tester",
   qa_fix: "the engineer on this item",
 };
+
+const blockerLabel = (wait: TeamWait) =>
+  wait.target ? [wait.target.identifier, wait.target.name].filter(Boolean).join(" · ") : "";
 
 export const waitingOn = (wait: TeamWait, index: WorkIndex, owner: string) =>
   wait.on
@@ -56,16 +68,21 @@ export const waitingOn = (wait: TeamWait, index: WorkIndex, owner: string) =>
     })
     .filter(Boolean)
     .join(", ") ||
+  (wait.kind === "blocker" ? blockerLabel(wait) : "") ||
   (unowned[wait.kind] ?? "someone who can no longer open this project. Reassign the request");
 
-/** The viewer already receives the full text of requests sent to them. Nobody else gets private text. */
+/** The viewer already receives the full text of requests sent to them. Admins receive wait.summary from the API. */
 const ownRequest = (wait: TeamWait, index: WorkIndex) =>
   index.requests.find((request) => `request:${request.id}` === wait.id && request.recipient_id === index.me);
 
 export const waitText = (wait: TeamWait, index: WorkIndex) =>
-  ownRequest(wait, index)?.text ||
-  wait.summary ||
-  (wait.id.startsWith("request:") ? "The details stay in their private work conversation." : "");
+  ownRequest(wait, index)?.text || wait.summary || (wait.kind === "blocker" ? wait.target?.name || "" : "");
+
+/** Hide a work card when the same item is already shown as a wait. Distinct waits stay listed. */
+export const openTasks = (person: TeamPerson) => {
+  const held = new Set((person.waiting ?? []).map((wait) => wait.identifier).filter(Boolean));
+  return (person.work ?? []).filter((task) => !held.has(task.identifier));
+};
 
 export const waitHref = (slug: string, wait: TeamWait, index: WorkIndex) => {
   const source = ownRequest(wait, index) ?? wait;
@@ -114,6 +131,18 @@ export const isOverdue = (target: string | null | undefined, today: string) => B
 
 export type BoardWait = { person: TeamPerson; wait: TeamWait };
 
+/** Keep every distinct next action but show each person's work item only once. */
+export function groupWaits(rows: BoardWait[]) {
+  const groups = new Map<string, { person: TeamPerson; items: TeamWait[] }>();
+  for (const { person, wait } of rows) {
+    const key = `${person.id}:${wait.identifier || wait.id}`;
+    const group = groups.get(key);
+    if (group) group.items.push(wait);
+    else groups.set(key, { person, items: [wait] });
+  }
+  return [...groups.values()];
+}
+
 /** Waits on the viewer first, then the oldest. The viewer leads the busy list. Agents and requested QA work follow. */
 export function boardRows(index: WorkIndex) {
   const waits: BoardWait[] = index.people.flatMap((person) =>
@@ -121,10 +150,10 @@ export function boardRows(index: WorkIndex) {
   );
   const mine = (row: BoardWait) => Number(row.wait.on.includes(index.me));
   waits.sort((a, b) => mine(b) - mine(a) || Date.parse(a.wait.since) - Date.parse(b.wait.since));
-  const busy = index.people.filter((person) => person.work?.length || person.checks?.length);
+  const busy = index.people.filter((person) => openTasks(person).length || person.checks?.length);
   const rank = (person: TeamPerson) =>
     person.id === index.me ? 0 : person.automated ? 1 : person.checks?.length ? 2 : 3;
   busy.sort((a, b) => rank(a) - rank(b));
-  const active = new Set(busy.map((person) => person.id));
+  const active = new Set([...busy.map((person) => person.id), ...waits.map(({ person }) => person.id)]);
   return { waits, busy, idle: index.people.filter((person) => !active.has(person.id)) };
 }

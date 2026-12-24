@@ -39,7 +39,7 @@ def reopen_mismatches(build):
     """Under the review lock, reopen legacy passes once without rewriting the tester's evidence."""
     if build.approved_at or build.superseded_at:
         return False
-    last_pass = Record.objects.filter(build=build, test_case_id=OuterRef("pk"), action="passed")
+    last_pass = Record.objects.filter(build=build, test_case_id=OuterRef("pk"), action__in=["passed", "carried"])
     passed = build.checks.filter(revised_at=None, status=Check.Status.PASSED)
     results = passed.annotate(result=Subquery(last_pass.values("details")[:1])).values_list("pk", "spec", "result")
     missing = [pk for pk, spec, result in results if not covers_device(spec["platform"], result or {})]

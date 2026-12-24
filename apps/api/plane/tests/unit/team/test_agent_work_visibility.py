@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Current work, waits, QA assignments and idle reasons on the team index, without private text."""
+"""Current work, waits, QA assignments and idle reasons on the team index, without unrelated private chat."""
 
 from datetime import date
 from types import SimpleNamespace
@@ -35,6 +35,7 @@ from plane.teamqa.models import Build, Check, Review
 pytestmark = [pytest.mark.unit, pytest.mark.django_db]
 
 PRIVATE = "never-serialize-private-history"
+REQUEST = "Need the spawn table."
 
 
 def _person(workspace, name, *, bot=False):
@@ -94,18 +95,22 @@ def env(workspace, create_user, session_client, mock_celery, monkeypatch):
     )
 
 
-def _index(env):
+def _index(env, viewer=None):
+    if viewer is not None:
+        env.client.force_authenticate(user=viewer)
     response = env.client.get(f"/api/workspaces/{env.ws.slug}/team/index/")
+    if viewer is not None:
+        env.client.force_authenticate(user=env.admin)
     assert response.status_code == 200, response.content
     assert PRIVATE.encode() not in response.content
     return {person["id"]: person for person in response.json()["people"]}
 
 
-def _row(env, user):
-    return _index(env)[str(user.id)]
+def _row(env, user, viewer=None):
+    return _index(env, viewer)[str(user.id)]
 
 
-def _ask(env, author, recipient, issue, *, text=PRIVATE, kind="direct", purpose="work", project=None):
+def _ask(env, author, recipient, issue, *, text=REQUEST, kind="direct", purpose="work", project=None):
     room = Room.objects.create(
         workspace=env.ws,
         kind=kind,
@@ -118,11 +123,16 @@ def _ask(env, author, recipient, issue, *, text=PRIVATE, kind="direct", purpose=
     for user in (author, recipient):
         Participant.objects.create(room=room, user=user)
     message = Message.objects.create(room=room, author=author, text=text, item=issue)
+    # Later chat in a private work room must not enter the shared wait summary.
+    if kind == "direct" and purpose == "work":
+        Message.objects.create(room=room, author=author, text=PRIVATE, item=issue)
     return Request.objects.create(message=message, recipient=recipient, issue=issue, kind="question")
 
 
 def test_staff_and_agents_show_dated_work_only_from_shared_projects(env):
-    issue = _issue(env.project, "Shared", env.member, env.bot, start_date=date(2026, 1, 2), target_date=date(2026, 2, 3))
+    issue = _issue(
+        env.project, "Shared", env.member, env.bot, start_date=date(2026, 1, 2), target_date=date(2026, 2, 3)
+    )
     _issue(env.hidden, PRIVATE, env.member, env.bot)
     for user in (env.member, env.bot):
         row = _row(env, user)
@@ -139,7 +149,11 @@ def test_work_message_names_people_but_keeps_text_and_room_private(env):
     wait = _row(env, env.bot)["waiting"][0]
     assert wait["id"] == f"request:{request.id}" and wait["kind"] == "question"
     assert wait["on"] == [str(env.member.id)] and wait["identifier"] == _code(issue)
-    assert wait["summary"] == "" and wait["room_id"] is None and wait["message_id"] is None
+    assert wait["summary"] == REQUEST and wait["room_id"] is None and wait["message_id"] is None
+    peer = _person(env.ws, "Peer")
+    ProjectMember.objects.create(project=env.project, member=peer, role=15)
+    member_wait = _row(env, env.bot, peer)["waiting"][0]
+    assert member_wait["summary"] == "" and member_wait["room_id"] is None and member_wait["message_id"] is None
     module = Module.objects.create(workspace=env.ws, project=env.project, name="Feature", status="in-progress")
     ModuleIssue.objects.create(module=module, issue=issue, workspace=env.ws, project=env.project)
     FlowStep.objects.create(
@@ -152,7 +166,8 @@ def test_work_message_names_people_but_keeps_text_and_room_private(env):
         hold=PRIVATE,
         checkpoint=PRIVATE,
     )
-    assert _row(env, env.bot)["waiting"][0]["summary"] == "Needs the sprite size."
+    assert _row(env, env.bot)["waiting"][0]["summary"] == REQUEST
+    assert _row(env, env.bot, peer)["waiting"][0]["summary"] == "Needs the sprite size."
 
 
 @pytest.mark.parametrize("kind", ["project", "issue"])
@@ -265,7 +280,7 @@ def test_query_count_does_not_grow_with_people(env):
     def count():
         directory = people(env.ws.id, env.admin.id)
         with CaptureQueriesContext(connection) as queries:
-            add_directory_work(env.ws.id, directory)
+            add_directory_work(env.ws.id, directory, env.admin.id)
         return len(queries)
 
     def add(user):
@@ -290,6 +305,36 @@ def test_handoff_uses_only_shared_note_for_same_author_and_card(env):
     issue = _issue(env.project, "Assets", env.bot)
     _ask(env, env.bot, env.member, issue)
     Update.objects.create(project=env.project, author=env.member, item=issue, kind="handoff", text="Unrelated")
-    assert not _row(env, env.bot)["waiting"][0]["summary"]
+    peer = _person(env.ws, "Peer")
+    ProjectMember.objects.create(project=env.project, member=peer, role=15)
+    assert not _row(env, env.bot, peer)["waiting"][0]["summary"]
     Update.objects.create(project=env.project, author=env.bot, item=issue, kind="handoff", text="Confirm delivery")
-    assert _row(env, env.bot)["waiting"][0]["summary"] == "Confirm delivery"
+    assert _row(env, env.bot, peer)["waiting"][0]["summary"] == "Confirm delivery"
+    assert _row(env, env.bot)["waiting"][0]["summary"] == REQUEST
+
+
+def test_admin_without_project_access_does_not_see_private_request_text(env):
+    issue = _issue(env.hidden, "Hidden", env.bot)
+    _ask(env, env.bot, env.member, issue, project=env.hidden)
+    assert _row(env, env.bot)["waiting"] == []
+
+
+def test_distinct_private_waits_stay_separate(env):
+    issue = _issue(env.project, "Shared", env.bot)
+    first = _ask(env, env.bot, env.member, issue, text="Need the spawn table.")
+    second = _ask(env, env.bot, env.member, issue, text="Need the biome list.")
+    waits = _row(env, env.bot)["waiting"]
+    assert {wait["id"] for wait in waits} == {f"request:{first.id}", f"request:{second.id}"}
+    assert {wait["summary"] for wait in waits} == {"Need the spawn table.", "Need the biome list."}
+    assert _code(issue) in {task["identifier"] for task in _row(env, env.bot)["work"]}
+
+
+def test_unowned_blocker_keeps_the_linked_item(env):
+    blocked = _issue(env.project, "Blocked", env.bot)
+    blocker = _issue(env.project, "Blocker")
+    IssueRelation.objects.create(
+        workspace=env.ws, project=env.project, issue=blocked, related_issue=blocker, relation_type="blocked_by"
+    )
+    wait = _row(env, env.bot)["waiting"][0]
+    assert wait["kind"] == "blocker" and wait["on"] == []
+    assert wait["target"] == {"identifier": _code(blocker), "name": "Blocker"}

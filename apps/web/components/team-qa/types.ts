@@ -71,6 +71,7 @@ export type TestCase = {
   status: TestStatus;
   bug: { id: string; name: string } | null;
   records: Entry[];
+  previous_pass?: Entry;
 };
 
 type Run = {

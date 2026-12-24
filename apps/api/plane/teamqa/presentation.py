@@ -13,7 +13,7 @@ from .access import feature, permissions, review_step, scope, scoped_reviews, un
 from .connectors import digest, project_settings
 from .devices import covers_device
 from .lead_request import ASKED
-from .models import Build, Check, Release
+from .models import Build, Check, Record, Release
 from .notices import staff_copy
 from .release import release_data
 
@@ -132,10 +132,10 @@ def _check(review, check, records, *, active):
         # Preserve original timestamps, tester and evidence for older free-form
         # passes. Reflect the corrected coverage even before the next sync.
         for entry in history:
-            if entry["action"] == "passed" and not covers_device(check.spec["platform"], entry["details"]):
+            if entry["action"] in ("passed", "carried") and not covers_device(check.spec["platform"], entry["details"]):
                 entry["action"] = "partial"
         if status in (Check.Status.PASSED, Check.Status.UNTESTED):
-            decisions = {"passed", "partial", "retest", "blocked", "exception", "failed"}
+            decisions = {"passed", "carried", "partial", "retest", "blocked", "exception", "failed"}
             latest = next((row["action"] for row in history if row["action"] in decisions), None)
             if latest == "partial":
                 status = "partial"
@@ -173,6 +173,32 @@ def _build_data(review, build, can_release):
         collection = retired if row.revised_at else current
         active = not (row.revised_at or build.approved_at or build.superseded_at)
         collection.append(_check(review, row, groups.get(row.pk, []), active=active))
+    # A change of code or plan requires a lead decision. Surface previous evidence
+    # on the exact same instructions so a lead can waive an unaffected check.
+    if not build.superseded_at and not build.approved_at and pending:
+        waiting = {row.signature: row for row in pending if row.status == Check.Status.UNTESTED and row.previous_id}
+        earlier = {}
+        if waiting:
+            history = Record.objects.filter(
+                build__review=review, build__superseded_at__isnull=False,
+                test_case__signature__in=waiting,
+                action__in=["passed", "failed", "retest", "blocked", "partial", "exception", "late report"],
+            ).select_related("test_case", "actor", "asset__workspace").order_by(
+                "test_case__signature", "-at", "-id"
+            ).distinct("test_case__signature")
+            for record in history:
+                earlier.setdefault(record.test_case.signature, record)
+        prior = {
+            waiting[key].pk: _records(review, [record])[0] for key, record in earlier.items()
+            if record.action == "passed" and record.test_case.status == Check.Status.PASSED
+            and record.actor_id and record.test_case.spec == waiting[key].spec
+            and covers_device(waiting[key].spec["platform"], record.details)
+        }
+        for row in current:
+            if row["id"] in prior and row["status"] == "untested" and not any(
+                r["action"] in {"partial", "failed", "blocked", "retest"} for r in row["records"]
+            ):
+                row["previous_pass"] = prior[row["id"]]
     return {
         **build.evidence,
         "id": build.pk,

@@ -28,6 +28,7 @@ test("review demo fixtures are local synthetic data for each showcase path", () 
   assert.equal(demoFixture(team + "feed/").posts.length, 1);
   assert.equal(demoFixture(projectRoot + "states/").length, 3);
   assert.equal(demoFixture(projectRoot + "modules/")[0].name, "Mobile review");
+  assert.equal(demoFixture(team + "qa/needs-testing/")[0].id, issueId);
   assert.equal(demoFixture(team + "qa/")[0].pending, 1);
   assert.equal(demoFixture(team + "qa/")[0].id, issueId);
   assert.equal(demoFixture(team + "qa/")[0].name, "Welcome screen");

@@ -407,7 +407,7 @@ def test_failure_reopens_only_affected_work_and_preserves_history(qa):
     assert Build.objects.count() == 2
 
 
-def test_redeploy_reuses_checks_without_replaying_old_results_or_appending_paraphrases(qa):
+def test_redeploy_retains_verified_pass_without_fabricating_a_new_submission(qa):
     fields = add_check(qa)
     post(qa, "claim", fields)
     post(qa, "passed", {**fields, **DETAILS})
@@ -430,14 +430,19 @@ def test_redeploy_reuses_checks_without_replaying_old_results_or_appending_parap
             assert current.prepared_at and not current.approved_at
             assert current.evidence["run"] == {}
             assert current.checks.count() == 31
-            assert current.checks.filter(status=Check.Status.UNTESTED).count() == 30
+            assert current.checks.filter(status=Check.Status.UNTESTED).count() == 29
             assert current.checks.get(status=Check.Status.RETEST).bug_id == qa.code.pk
-            assert not current.records.exists()
+            assert not current.records.filter(action="passed").exists()
+            retained = current.records.get(action="carried")
+            assert retained.actor == qa.actor
+            assert retained.details["source_build"] == str(source.pk)
+            assert retained.details["source_at"] == source.records.get(action="passed").at.isoformat()
+            assert current.checks.get(status="passed").tester == qa.actor
         propose.assert_not_called()
     assert Build.objects.count() == 3
     assert source.checks.get(pk=fields["check_id"]).status == Check.Status.PASSED
     assert source.records.filter(action="passed").exists()
-    assert qa.client.get(qa.path).data["summary"] == {"untested": 30, "retest": 1}
+    assert qa.client.get(qa.path).data["summary"] == {"untested": 29, "retest": 1, "passed": 1}
 
 
 def test_pending_inherited_plan_recovers_without_dropping_an_open_lead_question(qa):
@@ -1081,3 +1086,29 @@ def test_configured_beta_review_can_be_claimed_and_rechecks_the_live_deployment(
         monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.id): config}))
         assert client.get(qa.path).data["build"]["available"] is False
         post(qa, "passed", {**fields, **DETAILS}, 409, client)
+
+
+def test_changed_build_surfaces_prior_matching_pass_without_giving_credit(qa):
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    post(qa, "passed", {**fields, **DETAILS})
+    source = Record.objects.get(action="passed")
+    qa.probe.side_effect = lambda *args: ({**deepcopy(CANDIDATE), "res": "c" * 40}, "")
+    current = refresh(qa.issue.pk)
+    result = qa.client.get(qa.path).data["build"]["checks"][0]
+    assert result["status"] == "untested"
+    assert str(result["previous_pass"]["id"]) == str(source.id)
+    assert not current.records.filter(action__in=["carried", "passed"]).exists()
+
+
+def test_proposals_cannot_duplicate_coverage_by_rewording_format_or_stage(qa):
+    add_check(qa)
+    qa.probe.side_effect = lambda *args: ({**deepcopy(CANDIDATE), "res": "d" * 40}, "")
+    current = refresh(qa.issue.pk)
+    checks = [{**SPEC, "action": "Join  from the hub", "target": "assets"}, {**SPEC, "platform": "Mobile"}]
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.prepare_review", return_value={"checks": checks}),
+    ):
+        prepare(current)
+    assert sorted(current.checks.values_list("spec__platform", flat=True)) == ["Mobile", "PC"]

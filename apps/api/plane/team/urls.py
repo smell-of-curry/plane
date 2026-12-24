@@ -17,6 +17,7 @@ urlpatterns = [
     path("agents/<uuid:user_id>/", rooms.AgentView.as_view()),
     path("agents/<uuid:user_id>/activity/", AgentActivityView.as_view()),
     path("alerts/<uuid:alert_id>/", rooms.AlertView.as_view()),
+    path("notifications/read/", rooms.NotificationsReadView.as_view()),
     path("feed/", feed.FeedView.as_view()),
     path("preferences/", feed.PreferencesView.as_view()),
     path("sidebar/", feed.SidebarView.as_view()),

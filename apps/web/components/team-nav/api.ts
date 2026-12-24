@@ -56,6 +56,14 @@ class TeamNavService extends APIService {
         throw error?.response?.data ?? error;
       });
   }
+
+  async markAllNotificationsRead(workspaceSlug: string): Promise<void> {
+    return this.post(`/api/workspaces/${workspaceSlug}/team/notifications/read/`, {})
+      .then(() => undefined)
+      .catch((error) => {
+        throw error?.response?.data ?? error;
+      });
+  }
 }
 
 export const teamNavService = new TeamNavService();

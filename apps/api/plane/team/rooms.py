@@ -200,6 +200,7 @@ def serialize_rooms(ws, user, rooms, profile=None):
                 or (room.kind == "direct" and any(str(u) in contact_pins for u in others if u != user)),
                 "muted": bool(mine and mine.muted),
                 "unread": counts.get(room.id, 0),
+                "read_position": mine.read if mine else 0,
                 "preview": (room.last_text or "")[:160],
                 "has_messages": room.last_text is not None,
                 "last_message_id": room.last_message_id,
@@ -249,8 +250,9 @@ class IndexView(TeamView):
             message__room__in=rooms, message__deleted=False, resolved_at=None, recipient_id=user
         ).select_related("message", "issue")
         directory = people(ws, user)
-        add_directory_work(ws, directory)
+        add_directory_work(ws, directory, user)
         visible = serialize_rooms(ws, user, rooms, profile)
+        positions = {room["id"]: room.pop("read_position") for room in visible}
         notices = (
             Alert.objects.filter(
                 workspace_id=ws,
@@ -278,7 +280,10 @@ class IndexView(TeamView):
                 "rooms": visible,
                 "preferences": preferences(profile),
                 "sidebar": sidebar(profile, directory, visible, user),
-                "requests": [request_data(row, allowed) for row in queries],
+                "requests": [
+                    {**request_data(row, allowed), "read": row.message_id <= positions.get(row.message.room_id, 0)}
+                    for row in queries
+                ],
                 "alerts": [
                     {
                         "id": notice.id,
@@ -382,6 +387,33 @@ class RoomView(TeamView):
         return Response(one(room, user))
 
 
+def mark_notifications_read(ws, user):
+    """Mark the current user's visible rooms and alerts read. Keep rows; skip other recipients."""
+    latest = Message.objects.filter(room=OuterRef("pk"), deleted=False).order_by("-id")
+    rooms = visible_rooms(ws, user).annotate(last_message_id=Subquery(latest.values("id")[:1]))
+    stamp = now()
+    positions = {room.pk: room.last_message_id for room in rooms if room.last_message_id}
+    # Reuse existing read cursors and never move a concurrent read backwards.
+    Participant.objects.bulk_create(
+        [Participant(room_id=pk, user_id=user) for pk in positions], ignore_conflicts=True, batch_size=250
+    )
+    rows = Participant.objects.select_for_update().filter(room_id__in=positions, user_id=user)
+    advanced = []
+    for row in rows:
+        if positions[row.room_id] > row.read:
+            row.read = positions[row.room_id]
+            advanced.append(row)
+    Participant.objects.bulk_update(advanced, ["read"], batch_size=250)
+    from .native import KEY_PREFIX, mark_seen
+
+    unread = Alert.objects.filter(workspace_id=ws, recipient_id=user, read_at=None, created_at__lte=stamp)
+    bridged = list(unread.filter(key__startswith=KEY_PREFIX))
+    unread.update(read_at=stamp)
+    for alert in bridged:
+        mark_seen(alert)
+    refresh(ws, [user])
+
+
 class AlertView(TeamView):
     def post(self, request, slug, alert_id):
         Alert.objects.filter(workspace=self.workspace, recipient=request.user, pk=alert_id, read_at=None).update(
@@ -391,6 +423,13 @@ class AlertView(TeamView):
 
         mark_seen(alert_id)
         refresh(self.workspace.id, [request.user.id])
+        return Response({"ok": True})
+
+
+class NotificationsReadView(TeamView):
+    @transaction.atomic
+    def post(self, request, slug):
+        mark_notifications_read(self.workspace.id, request.user.id)
         return Response({"ok": True})
 
 

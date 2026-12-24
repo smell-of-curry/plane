@@ -21,6 +21,7 @@ import { DescriptionVersionsRoot } from "@/components/core/description-versions"
 import { DescriptionInput } from "@/components/editor/rich-text/description-input";
 import { IssueTypeSwitcher } from "@/components/issues/issue-type-switcher";
 // hooks
+import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 import { useMember } from "@/hooks/store/use-member";
 import { useUser } from "@/hooks/store/user";
@@ -37,6 +38,7 @@ import { DescriptionOverflow } from "./description-overflow";
 import { IssueDetailMetaRow } from "./detail-meta-row";
 import { IssueActivity } from "./issue-activity";
 import { IssueParentDetail } from "./parent";
+import { isQaEnabledReview, qaReviewPropertyPlacement } from "./qa-review-layout";
 import { IssueReaction } from "./reactions";
 import type { TIssueOperations } from "./root";
 // services init
@@ -61,6 +63,7 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
   // hooks
   const { t } = useTranslation();
   const windowSize = useSize();
+  const { issueDetailSidebarCollapsed } = useAppTheme();
   const { data: currentUser } = useUser();
   const canUseTeam = useTeamIssueAccess(workspaceSlug, projectId);
   const { getUserDetails } = useMember();
@@ -84,8 +87,18 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
   if (!issue || !issue.project_id) return <></>;
 
   const isPeekModeActive = Boolean(peekIssue);
-  const reviewAbove =
-    !!currentUser && canUseTeam && !isArchived && !issue.archived_at && issue.name.trim().toLowerCase() === "review";
+  const reviewAbove = isQaEnabledReview({
+    name: issue.name,
+    canUseTeam,
+    hasUser: !!currentUser,
+    isArchived,
+    archivedAt: issue.archived_at,
+  });
+  const propertyPlacement = qaReviewPropertyPlacement({
+    qaReview: reviewAbove,
+    width: windowSize[0],
+    sidebarCollapsed: issueDetailSidebarCollapsed,
+  });
 
   // `description_html` only arrives with the work item details, so its absence means they are still
   // loading or failed to load. The editor reads `initialValue` once, so it mounts only once it's here.
@@ -145,15 +158,17 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
           />
         </div>
 
-        <IssueDetailMetaRow
-          workspaceSlug={workspaceSlug}
-          projectId={projectId}
-          issueId={issueId}
-          issueOperations={issueOperations}
-          disabled={isArchived || !isEditable}
-        />
+        {!propertyPlacement.hideMetaRow && (
+          <IssueDetailMetaRow
+            workspaceSlug={workspaceSlug}
+            projectId={projectId}
+            issueId={issueId}
+            issueOperations={issueOperations}
+            disabled={isArchived || !isEditable}
+          />
+        )}
 
-        {reviewAbove && (
+        {reviewAbove && currentUser && (
           <ReviewQA
             key={`${workspaceSlug}:${projectId}:${issueId}:${currentUser.id}`}
             workspaceSlug={workspaceSlug}
@@ -256,6 +271,7 @@ export const IssueMainContent = observer(function IssueMainContent(props: Props)
           issueId={issueId}
           issueOperations={issueOperations}
           disabled={!isEditable || isArchived}
+          showPrimaryProperties={propertyPlacement.showPrimaryInMobileProperties}
         />
       )}
 

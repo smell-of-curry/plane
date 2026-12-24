@@ -10,7 +10,7 @@ from plane.teamflow.models import Brief, FlowStep
 
 from .access import Conflict, pause_reason, review_step, scope, scoped_reviews, signal
 from .connectors import Unavailable, beta_matches, beta_review, digest, links_for, project_settings
-from .devices import reopen_mismatches
+from .devices import covers_device, reopen_mismatches
 from .models import Build, Check, Record, Review
 from .preview import identity, observe
 
@@ -72,7 +72,7 @@ def enroll(issue, *, explicit=False):
 
 
 def _reuse_checklist(build):
-    """A redeployment needs new results, but the inherited test plan is already complete."""
+    """A restart of the same candidate can reuse its completed test plan."""
     if build.prepared_at or build.approved_at:
         return False
     inherited = build.checks.filter(revised_at=None, previous__isnull=False).values("previous__build_id")
@@ -81,8 +81,7 @@ def _reuse_checklist(build):
     ).first()
     if not source or not source.evidence.get("deployed"):
         return False
-    # Use deployment-independent equality only to decide whether to ask for more
-    # steps. The build identity and all evidence remain deployment-specific.
+    # The deployment keeps its own identity and audit trail.
     if identity({**build.evidence, "deployed": source.evidence["deployed"]}) != source.fingerprint:
         return False
     if any(
@@ -96,6 +95,39 @@ def _reuse_checklist(build):
     build.prepared_at = timezone.now()
     build.save(update_fields=["questions", "prepared_at", "updated_at"])
     return True
+
+
+def _retain_passes(build, source):
+    """Record reuse, never fabricate a fresh submission or copy an approval."""
+    passes = {}
+    for row in source.records.filter(action__in=["passed", "carried"], test_case__status=Check.Status.PASSED):
+        passes.setdefault(row.test_case_id, row)
+    if not passes:
+        return
+    records = []
+    checks = []
+    for check in build.checks.filter(previous_id__in=passes, status=Check.Status.UNTESTED).select_related("previous"):
+        result = passes[check.previous_id]
+        if (
+            not result.actor_id or result.actor_id != check.previous.tester_id
+            or check.spec != check.previous.spec
+            or not covers_device(check.spec["platform"], result.details)
+            or not result.details.get("client_version")
+        ):
+            continue
+        check.status = Check.Status.PASSED
+        check.tester_id = result.actor_id
+        checks.append(check)
+        details = dict(result.details)
+        details.setdefault("source_at", result.at.isoformat())
+        details.setdefault("source_build", str(source.pk))
+        details.setdefault("source_record", str(result.pk))
+        records.append(Record(
+            build=build, test_case=check, actor_id=result.actor_id, asset_id=result.asset_id,
+            action="carried", details=details,
+        ))
+    Check.objects.bulk_update(checks, ["status", "tester"])
+    Record.objects.bulk_create(records)
 
 
 def _start_build(review, report, fingerprint):
@@ -128,7 +160,7 @@ def _start_build(review, report, fingerprint):
         if latest.evidence["res"] != report["res"]:
             changed.update(("modeling", "res-integration", "assets"))
         for previous in latest.checks.filter(revised_at__isnull=True):
-            # A new candidate inherits the test definition, never a pass or exception.
+            # An actual candidate change requires fresh coverage. Exceptions never transfer.
             needs_retest = (
                 previous.status in (Check.Status.FAILED, Check.Status.BLOCKED, Check.Status.RETEST)
                 or (previous.status == Check.Status.CLAIMED and previous.requested_tester_id is not None)
@@ -143,7 +175,8 @@ def _start_build(review, report, fingerprint):
                 requested_tester_id=(previous.tester_id or previous.requested_tester_id) if needs_retest else None,
                 bug_id=previous.bug_id if needs_retest else None,
             )
-        _reuse_checklist(new)
+        if _reuse_checklist(new):
+            _retain_passes(new, latest)
     return new
 
 
