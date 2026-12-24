@@ -166,3 +166,24 @@ def test_next_follow_up_requires_a_full_working_shift(qa):
         _follow_up(build, "unclaimed", uid, "Pending", monday)
         _follow_up(build, "unclaimed", uid, "Pending", monday)
         notify.assert_called_once()
+
+
+def test_retest_routes_to_the_required_device_after_a_cross_platform_failure(qa, monkeypatch):
+    fields = add_check(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    xbox = _tester(qa, room, "console", ["Xbox"])
+    pc = _tester(qa, room, "desktop", ["PC"])
+    _enable(qa, monkeypatch)
+    with _sends(qa) as (group, notify):
+        coordinate(fields["build_id"])
+        text = group.call_args.args[3]
+        assert "1 open · PC" in text and SPEC["expected"] not in text
+        post(qa, "claim", fields, client=xbox.client)
+        post(qa, "failed", {**fields, **DETAILS, "device": "Xbox", "actual": "Stuck."}, client=xbox.client)
+        notify.reset_mock()
+        build = _new_head(qa, "e")
+        coordinate(build.pk)
+        row = build.checks.get()
+        assert row.status == Check.Status.RETEST and row.requested_tester_id == pc.pk
+        assert row.tester_id is None and row.bug_id
+        assert notify.call_count == 1 and notify.call_args.args[2] == str(pc.pk)

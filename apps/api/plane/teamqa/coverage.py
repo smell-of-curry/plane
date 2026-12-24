@@ -43,11 +43,11 @@ def _load(project_id):
 
 
 def request_testers(review, build, testers, profiles):
-    """Spread untested checks over available, equipped roster testers. A request that still fits stays put.
+    """Spread open checks over available, equipped roster testers. A request that still fits stays put.
 
     Only the review is locked, so two reviews coordinating at once can skew the balance slightly.
     """
-    checks = list(build.checks.filter(revised_at=None, status=Check.Status.UNTESTED))
+    checks = list(build.checks.filter(revised_at=None, status__in=OPEN))
     # Do not hand a check straight back to someone who released it.
     released = set(Record.objects.filter(build=build, action="release").values_list("test_case_id", "actor_id"))
     able = {
@@ -61,6 +61,20 @@ def request_testers(review, build, testers, profiles):
         for check in checks
     }
     stale = [check for check in checks if check.requested_tester_id not in able[check.pk]]
+    # A failure on another platform is useful evidence, but that reporter may
+    # not own the requested device. Preserve original retest requests when
+    # the tester has no device profile or an explicit backup is handling it.
+    stale = [
+        check
+        for check in stale
+        if check.status != Check.Status.RETEST
+        or not check.requested_tester_id
+        or (
+            (profile := profiles.get(check.requested_tester_id))
+            and profile.devices
+            and not qualified(profile, [check])
+        )
+    ]
     load = _load(review.project_id)
     for check in stale:
         load[check.requested_tester_id] -= 1

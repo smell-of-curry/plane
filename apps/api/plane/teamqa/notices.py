@@ -89,19 +89,15 @@ def _once(build, purpose, text, recipient=None):
 
 
 def staff_copy(review, build, rows):
-    platforms = ", ".join(sorted({c.spec["platform"] for c in rows}))
-    count = max((c.spec["players"] for c in rows), default=1)
     label = f"{review.project.identifier}-{review.issue.sequence_id}"
-    summary = clean(build.change, 300) or clean(feature(review.issue))
-    highlights = "\n".join(
-        f"• {row.spec['platform']} · {clean(row.spec['action'], 100)} → {clean(row.spec['expected'], 100)}"
-        for row in rows[:3]
-    )
+    devices = sorted({c.spec["platform"] for c in rows if c.spec["platform"] != "Any"})
+    coverage = ", ".join(devices) or "Any device"
     return (
-        f"{label} · {summary}\n{build.evidence['join']} · {platforms} · up to {count} "
-        f"{'player' if count == 1 else 'players'}.\n{highlights}\n"
-        "Open Review → QA and claim a check. Record your device and version. "
-        "For failures include time, expected and actual results, and a clip with account details hidden."
+        f"{label} · {clean(feature(review.issue), 100)}\n"
+        f"{build.evidence['join']}\n\n"
+        f"{len(rows)} open · {coverage}\n"
+        "Open Review → QA and start a check for your device. "
+        "Report problems with the version, steps and what happened. Hide account details in clips."
     )
 
 
