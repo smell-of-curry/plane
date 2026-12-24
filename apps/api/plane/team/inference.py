@@ -93,7 +93,8 @@ deployment status there or ask a lead to confirm information already present in 
 """,
     "work": """
 Take exactly one action each turn. Prioritize the paths named in the brief. Avoid unrelated directory listings.
-With two turns left, finish the task or state the exact blocker. Never use the final turn for another read. Continue from observations and checkpoint, do not repeat an action.
+With two turns left, finish the task or state the exact blocker. Never use the final turn for another read.
+Continue from observations and checkpoint, do not repeat an action.
 Plane supplies repository_keys from the current project configuration. Each entry maps the tool key
 to the exact repository name and allowed paths. Use that key for repo, even if its spelling differs
 from the name in the plan. Do not ask a teammate to confirm this mapping. For example if the key is

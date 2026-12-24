@@ -57,7 +57,8 @@ def staff_digest(build, rows, title):
     for row in rows:
         step = row.spec
         lines.append(
-            f"- [{row.status}] {step['platform']} · {clean(step.get('action'), 200)} → {clean(step.get('expected'), 200)}"
+            f"- [{row.status}] {step['platform']} · {clean(step.get('action'), 200)} "
+            f"→ {clean(step.get('expected'), 200)}"
         )
     return lines
 

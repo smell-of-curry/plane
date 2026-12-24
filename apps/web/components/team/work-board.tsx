@@ -9,7 +9,7 @@ import Link from "next/link";
 import { peoplePath } from "./helpers";
 import { AgentStatus, CheckCard, LastActivity, TaskCard, WaitCard } from "./agent-work";
 import type { TeamPerson } from "./types";
-import { boardRows, idleReason, openTasks } from "./work-summary";
+import { boardRows, groupWaits, idleReason, openTasks } from "./work-summary";
 import type { WorkIndex } from "./work-summary";
 
 const WAITS_SHOWN = 6;
@@ -73,16 +73,17 @@ function PersonWork({ slug, person, me }: { slug: string; person: TeamPerson; me
 export function TeamWorkBoard({ slug, index }: { slug: string; index: WorkIndex }) {
   const [allWaits, setAllWaits] = useState(false);
   const [allPeople, setAllPeople] = useState(false);
-  const { waits, busy, idle } = boardRows(index);
+  const { waits: actions, busy, idle } = boardRows(index);
+  const waits = groupWaits(actions);
   return (
     <section className="flex flex-col gap-3" aria-label="Team work">
       {waits.length > 0 && (
         <>
           <h2 className="text-h6-medium text-primary">Waiting · {waits.length}</h2>
           <ul className="grid gap-2 sm:grid-cols-2">
-            {(allWaits ? waits : waits.slice(0, WAITS_SHOWN)).map(({ person, wait }) => (
-              <li key={`${person.id}:${wait.id}`} className="min-w-0">
-                <WaitCard slug={slug} person={person} wait={wait} index={index} />
+            {(allWaits ? waits : waits.slice(0, WAITS_SHOWN)).map(({ person, items }) => (
+              <li key={`${person.id}:${items[0].id}`} className="min-w-0">
+                <WaitCard slug={slug} person={person} items={items} index={index} />
               </li>
             ))}
           </ul>

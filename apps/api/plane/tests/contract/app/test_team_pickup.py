@@ -147,7 +147,9 @@ def ready_step(team):
     return cards
 
 
-def standalone(team, *, name="Loose work", label="Coding", outcome="Steer the plane.", acceptance="Both players see it."):
+def standalone(
+    team, *, name="Loose work", label="Coding", outcome="Steer the plane.", acceptance="Both players see it."
+):
     module = Module.objects.create(project=team.project, name=f"Solo {uuid4()}", status="in-progress")
     issue = Issue.objects.create(
         name=name,
@@ -216,7 +218,9 @@ def test_refuses_assigned_paused_manual_blocked_or_linked_work(team):
     assert sweep(team.project, team.worker) is None
     IssueRelation.objects.filter(issue=cards.coding, related_issue=blocker).delete()
 
-    IssueLink.objects.create(project=team.project, issue=cards.coding, url="https://forge.example.test/test/server/pulls/1")
+    IssueLink.objects.create(
+        project=team.project, issue=cards.coding, url="https://forge.example.test/test/server/pulls/1"
+    )
     assert sweep(team.project, team.worker) is None
     assert FlowStep.objects.get(issue=cards.coding).role == ""
     assert not team.woken

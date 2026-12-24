@@ -491,7 +491,9 @@ def _collect_blockers(project_ids_):
         .exclude(related_issue__state__group__in=CLOSED)
         .exclude(issue__archived_at__isnull=False)
         .exclude(related_issue__archived_at__isnull=False)
-        .select_related("issue", "issue__project", "issue__state", "related_issue", "related_issue__project", "related_issue__state")
+        .select_related(
+            "issue", "issue__project", "issue__state", "related_issue", "related_issue__project", "related_issue__state"
+        )
         .order_by("-created_at")[:40]
     )
     for relation in relations:

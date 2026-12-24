@@ -209,17 +209,21 @@ def _busy_work(project, engineer):
 def _ready_coding(project, engineer):
     from plane.teamflow.context import Hold, snapshot
 
-    steps = FlowStep.objects.filter(
-        agent_id=engineer.profile.user_id,
-        role="engineer",
-        module__project_id=project.id,
-        module__workspace_id=project.workspace_id,
-        module__status=ModuleStatus.IN_PROGRESS,
-        module__deleted_at=None,
-        module__archived_at=None,
-        issue__project_id=project.id,
-        issue__deleted_at=None,
-    ).exclude(status__in=STOPPED).select_related("issue", "issue__state", "issue__project", "module")
+    steps = (
+        FlowStep.objects.filter(
+            agent_id=engineer.profile.user_id,
+            role="engineer",
+            module__project_id=project.id,
+            module__workspace_id=project.workspace_id,
+            module__status=ModuleStatus.IN_PROGRESS,
+            module__deleted_at=None,
+            module__archived_at=None,
+            issue__project_id=project.id,
+            issue__deleted_at=None,
+        )
+        .exclude(status__in=STOPPED)
+        .select_related("issue", "issue__state", "issue__project", "module")
+    )
     for step in steps:
         try:
             snapshot(step)
@@ -231,12 +235,10 @@ def _ready_coding(project, engineer):
 
 def _today(project, engineer):
     since = now() - timedelta(days=1)
-    jobs = Job.objects.filter(
-        agent=engineer, project_id=project.id, kind=KIND, created_at__gte=since
-    ).exclude(status="cancelled")
-    posts = Update.objects.filter(
-        project=project, author_id=engineer.profile.user_id, kind=KIND, created_at__gte=since
+    jobs = Job.objects.filter(agent=engineer, project_id=project.id, kind=KIND, created_at__gte=since).exclude(
+        status="cancelled"
     )
+    posts = Update.objects.filter(project=project, author_id=engineer.profile.user_id, kind=KIND, created_at__gte=since)
     return max(jobs.count(), posts.count())
 
 
@@ -292,9 +294,7 @@ def _facts(project, issues):
         return empty
     flow = set(FlowStep.objects.filter(issue_id__in=ids).values_list("issue_id", flat=True))
     review = set(Review.objects.filter(pk__in=ids).values_list("pk", flat=True))
-    assigned = set(
-        IssueAssignee.objects.filter(issue_id__in=ids, deleted_at=None).values_list("issue_id", flat=True)
-    )
+    assigned = set(IssueAssignee.objects.filter(issue_id__in=ids, deleted_at=None).values_list("issue_id", flat=True))
     pr = set()
     for issue_id, url in IssueLink.objects.filter(issue_id__in=ids).values_list("issue_id", "url"):
         if PR_LINK.search(url or ""):
@@ -334,7 +334,8 @@ def _facts(project, issues):
     latest = {}
     for issue_id, stamp, body in (
         IssueComment.objects.filter(issue_id__in=ids, deleted_at=None, access="INTERNAL")
-        .order_by("issue_id", "-updated_at").distinct("issue_id")
+        .order_by("issue_id", "-updated_at")
+        .distinct("issue_id")
         .values_list("issue_id", "updated_at", "comment_stripped")
     ):
         if issue_id not in latest:

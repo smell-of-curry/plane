@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { TeamPerson, TeamTask, TeamWait } from "./types";
-import { boardRows, isOverdue, nextAction, openTasks, taskStatus, waitHref, waitText, waitingOn } from "./work-summary";
+import { boardRows, groupWaits, isOverdue, nextAction, openTasks, taskStatus, waitHref, waitText, waitingOn } from "./work-summary";
 import type { WorkIndex } from "./work-summary";
 
 const person = (id: string, extra: Partial<TeamPerson> = {}) =>
@@ -131,5 +131,8 @@ describe("work summary", () => {
     const rows = boardRows(index({ people: [ada, person("bea"), person("me")] }));
     expect(rows.waits.map((row) => row.wait.id)).toEqual(["request:b", "request:a"]);
     expect(rows.busy.map((row) => row.id)).toEqual(["ada"]);
+    const cards = groupWaits(rows.waits);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].items.map((item) => item.id)).toEqual(["request:b", "request:a"]);
   });
 });

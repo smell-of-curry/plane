@@ -177,7 +177,7 @@ def _pages(issue):
             continue
         ranked.append(
             (
-                (0 if page.id in linked else 1, 0 if title_hit else 1, 0 if body_hit else 1, -page.updated_at.timestamp()),
+                (int(page.id not in linked), int(not title_hit), int(not body_hit), -page.updated_at.timestamp()),
                 {"id": str(page.id), "title": title, "extract": _extract(plain, needles)},
             )
         )

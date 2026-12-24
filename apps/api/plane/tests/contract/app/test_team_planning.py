@@ -254,7 +254,9 @@ def test_unresolved_blocker_and_no_private_leak(env):
     asked = Request.objects.exclude(message=hidden).get()
     assert asked.issue_id == coding.id
     assert f"PLN-{blocker.sequence_id}" in asked.message.text
-    blob = " ".join(Message.objects.filter(author=env["manager"].profile.user).exclude(pk=hidden.pk).values_list("text", flat=True))
+    blob = " ".join(
+        Message.objects.filter(author=env["manager"].profile.user).exclude(pk=hidden.pk).values_list("text", flat=True)
+    )
     assert SECRET not in asked.message.text
     assert ANSWER not in asked.message.text
     assert SECRET not in blob

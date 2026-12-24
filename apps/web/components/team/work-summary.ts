@@ -131,6 +131,18 @@ export const isOverdue = (target: string | null | undefined, today: string) => B
 
 export type BoardWait = { person: TeamPerson; wait: TeamWait };
 
+/** Keep every distinct next action but show each person's work item only once. */
+export function groupWaits(rows: BoardWait[]) {
+  const groups = new Map<string, { person: TeamPerson; items: TeamWait[] }>();
+  for (const { person, wait } of rows) {
+    const key = `${person.id}:${wait.identifier || wait.id}`;
+    const group = groups.get(key);
+    if (group) group.items.push(wait);
+    else groups.set(key, { person, items: [wait] });
+  }
+  return [...groups.values()];
+}
+
 /** Waits on the viewer first, then the oldest. The viewer leads the busy list. Agents and requested QA work follow. */
 export function boardRows(index: WorkIndex) {
   const waits: BoardWait[] = index.people.flatMap((person) =>

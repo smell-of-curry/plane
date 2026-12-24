@@ -183,7 +183,9 @@ def _build_data(review, build, can_release):
                 build__review=review, build__superseded_at__isnull=False,
                 test_case__signature__in=waiting,
                 action__in=["passed", "failed", "retest", "blocked", "partial", "exception", "late report"],
-            ).select_related("test_case", "actor", "asset__workspace").order_by("test_case__signature", "-at", "-id").distinct("test_case__signature")
+            ).select_related("test_case", "actor", "asset__workspace").order_by(
+                "test_case__signature", "-at", "-id"
+            ).distinct("test_case__signature")
             for record in history:
                 earlier.setdefault(record.test_case.signature, record)
         prior = {
@@ -193,7 +195,9 @@ def _build_data(review, build, can_release):
             and covers_device(waiting[key].spec["platform"], record.details)
         }
         for row in current:
-            if row["id"] in prior and row["status"] == "untested" and not any(r["action"] in {"partial", "failed", "blocked", "retest"} for r in row["records"]):
+            if row["id"] in prior and row["status"] == "untested" and not any(
+                r["action"] in {"partial", "failed", "blocked", "retest"} for r in row["records"]
+            ):
                 row["previous_pass"] = prior[row["id"]]
     return {
         **build.evidence,

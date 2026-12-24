@@ -4,7 +4,7 @@
 
 """Claim at most one ready unassigned coding item for a mapped engineer.
 
-The lead calls sweep(project, engineer) from the enabled coordination sweep.
+Called only for projects with coordination enabled.
 This module never scans other projects, never takes over assigned work, and
 never infers coding intent from a title.
 """
@@ -270,7 +270,9 @@ def _ready_issue(issue, project):
         return False
     if IssueAssignee.objects.filter(issue_id=issue.id).exists():
         return False
-    return not IssueLink.objects.filter(issue_id=issue.id, project_id=project.id).exists()
+    return not IssueLink.objects.filter(
+        issue_id=issue.id, project_id=project.id, url__iregex=r"/(pulls?|merge_requests)/"
+    ).exists()
 
 
 def _assign(step, worker, already_owned=False):
@@ -329,9 +331,9 @@ def _human_brief(issue, project):
 
 
 def _intent(issue):
-    names = IssueLabel.objects.filter(
-        issue=issue, label__deleted_at__isnull=True, deleted_at__isnull=True
-    ).values_list("label__name", flat=True)
+    names = IssueLabel.objects.filter(issue=issue, label__deleted_at__isnull=True, deleted_at__isnull=True).values_list(
+        "label__name", flat=True
+    )
     return any((name or "").strip().casefold() in INTENT for name in names)
 
 

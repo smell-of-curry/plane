@@ -54,7 +54,9 @@ def bell(workspace, create_user, mock_redis):
     WorkspaceMember.objects.create(workspace=workspace, member=peer, role=15)
     WorkspaceMember.objects.create(workspace=workspace, member=guest, role=5)
     project = Project.objects.create(name="Bell", identifier="BELL", workspace=workspace, created_by=admin)
-    State.objects.create(name="Todo", project=project, workspace=workspace, group="unstarted", default=True, color="#000")
+    State.objects.create(
+        name="Todo", project=project, workspace=workspace, group="unstarted", default=True, color="#000"
+    )
     for user, role in ((admin, 20), (member, 15), (peer, 15)):
         ProjectMember.objects.create(project=project, member=user, workspace=workspace, role=role)
     issue = Issue.objects.create(name="Bell item", project=project, workspace=workspace, created_by=admin)
@@ -172,7 +174,10 @@ def test_mark_all_read_clears_current_user_count_and_survives_reload(bell):
     assert reloaded["alerts"] == []
     assert any(row["message_id"] == asked["id"] and row["read"] for row in reloaded["requests"])
 
-    assert Message.objects.filter(pk__in=[first["id"], second["id"], group_msg["id"], asked["id"]], deleted=False).count() == 4
+    assert (
+        Message.objects.filter(pk__in=[first["id"], second["id"], group_msg["id"], asked["id"]], deleted=False).count()
+        == 4
+    )
     alert.refresh_from_db()
     assert alert.read_at is not None
     request_row = Request.objects.get(message_id=asked["id"])
@@ -189,12 +194,12 @@ def test_mark_all_read_clears_current_user_count_and_survives_reload(bell):
 
 
 def test_mark_all_read_rejects_guest_and_foreign_workspace(bell):
-    assert bell["guest_c"].post(f"{bell['base']}notifications/read/", data="{}", content_type="application/json").status_code in (
+    assert bell["guest_c"].post(
+        f"{bell['base']}notifications/read/", data="{}", content_type="application/json"
+    ).status_code in (
         401,
         403,
         404,
     )
-    foreign = bell["stranger_c"].post(
-        f"{bell['base']}notifications/read/", data="{}", content_type="application/json"
-    )
+    foreign = bell["stranger_c"].post(f"{bell['base']}notifications/read/", data="{}", content_type="application/json")
     assert foreign.status_code in (401, 403, 404)

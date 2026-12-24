@@ -14,7 +14,11 @@ from plane.db.models import Issue, Module, ModuleIssue, State, User, WorkspaceMe
 from plane.team.models import Participant, Room
 from plane.teamqa.models import Build, Review
 from plane.teamqa.service import enroll, refresh
-from plane.tests.contract.app.test_teamqa import SPEC, add_check, member, qa  # noqa: F401
+from plane.tests.contract.app.test_teamqa import SPEC, add_check, member
+from plane.tests.contract.app import test_teamqa
+
+qa = test_teamqa.qa
+
 
 pytestmark = [pytest.mark.contract, pytest.mark.django_db]
 
@@ -41,7 +45,9 @@ def test_needs_testing_lists_open_module_titles_for_testers_only(qa):
     Build.objects.update(questions=held)
     lead = qa.client.get(_path(qa))
     assert lead.status_code == 200
-    assert lead.data == [{"id": qa.issue.pk, "project_id": qa.project.pk, "identifier": f"PRJ-{qa.issue.sequence_id}", "title": "Demo"}]
+    assert lead.data == [
+        {"id": qa.issue.pk, "project_id": qa.project.pk, "identifier": f"PRJ-{qa.issue.sequence_id}", "title": "Demo"}
+    ]
     assert set(lead.data[0]) == {"id", "project_id", "identifier", "title"}
     assert held not in json.dumps(lead.data, default=str)
     tester, client = member(qa)

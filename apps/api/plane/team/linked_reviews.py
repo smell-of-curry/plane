@@ -12,7 +12,6 @@ from plane.db.models import Issue, IssueLink, ModuleIssue, Project
 from plane.db.models.module import ModuleStatus
 from plane.db.models.state import StateGroup
 from plane.teamflow.models import FlowStep
-from plane.teamqa.access import scoped_reviews
 from plane.teamqa.connectors import SHA, Unavailable, links_for, project_settings
 from plane.teamqa.models import Review
 
@@ -38,6 +37,7 @@ def sweep(project, reviewer):
     # Rotate even when all PRs on this page are closed, unchanged or unavailable.
     if len(rows) > READS:
         from django.utils.timezone import now
+
         offset = (int(now().timestamp()) // 600 * READS) % len(rows)
         rows = rows[offset:] + rows[:offset]
     reads = 0
@@ -63,7 +63,7 @@ def sweep(project, reviewer):
 
 
 def allowed(job):
-    """Local authorization for a linked_review job. Lead calls this from agents.allowed."""
+    """Recheck the project, link and reviewer grant before each repository operation."""
     if not job or job.kind != KIND or not job.project_id or not job.issue_id:
         return False
     agent = job.agent
@@ -97,9 +97,7 @@ def perform(job):
 
         raise Stale()
     ctx = job.context
-    first = repository.read_repository(
-        job.project_id, {"repo": ctx["repo"], "pr": ctx["number"]}, lambda: allowed(job)
-    )
+    first = repository.read_repository(job.project_id, {"repo": ctx["repo"], "pr": ctx["number"]}, lambda: allowed(job))
     if first.get("state") != "open" or first.get("ref") != ctx["head"]:
         return True, {"outcome": "stale", "head": first.get("ref")}
     issue = Issue.issue_objects.select_related("project", "state").get(pk=job.issue_id)
@@ -118,11 +116,19 @@ def perform(job):
         data["limitations"].append("Large diff. Only the first visible files are included.")
         while len(files) > 1 and len(inference.compact(data).encode()) > 84000:
             files.pop()
-    answer = inference.decide(job, data, 0) if any(row.get("patch") for row in files) else {
-        "summary": "No in-scope patch was available. This revision still needs a human review."
-    }
+    answer = (
+        inference.decide(job, data, 0)
+        if any(row.get("patch") for row in files)
+        else {"summary": "No in-scope patch was available. This revision still needs a human review."}
+    )
     summary = answer.get("summary") if isinstance(answer, dict) else None
-    if not isinstance(summary, str) or not summary.strip() or "\x00" in summary or len(summary) > 2000 or repository._secretish(summary):
+    if (
+        not isinstance(summary, str)
+        or not summary.strip()
+        or "\x00" in summary
+        or len(summary) > 2000
+        or repository._secretish(summary)
+    ):
         raise Invalid()
     if not allowed(job):
         from .runtime import Stale
@@ -136,7 +142,9 @@ def perform(job):
     marker = _marker(ctx["repo"], ctx["number"], ctx["head"])
     text = f"{marker}\n{summary.strip()}"[:4000]
     with transaction.atomic():
-        if not Job.objects.select_for_update().filter(pk=job.pk, status="running", attempts=job.attempts).exists() or not allowed(job):
+        if not Job.objects.select_for_update().filter(
+            pk=job.pk, status="running", attempts=job.attempts
+        ).exists() or not allowed(job):
             from .runtime import Stale
 
             raise Stale()
@@ -202,9 +210,6 @@ def _issue(project, issue_id):
 
 
 def _card_active(project, issue):
-    review = scoped_reviews().filter(pk=issue.pk, project_id=project.id).first()
-    if review and review.paused:
-        return False
     if Review.objects.filter(issue_id=issue.pk, paused=True).exists():
         return False
     step = FlowStep.objects.filter(issue_id=issue.pk).first()
@@ -230,20 +235,16 @@ def _registered(project, issue):
     modules = ModuleIssue.objects.filter(
         issue=issue, project_id=project.id, workspace_id=project.workspace_id, deleted_at=None
     ).values("module_id")
-    return (
-        FlowStep.objects.filter(module_id__in=modules, role="reviewer")
-        .exclude(status="cancelled")
-        .exists()
-    )
+    return FlowStep.objects.filter(module_id__in=modules, role="reviewer").exclude(status="cancelled").exists()
 
 
 def _linked(project, issue, repo, number):
     config = project_settings(project.id)
     if repo not in (config.get("repositories") or {}):
         return False
-    urls = IssueLink.objects.filter(
-        issue=issue, project_id=project.id, workspace_id=project.workspace_id
-    ).values_list("url", flat=True)
+    urls = IssueLink.objects.filter(issue=issue, project_id=project.id, workspace_id=project.workspace_id).values_list(
+        "url", flat=True
+    )
     try:
         return (repo, number) in links_for(config, list(urls))
     except Unavailable:
@@ -318,7 +319,9 @@ def _mark(issue_id, key):
 
 def _read(project_id, row, authorize):
     try:
-        data = repository.read_repository(project_id, {"repo": row["repo"], "pr": row["number"], "head_only": True}, authorize)
+        data = repository.read_repository(
+            project_id, {"repo": row["repo"], "pr": row["number"], "head_only": True}, authorize
+        )
     except repository.RepositoryError:
         return None
     if not isinstance(data, dict) or data.get("state") != "open" or not SHA.fullmatch(str(data.get("ref") or "")):

@@ -4,6 +4,7 @@
 
 from collections import defaultdict
 
+from django.db.models import F
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.exceptions import NotFound
@@ -14,7 +15,7 @@ from plane.db.models.module import ModuleStatus
 from plane.db.models.project import ROLE
 from plane.db.models.state import StateGroup
 from plane.team.access import TeamView, uid
-from plane.team.agents import group_users
+from plane.team.models import Participant
 
 from .access import issue_for, permissions, scoped_reviews, visible_projects
 from .connectors import Unavailable, load_artifact, project_settings
@@ -48,7 +49,8 @@ def needs_testing_rows(slug, user):
             revised_at=None,
         )
         .exclude(status__in=_DONE)
-        .order_by().values_list("build__review_id", flat=True)
+        .order_by()
+        .values_list("build__review_id", flat=True)
         .distinct()
     )
     reviews = [review for review in reviews if review.pk in open_ids]
@@ -61,7 +63,14 @@ def needs_testing_rows(slug, user):
             continue
         seen.add(review.pk)
         identifier = f"{review.project.identifier}-{review.issue.sequence_id}"
-        rows.append({"id": review.pk, "project_id": review.project_id, "identifier": identifier, "title": titles.get(review.issue_id) or identifier})
+        rows.append(
+            {
+                "id": review.pk,
+                "project_id": review.project_id,
+                "identifier": identifier,
+                "title": titles.get(review.issue_id) or identifier,
+            }
+        )
     counts = defaultdict(int)
     for row in rows:
         counts[row["title"]] += 1
@@ -94,14 +103,18 @@ def _access_and_titles(reviews, user):
         or membership.member_id == membership.project.project_lead_id
         or membership.project.workspace_id in admin_workspaces
     }
-    qa_projects = {
-        project_id
-        for project_id, membership in memberships.items()
-        if project_id not in manage_projects and user.pk in group_users(membership.project.workspace_id, project_id, "qa")
-    }
+    qa_projects = set(
+        Participant.objects.filter(
+            user=user,
+            room__project_id__in=set(memberships) - manage_projects,
+            room__workspace_id=F("room__project__workspace_id"),
+            room__kind="group",
+            room__purpose="qa",
+        ).values_list("room__project_id", flat=True)
+    )
     names, led, inactive = defaultdict(list), set(), set()
     scoped = {review.issue_id: review for review in reviews}
-    for issue_id, project_id, workspace_id, name, lead_id, module_project, module_workspace, status, archived in ModuleIssue.objects.filter(
+    links = ModuleIssue.objects.filter(
         issue_id__in=scoped,
         module__deleted_at__isnull=True,
     ).values_list(
@@ -114,7 +127,8 @@ def _access_and_titles(reviews, user):
         "module__workspace_id",
         "module__status",
         "module__archived_at",
-    ):
+    )
+    for issue_id, project_id, workspace_id, name, lead_id, module_project, module_workspace, status, archived in links:
         review = scoped.get(issue_id)
         if (
             not review

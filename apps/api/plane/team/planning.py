@@ -20,7 +20,7 @@ from .access import projects
 from .agents import ask, eligible, nonce
 from .models import Agent, Message, Request, Update
 
-CLOSED = {StateGroup.COMPLETED.value, StateGroup.CANCELLED.value}
+CLOSED = {StateGroup.COMPLETED.value, StateGroup.CANCELLED.value, StateGroup.TRIAGE.value}
 PLAN_KEYS = {"planning", "investigation"}
 PLAN_NAMES = {"planning", "investigation"}
 STOPPED = {"paused", "cancelled", "manual", "failed"}
@@ -30,7 +30,7 @@ VALUE = {"acceptance": 40, "planning": 30, "dependency": 20, "ownership": 10}
 
 
 def sweep(project, manager):
-    """Ask the single highest-value planning question for this project. Lead calls this each coordination sweep."""
+    """Ask the highest-priority outstanding question in this project."""
     project = _project(project)
     manager = _manager(project, manager)
     if not project or not manager:
@@ -253,8 +253,7 @@ def _issue_gaps(project, issue, module, owners, steps, briefs, links, linked, re
                 "dependency",
                 issue,
                 module,
-                f"{evidence} This stage has no linked dependency. "
-                f"Which card should {label} depend on?",
+                f"{evidence} This stage has no linked dependency. Which card should {label} depend on?",
                 fresh,
                 started,
             )
@@ -364,9 +363,7 @@ def _recipient(project, gap, humans, owners):
 def _humans(project):
     return {
         row.member_id: row.member
-        for row in projects(project.workspace_id)
-        .filter(project=project, member__is_bot=False)
-        .select_related("member")
+        for row in projects(project.workspace_id).filter(project=project, member__is_bot=False).select_related("member")
     }
 
 

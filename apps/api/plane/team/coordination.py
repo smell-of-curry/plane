@@ -389,7 +389,8 @@ def _escalate(project, agent, kinds=None):
         if 120 <= age < DAY:
             notify(
                 project.workspace_id, project.id, row.recipient_id, kind,
-                f"{sender} needs your {kind if kind != 'question' else 'answer'} on {label}. Open the request to reply.",
+                f"{sender} needs your {kind if kind != 'question' else 'answer'} on {label}. "
+                "Open the request to reply.",
                 issue_id, f"coord:request:{row.id}:first",
             )
         if age >= DAY:
@@ -635,7 +636,9 @@ def _live_request(project, row):
     if not row.message.room.participants.filter(user=row.recipient).exists():
         return False
     links = ModuleIssue.objects.filter(project=project, issue_id=row.issue_id)
-    if links.exclude(module__status=ModuleStatus.IN_PROGRESS, module__archived_at=None, module__deleted_at=None).exists():
+    if links.exclude(
+        module__status=ModuleStatus.IN_PROGRESS, module__archived_at=None, module__deleted_at=None
+    ).exists():
         return False
     return not Review.objects.filter(issue_id=row.issue_id, paused=True).exists()
 

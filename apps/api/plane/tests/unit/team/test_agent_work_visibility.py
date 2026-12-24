@@ -130,7 +130,9 @@ def _ask(env, author, recipient, issue, *, text=REQUEST, kind="direct", purpose=
 
 
 def test_staff_and_agents_show_dated_work_only_from_shared_projects(env):
-    issue = _issue(env.project, "Shared", env.member, env.bot, start_date=date(2026, 1, 2), target_date=date(2026, 2, 3))
+    issue = _issue(
+        env.project, "Shared", env.member, env.bot, start_date=date(2026, 1, 2), target_date=date(2026, 2, 3)
+    )
     _issue(env.hidden, PRIVATE, env.member, env.bot)
     for user in (env.member, env.bot):
         row = _row(env, user)

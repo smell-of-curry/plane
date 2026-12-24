@@ -101,7 +101,8 @@ def coverage_digest(server, total, passed, excepted, claimed, failed, blocked, c
     ]
     if unsupported:
         lines.append(f"No available tester: {_platforms(unsupported)}.")
-    lines.append("Open QA to claim a remaining check.")
+    if total > passed + excepted + failed + blocked + claimed:
+        lines.append("Open QA to claim a remaining check.")
     return "\n".join(lines)
 
 

@@ -12,6 +12,7 @@ import { itemPath } from "./helpers";
 import type { TeamCheck, TeamPerson, TeamTask, TeamWait } from "./types";
 import {
   checkLabel,
+  groupWaits,
   idleReason,
   isOverdue,
   nextAction,
@@ -83,30 +84,37 @@ export function TaskCard({ slug, person, task }: { slug: string; person: TeamPer
   );
 }
 
-export function WaitCard(props: { slug: string; person: TeamPerson; wait: TeamWait; index: WorkIndex }) {
-  const { slug, person, wait, index } = props;
-  const href = waitHref(slug, wait, index);
-  const text = waitText(wait, index);
-  const subject = [wait.identifier, wait.name || wait.project].filter(Boolean).join(" · ");
-  const body = (
-    <>
-      <span className="block text-body-xs-medium break-words text-primary">
-        {person.id === index.me ? "You are" : `${person.name} is`} waiting on {waitingOn(wait, index, person.id)}
-      </span>
-      {text && !wait.target && <span className="block text-body-xs-regular break-words text-secondary">{text}</span>}
-      <span className="block text-body-xs-regular break-words text-secondary">Next: {nextAction(wait)}</span>
-      <span className="flex flex-wrap gap-x-2 text-caption-md-regular text-tertiary">
-        {subject && <span className="break-words">{subject}</span>}
-        <time dateTime={wait.since}>Since {calculateTimeAgo(wait.since)}</time>
-      </span>
-    </>
-  );
-  return href ? (
-    <Link className={card} href={href}>
-      {body}
-    </Link>
-  ) : (
-    <div className="space-y-1 rounded-md border border-subtle p-2">{body}</div>
+export function WaitCard(props: { slug: string; person: TeamPerson; items: TeamWait[]; index: WorkIndex }) {
+  const { slug, person, items, index } = props;
+  const first = items[0];
+  const subject = [first.identifier, first.name || first.project].filter(Boolean).join(" · ");
+  return (
+    <div className="divide-y divide-subtle overflow-hidden rounded-md border border-subtle">
+      {subject && <div className="px-2 py-1 text-body-xs-medium break-words text-secondary">{subject}</div>}
+      {items.map((wait) => {
+        const href = waitHref(slug, wait, index);
+        const text = waitText(wait, index);
+        const body = (
+          <>
+            <span className="block text-body-xs-medium break-words text-primary">
+              {person.id === index.me ? "You are" : `${person.name} is`} waiting on {waitingOn(wait, index, person.id)}
+            </span>
+            {text && !wait.target && <span className="block text-body-xs-regular break-words text-secondary">{text}</span>}
+            <span className="block text-body-xs-regular break-words text-secondary">{nextAction(wait)}</span>
+            <time className="block text-caption-md-regular text-tertiary" dateTime={wait.since}>
+              Since {calculateTimeAgo(wait.since)}
+            </time>
+          </>
+        );
+        return href ? (
+          <Link key={wait.id} className="block space-y-1 p-2 hover:bg-layer-1-hover focus-visible:ring-inset" href={href}>
+            {body}
+          </Link>
+        ) : (
+          <div key={wait.id} className="space-y-1 p-2">{body}</div>
+        );
+      })}
+    </div>
   );
 }
 
@@ -150,7 +158,7 @@ export function LastActivity({ slug, person }: { slug: string; person: TeamPerso
 export function AgentWork({ slug, person, index }: { slug: string; person: TeamPerson; index: WorkIndex }) {
   const [expanded, setExpanded] = useState(false);
   const tasks = openTasks(person);
-  const waits = person.waiting ?? [];
+  const waits = groupWaits((person.waiting ?? []).map((wait) => ({ person, wait })));
   const checks = person.checks ?? [];
   const reason = idleReason(person);
   return (
@@ -165,9 +173,9 @@ export function AgentWork({ slug, person, index }: { slug: string; person: TeamP
       )}
       {waits.length > 0 && (
         <ul className="space-y-1" aria-label="Waiting">
-          {waits.map((wait) => (
-            <li key={wait.id}>
-              <WaitCard slug={slug} person={person} wait={wait} index={index} />
+          {waits.map(({ items }) => (
+            <li key={items[0].id}>
+              <WaitCard slug={slug} person={person} items={items} index={index} />
             </li>
           ))}
         </ul>

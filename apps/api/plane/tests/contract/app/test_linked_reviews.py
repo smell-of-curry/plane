@@ -177,9 +177,7 @@ def test_sweep_skips_registered_reviewer_closed_paused_and_inaccessible(env, mon
 
     module.status = "in-progress"
     module.save(update_fields=["status"])
-    Review.objects.create(
-        issue=env["issue"], project=env["project"], workspace=env["workspace"], paused=True
-    )
+    Review.objects.create(issue=env["issue"], project=env["project"], workspace=env["workspace"], paused=True)
     assert sweep(env["project"], env["theo"]) is None
 
     Review.objects.filter(pk=env["issue"].pk).update(paused=False)

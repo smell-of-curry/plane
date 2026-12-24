@@ -585,7 +585,10 @@ def _edit_file(project_config, repo_key, base, path, sha, edits, authorize):
         raise RepositoryError("That path is unavailable.")
     budget = MAX_FILE
     for edit in edits:
-        if not isinstance(edit, dict) or not isinstance(edit.get("before"), str) or not isinstance(edit.get("after"), str):
+        if (
+            not isinstance(edit, dict) or not isinstance(edit.get("before"), str)
+            or not isinstance(edit.get("after"), str)
+        ):
             raise RepositoryError("Each edit needs before and after text.")
         before, after = edit["before"], edit["after"]
         budget -= len(before.encode()) + len(after.encode())
