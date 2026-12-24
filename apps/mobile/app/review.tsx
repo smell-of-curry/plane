@@ -12,7 +12,19 @@ import { teamPost } from "../lib/api";
 import type { Check, PendingFile, Review } from "../lib/contracts";
 import { teamRoot } from "../lib/deployment";
 import { Attachment, attachments, FileDraft, PickFile, upload } from "../lib/files";
-import { checkAction, isId, issueRoute, latestAnswer, relativeDate, reviewProgress } from "../lib/logic";
+import {
+  canAddContext,
+  checkAction,
+  contextReady,
+  isId,
+  issueRoute,
+  latestAnswer,
+  latestContext,
+  latestResult,
+  recordNote,
+  relativeDate,
+  reviewProgress,
+} from "../lib/logic";
 import { Picker } from "../lib/picker";
 import { Approvals } from "../lib/approvals";
 import { useAction, useRead, useSession } from "../lib/session";
@@ -111,6 +123,7 @@ function TestPlan({
           hidden={!!selected && check.platform !== "Any" && check.platform !== selected}
         />
       ))}
+      {canAddContext(data.can_test, build.available, progress.current) ? <UnlistedBug project={project} issue={issue} /> : null}
       {data.can_manage && progress.current && progress.complete && data.can_test ? (
         <Card pad>
           <Body strong>Review results</Body>
@@ -149,6 +162,29 @@ function TestPlan({
         <Approvals key={build.release.updated_at} release={build.release} build={build.id} issue={issue} />
       ) : null}
     </>
+  );
+}
+
+function UnlistedBug({ project, issue }: { project: string; issue: string }) {
+  const [shown, setShown] = useState(false);
+  const router = useRouter();
+  return (
+    <Card>
+      <Row
+        title="Found a bug outside these checks?"
+        onPress={() => setShown(!shown)}
+        right={<Icon name={shown ? "chevron-down" : "chevron-forward"} size={16} />}
+      />
+      {shown ? (
+        <View style={[ui.inset, ui.stack]}>
+          <Body>
+            Comment on this work item with the steps, devices and Minecraft version. If a listed check fails, choose
+            Report a problem.
+          </Body>
+          <Button label="Open work item" small onPress={() => router.push(issueRoute(project, issue))} />
+        </View>
+      ) : null}
+    </Card>
   );
 }
 
@@ -304,6 +340,8 @@ function LeadAnswerForm({ issue, buildId, shown }: { issue: string; buildId: str
   );
 }
 
+const platforms = ["PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch"].map((name) => ({ id: name, name }));
+
 function CheckRow({
   check,
   index,
@@ -332,15 +370,34 @@ function CheckRow({
   const [decision, setDecision] = useState<"exception" | "retest" | null>(null);
   const [evidence, setEvidence] = useState<PendingFile>();
   const [asset, setAsset] = useState("");
+  const [additional, setAdditional] = useState<string[]>([]);
   const [device, setDevice] = useState(""),
     [version, setVersion] = useState(""),
     [actual, setActual] = useState("");
   const action = checkAction(check, team.me, review.can_test, current && build.available, build.questions);
   const canRecord = !offline && !!device.trim() && !!version.trim();
-  const submit = useAction<string>(async (result) => {
-    const values: Record<string, string> = { action: result, build_id: build.id, check_id: check.id };
-    if (!["claim", "release"].includes(result)) {
-      Object.assign(values, { actual: actual.trim(), device: device.trim(), client_version: version.trim() });
+  const [adding, setAdding] = useState(false);
+  const [note, setNote] = useState("");
+  const [clip, setClip] = useState<PendingFile>();
+  const [clipKey, setClipKey] = useState("");
+  const result = latestResult(check.records);
+  const extra = latestContext(check.records);
+  const canContext = canAddContext(review.can_test, build.available, current);
+  const submit = useAction<string>(async (resultAction) => {
+    const values: Record<string, string> = { action: resultAction, build_id: build.id, check_id: check.id };
+    if (resultAction === "context") {
+      if (note.trim()) values.actual = note.trim();
+      if (clip) {
+        const key = clipKey || (await upload(project, issue, clip));
+        setClipKey(key);
+        values.evidence_id = key;
+      }
+    } else if (!["claim", "release"].includes(resultAction)) {
+      Object.assign(values, {
+        actual: actual.trim(),
+        device: resultAction === "failed" ? [device, ...additional].join(", ") : device,
+        client_version: version.trim(),
+      });
       if (evidence) {
         const key = asset || (await upload(project, issue, evidence));
         setAsset(key);
@@ -348,13 +405,28 @@ function CheckRow({
       }
     }
     await teamPost("qa/" + issue + "/", values);
+    if (resultAction === "context") {
+      setNote("");
+      setClip(undefined);
+      setClipKey("");
+      setAdding(false);
+      return;
+    }
     setActual("");
+    setAdditional([]);
     setEvidence(undefined);
     setAsset("");
     setDecision(null);
   });
   if (hidden) return null;
-  const outcome = check.status === "passed" ? c.positive : check.status === "failed" ? c.danger : c.secondary;
+  const outcome =
+    check.status === "passed"
+      ? c.positive
+      : check.status === "failed"
+        ? c.danger
+        : check.status === "partial"
+          ? c.warning
+          : c.secondary;
   const canManage = current && review.can_manage && review.can_test && build.available;
   const canRelease =
     current && review.can_test && check.status === "claimed" && (check.tester_id === team.me || review.can_manage);
@@ -380,6 +452,11 @@ function CheckRow({
       {expanded ? (
         <>
           <TestSteps check={check} />
+          {check.status === "partial" ? (
+            <Caption color={c.warning}>Still needs a pass on {check.platform}.</Caption>
+          ) : null}
+          {result ? <RecordNote title="Last result" record={result} project={project} issue={issue} /> : null}
+          {extra ? <RecordNote title="Latest context" record={extra} project={project} issue={issue} /> : null}
           {check.bug ? (
             <Row
               title={check.bug.name}
@@ -387,7 +464,7 @@ function CheckRow({
               onPress={() => router.push(issueRoute(project, check.bug!.id))}
             />
           ) : null}
-          {action === "claim" && !decision ? (
+          {action === "claim" && !decision && !adding ? (
             <Button
               label="Start check"
               variant="primary"
@@ -396,11 +473,32 @@ function CheckRow({
               onPress={() => submit.run("claim")}
             />
           ) : null}
-          {action === "result" || (decision && canManage) ? (
+          {(action === "result" || (decision && canManage)) && !adding ? (
             <View style={ui.stack}>
               {!decision ? (
                 <View style={ui.stack}>
-                  <Field label="Device" value={device} onChangeText={setDevice} maxLength={150} />
+                  <Picker
+                    label="Device"
+                    choices={platforms}
+                    selected={[device]}
+                    change={([value]) => {
+                      setDevice(value);
+                      setAdditional((other) => other.filter((p) => p !== value));
+                    }}
+                  />
+                  {device && check.platform !== "Any" && device !== check.platform ? (
+                    <Caption color={c.warning}>A pass here is partial. This check still needs {check.platform}.</Caption>
+                  ) : null}
+                  {device ? (
+                    <Picker
+                      label="Also affected (failure reports only)"
+                      placeholder="No other devices"
+                      choices={platforms.filter(({ id }) => id !== device)}
+                      selected={additional}
+                      change={setAdditional}
+                      multiple
+                    />
+                  ) : null}
                   <Field label="Minecraft version" value={version} onChangeText={setVersion} maxLength={60} />
                 </View>
               ) : null}
@@ -465,7 +563,7 @@ function CheckRow({
               )}
             </View>
           ) : null}
-          {canRelease ? (
+          {canRelease && !adding ? (
             <Button
               label="Release check"
               small
@@ -474,7 +572,38 @@ function CheckRow({
               onPress={() => submit.run("release")}
             />
           ) : null}
-          {canManage && !decision ? (
+          {canContext && !adding && !decision ? (
+            <Button label="Add context" small variant="quiet" disabled={offline || submit.busy} onPress={() => setAdding(true)} />
+          ) : null}
+          {adding && canContext ? (
+            <View style={ui.stack}>
+              <Caption>Add notes or a file without changing the result or taking the check.</Caption>
+              <Field label="Notes" multiline value={note} onChangeText={setNote} maxLength={3000} />
+              {clip ? (
+                <FileDraft
+                  file={clip}
+                  remove={() => {
+                    setClipKey("");
+                    setClip(undefined);
+                  }}
+                  disabled={submit.busy}
+                />
+              ) : (
+                <PickFile label="Attach evidence" add={(files) => setClip(files[0])} disabled={submit.busy} />
+              )}
+              <View style={ui.wrap}>
+                <Button
+                  label="Add context"
+                  variant="primary"
+                  busy={submit.busy}
+                  disabled={offline || !contextReady(note, clip)}
+                  onPress={() => submit.run("context")}
+                />
+                <Button small label="Cancel" variant="quiet" onPress={() => setAdding(false)} />
+              </View>
+            </View>
+          ) : null}
+          {canManage && !decision && !adding ? (
             <View style={ui.wrap}>
               {!["passed", "exception"].includes(check.status) ? (
                 <Button label="Record exception" small variant="quiet" onPress={() => setDecision("exception")} />
@@ -494,23 +623,7 @@ function CheckRow({
           ) : null}
           {details
             ? check.records.map((record) => (
-                <View style={ui.compact} key={record.id}>
-                  <Caption>
-                    {record.action} · {record.actor || "System"} · {new Date(record.at).toLocaleString()}
-                  </Caption>
-                  {record.details.actual ? <Body>{record.details.actual}</Body> : null}
-                  {record.file ? (
-                    <Attachment
-                      file={{
-                        id: record.file.id,
-                        url: attachments(project, issue) + record.file.id + "/",
-                        name: record.file.name,
-                        type: "",
-                        size: 0,
-                      }}
-                    />
-                  ) : null}
-                </View>
+                <RecordNote key={record.id} record={record} project={project} issue={issue} />
               ))
             : null}
         </>
@@ -522,12 +635,58 @@ function CheckRow({
 const checkLabels: Record<Check["status"], string> = {
   untested: "Not started",
   claimed: "In progress",
+  partial: "Partial",
   passed: "Passed",
   failed: "Failed",
   blocked: "Blocked",
   retest: "Needs retesting",
   exception: "Exception accepted",
 };
+
+function RecordNote({
+  title,
+  record,
+  project,
+  issue,
+}: {
+  title?: string;
+  record: Check["records"][number];
+  project: string;
+  issue: string;
+}) {
+  const carried = record.action === "carried";
+  const label = carried ? "Passed on earlier preview" : checkLabels[record.action as Check["status"]] || record.action;
+  const when = carried ? recordNote(record.details, "source_at") || record.at : record.at;
+  const meta = [
+    label,
+    record.actor || "System",
+    new Date(when).toLocaleString(),
+    recordNote(record.details, "device"),
+    recordNote(record.details, "device_model"),
+    recordNote(record.details, "client_version"),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  const notes = recordNote(record.details, "actual") || recordNote(record.details, "context");
+  return (
+    <View style={ui.compact}>
+      {title ? <Caption>{title}</Caption> : null}
+      <Caption>{meta}</Caption>
+      {notes ? <Body>{notes}</Body> : null}
+      {record.file ? (
+        <Attachment
+          file={{
+            id: record.file.id,
+            url: attachments(project, issue) + record.file.id + "/",
+            name: record.file.name,
+            type: "",
+            size: 0,
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
 
 function TestSteps({ check }: { check: Check }) {
   const setup = [

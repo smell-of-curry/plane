@@ -45,6 +45,7 @@ export type Room = {
 export type SidebarOrder = { sections?: string[]; people: string[]; groups: string[]; pins: string[] };
 
 export type TeamRequest = {
+  read?: boolean;
   id: string;
   room_id: string;
   message_id: number;
@@ -160,6 +161,7 @@ export type Flow = {
   can_edit: boolean;
 };
 export type ReviewSummary = {
+  identifier?: string;
   id: string;
   project_id: string;
   name: string;
@@ -194,7 +196,7 @@ export type Check = {
   players: number;
   pack?: string;
   save?: string;
-  status: "untested" | "claimed" | "passed" | "failed" | "blocked" | "retest" | "exception";
+  status: "untested" | "claimed" | "partial" | "passed" | "failed" | "blocked" | "retest" | "exception";
   tester_id: string | null;
   tester: string | null;
   records: {

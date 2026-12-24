@@ -6,6 +6,7 @@
 
 import { NativeTabs } from "expo-router/native-tabs";
 import { Platform } from "react-native";
+import { unreadWork } from "../../lib/attention";
 import { useSession } from "../../lib/session";
 import { useColors } from "../../lib/ui";
 
@@ -13,7 +14,7 @@ export default function Tabs() {
   const c = useColors(),
     { team } = useSession();
   const messages = team.rooms.reduce((n, r) => n + (r.muted ? 0 : r.unread), 0);
-  const needsYou = team.requests.length + (team.alerts?.length || 0);
+  const needsYou = unreadWork(team);
   return (
     <>
       {Platform.OS === "web" ? (
