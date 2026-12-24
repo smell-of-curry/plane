@@ -510,10 +510,19 @@ def _missing_patch(client, config, repo, path, base, head, authorize, token):
         return ""
     lines = []
     for revision in (base, head):
-        file = _current_file(client, config, repo, path, revision, authorize, token)
-        if not file or len(file["content"]) > MAX_SOURCE or _secretish(file["content"]):
+        # A PR may also change a submodule, directory or binary asset. Leave
+        # those entries explicitly incomplete without following their targets.
+        # Authorization and transport errors must still stop the read.
+        data = _contents(client, config, repo, path, revision, authorize, token)
+        if not isinstance(data, dict) or data.get("type") != "file" or not SHA.fullmatch(str(data.get("sha"))):
             return ""
-        lines.append(file["content"].splitlines(keepends=True))
+        try:
+            text = _decode(data.get("content", ""), data.get("encoding"))
+        except RepositoryError:
+            return ""
+        if len(text) > MAX_SOURCE or _secretish(text):
+            return ""
+        lines.append(text.splitlines(keepends=True))
     return "".join(difflib.unified_diff(*lines, fromfile="a/" + path, tofile="b/" + path))
 
 
