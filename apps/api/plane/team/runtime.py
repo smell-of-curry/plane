@@ -420,6 +420,11 @@ def perform(job):
     turn = job.result.get("turn", 0)
     if turn >= MAX_TURNS:
         raise Invalid()
+    if job.kind in ("linked_review", "preparation"):
+        from . import linked_reviews, preparation
+
+        worker = linked_reviews if job.kind == "linked_review" else preparation
+        return worker.perform(job)
     if job.kind == "work":
         if turn == 0:
             report(job, "started", {})

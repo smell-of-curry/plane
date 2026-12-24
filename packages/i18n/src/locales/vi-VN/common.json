@@ -1,5 +1,10 @@
 {
+  "preview": "Xem trước",
+  "history": "Lịch sử",
+  "needs_testing": "Cần kiểm thử",
   "team_qa": {
+    "previous_pass": "Đã đạt trước đó · bản dựng đã thay đổi",
+    "carried": "Đạt · cùng bản dựng",
     "other_devices": "Các thiết bị khác mà bạn gặp sự cố này (không bắt buộc)",
     "unlisted_bug": "Bạn phát hiện lỗi ngoài phạm vi kiểm thử?",
     "report_help": "Hãy bình luận trong phần đánh giá này và nêu các bước, thiết bị cùng phiên bản Minecraft. Nếu kiểm thử không đạt, hãy chọn “{report}”. Dùng “{contextLabel}” để bổ sung bằng chứng cho bài kiểm thử. “{add}” chỉ tạo bài kiểm thử mới.",

@@ -149,6 +149,9 @@ export function Preview({ build, slug, issueId }: { build: Build; slug: string; 
 }
 
 export function EvidenceEntry({ row, label }: { row: Entry; label?: string }) {
+  const { t } = useTranslation();
+  const carried = row.action === "carried";
+  const at = carried && typeof row.details.source_at === "string" ? row.details.source_at : row.at;
   const metadata = [
     row.details.device,
     row.details.device_model,
@@ -161,7 +164,7 @@ export function EvidenceEntry({ row, label }: { row: Entry; label?: string }) {
       <p className="text-body-xs-regular">
         <span className="text-body-xs-medium text-primary">{row.actor || "System"}</span>
         {" · "}
-        {label || row.action} · <time dateTime={row.at}>{displayDate(row.at)}</time>
+        {carried ? t("team_qa.carried") : label || row.action} · <time dateTime={at}>{displayDate(at)}</time>
         {!!metadata.length && <> · {metadata.join(" · ")}</>}
       </p>
       {["actual", "context", "questions", "answer", "detail", "version", "change", "risks"].map((key) => {

@@ -64,6 +64,11 @@ jobs:
           plane/tests/unit/bg_tasks/test_team_delivery.py
           plane/tests/unit/bg_tasks/test_email_notification_delivery.py
           plane/tests/contract/app/test_teamflow.py
+          plane/tests/contract/app/test_team_planning.py
+          plane/tests/contract/app/test_team_pickup.py
+          plane/tests/contract/app/test_team_preparation.py
+          plane/tests/contract/app/test_linked_reviews.py
+          plane/tests/contract/app/test_teamqa_needs_testing.py
           plane/tests/unit/utils/test_teamflow.py
           plane/tests/contract/app/test_teamqa_coverage.py
           plane/tests/contract/app/test_project_board_feature.py
@@ -90,7 +95,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: corepack enable && pnpm install --frozen-lockfile
-      - run: node --test packages/utils/tests/workspace-path.test.mjs apps/web/components/team-nav/*.test.mjs apps/web/components/team-qa/*.test.mjs
+      - run: node --test packages/utils/tests/workspace-path.test.mjs apps/web/components/team-nav/*.test.mjs apps/web/components/team-qa/*.test.mjs apps/web/components/issues/issue-detail/qa-review-layout.test.mjs
       - run: pnpm turbo run build --filter=web^... --filter=live^... --concurrency=2
       - run: |
           echo "export default {}" > "$RUNNER_TEMP/team.mjs"

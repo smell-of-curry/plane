@@ -528,6 +528,8 @@ def _read_pr(client, config, repo_key, repo, action, authorize, token):
     head = ((pull.get("head") or {}).get("sha") or "").lower()
     if not SHA.fullmatch(head):
         raise RepositoryError("The repository did not return a complete revision.")
+    if action.get("head_only") is True:
+        return {"ref": head, "state": _safe_text(pull.get("state"), 16)}
     files = _call(
         client,
         "GET",

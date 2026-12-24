@@ -12,6 +12,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@makeplane/propel/compo
 import { Badge } from "@makeplane/propel/components/badge";
 import { SubscribeOutline } from "@makeplane/propel/icons";
 import { setToast } from "@plane/blocks/toast";
+import { useTranslation } from "@plane/i18n";
 import { useAppTheme } from "@/hooks/store/use-app-theme";
 import { teamClient } from "../team/client";
 import { teamNavService } from "./api";
@@ -20,6 +21,8 @@ import {
   personName,
   teamIndexKey,
   buildNotificationItems,
+  canClearNotificationCount,
+  notificationBadgeCount,
   markRoomReadId,
   notificationItemHref,
   peopleSettingsHref,
@@ -176,16 +179,34 @@ export function TeamNotificationEffects({ workspaceSlug }: Props) {
 }
 
 export function TeamNotifications({ workspaceSlug }: Props) {
+  const { t } = useTranslation();
   const { toggleSidebar } = useAppTheme();
   const { data: index } = useTeamIndex(workspaceSlug);
   const [open, setOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
   const onNavigate = () => {
     setOpen(false);
     if (window.innerWidth < 768) toggleSidebar(true);
   };
+  const markAllRead = async () => {
+    if (clearing) return;
+    setClearing(true);
+    try {
+      await teamNavService.markAllNotificationsRead(workspaceSlug);
+      await mutate(teamIndexKey(workspaceSlug));
+    } catch {
+      setToast({
+        type: "error",
+        title: t("something_went_wrong_please_try_again"),
+      });
+    } finally {
+      setClearing(false);
+    }
+  };
   if (!index) return null;
   const items = buildNotificationItems(index);
-  const count = items.length;
+  const count = notificationBadgeCount(index);
+  const canClear = canClearNotificationCount(index);
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -208,9 +229,22 @@ export function TeamNotifications({ workspaceSlug }: Props) {
       </PopoverTrigger>
       <PopoverContent variant="rich" side="bottom" align="start" sideOffset={8} data-prevent-outside-click>
         <div className="w-80 max-w-[calc(100vw-2rem)]">
-          <div className="flex items-center justify-between border-b border-subtle px-3 py-2">
+          <div className="flex items-center justify-between gap-2 border-b border-subtle px-3 py-2">
             <h2 className="text-body-sm-semibold text-primary">Notifications</h2>
-            {count > 0 && <Badge variant="brand" size="xs" label={String(count > 99 ? "99+" : count)} />}
+            <div className="flex items-center gap-2">
+              {canClear && (
+                <button
+                  type="button"
+                  disabled={clearing}
+                  onClick={() => void markAllRead()}
+                  className="rounded px-1.5 py-0.5 text-caption-md-medium text-accent-primary hover:bg-layer-1-hover focus-visible:ring-2 focus-visible:ring-accent-strong focus-visible:outline-none disabled:opacity-60"
+                  aria-label={t("notification.options.mark_all_as_read")}
+                >
+                  {t("notification.options.mark_all_as_read")}
+                </button>
+              )}
+              {count > 0 && <Badge variant="brand" size="xs" label={String(count > 99 ? "99+" : count)} />}
+            </div>
           </div>
           {items.length === 0 ? (
             <p className="px-3 py-4 text-body-xs-regular text-tertiary">You are all caught up.</p>

@@ -4,7 +4,6 @@
 
 """Route prepared QA questions to one currently authorized human lead."""
 
-from django.conf import settings
 from django.utils import timezone
 
 from plane.db.models import IssueAssignee
@@ -12,13 +11,27 @@ from plane.db.models.module import ModuleStatus
 from plane.team.access import refresh
 from plane.team.agents import agent_for, ask, nonce
 from plane.team.models import Alert, Request
-from plane.utils.workspace_links import workspace_web_url
 
-from .access import feature, module_links, permissions
+from .access import module_links, permissions
 from .connectors import clean, digest
 from .models import Record
+from .notices import checklist_url
 
 ASKED = "Asked project lead"
+
+
+def lead_copy(review, build):
+    label = f"{review.project.identifier}-{review.issue.sequence_id}"
+    return "\n".join(
+        part
+        for part in (
+            f"Need a decision before testing {label}.",
+            clean(build.questions, 1000),
+            "Answer in Review to open testing, or reply here to keep testing on hold.",
+            checklist_url(review),
+        )
+        if part
+    )
 
 
 def _candidate_ids(review):
@@ -65,14 +78,7 @@ def ask_lead(review, build, active):
     if not target:
         return False
     key = f"qa-lead:{build.pk}:{question_digest}"
-    label = f"{review.project.identifier}-{review.issue.sequence_id}"
-    url = workspace_web_url(settings.WEB_URL, review.workspace.slug, f"/browse/{label}/#qa")
-    text = (
-        f"I need your help before testing {clean(feature(review.issue), 100)} ({label}).\n\n"
-        f"{clean(build.questions, 1000)}\n\n"
-        "If the preview is ready, use Review and answer to confirm the rules and open testing. "
-        f"If something is blocking it, reply here and keep testing on hold.\n{url}"
-    )
+    text = lead_copy(review, build)
     request_id = ask(
         str(review.workspace_id), str(review.project_id), str(agent.pk), str(target.pk),
         text, str(review.issue_id), key=key,

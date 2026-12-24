@@ -372,15 +372,16 @@ def test_qa_summary_uses_live_review_state_without_private_text(env):
     assert person["qa"] == [] and person["work"] == []
 
 
-def test_outgoing_questions_hide_recipient_and_dm_text(env):
+def test_admin_wait_shows_only_the_request_while_task_fields_hide_the_dm(env):
     env.issue.name = "Coding"
     env.issue.save(update_fields=["name"])
-    outgoing = _work_request(env, author=env.bot, recipient=env.member, issue=env.issue)
-    _work_request(env, author=env.bot, recipient=env.member, issue=env.issue)
-    _work_request(env, author=env.member, recipient=env.bot, issue=env.issue)
+    outgoing = _work_request(env, author=env.bot, recipient=env.member, issue=env.issue, text="Which route?")
+    _work_request(env, author=env.bot, recipient=env.member, issue=env.issue, text="Which route?")
+    _work_request(env, author=env.member, recipient=env.bot, issue=env.issue, text="Which route?")
     _work_request(env, author=env.bot, recipient=env.member, issue=env.issue, resolved=True)
     _work_request(env, author=env.bot, recipient=env.member, issue=env.hidden)
     person = _directory(env)
+    assert person["waiting"][0]["summary"] == "Which route?"
     assert person["questions"] == [
         {
             "identifier": f"TEAM-{env.issue.sequence_id}",

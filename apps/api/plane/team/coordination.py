@@ -309,13 +309,25 @@ def _sweep_project(project_id):
         return False
     manager = _coordinator(project, "manager")
     artist = _coordinator(project, "asset")
-    if not manager and not artist:
+    from . import agents, linked_reviews, planning, preparation
+    from plane.teamflow import pickup
+
+    engineer = _coordinator(project, "engineer")
+    reviewer = _coordinator(project, "reviewer")
+    if not any((manager, artist, engineer, reviewer)):
         return False
     if manager:
         _digest(project, manager)
         _escalate(project, manager)
     elif artist:
         _escalate(project, artist, kinds=ASSET_KINDS)
+    if agents.enabled() and project.id not in _private_ids():
+        if manager:
+            planning.sweep(project, manager)
+        if engineer and not pickup.sweep(project, engineer):
+            preparation.sweep(project, engineer)
+        if reviewer:
+            linked_reviews.sweep(project, reviewer)
     return True
 
 

@@ -4,12 +4,16 @@
  * See the LICENSE file for details.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   activeRoomIdFromPath,
   inQuietHours,
   alertHref,
   buildNotificationItems,
+  canClearNotificationCount,
   markRoomReadId,
   notificationBadgeCount,
   notificationItemHref,
@@ -20,6 +24,9 @@ import {
   shouldOsNotify,
   snapshotRoomUnread,
 } from "./helpers.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const read = (name) => readFileSync(join(here, name), "utf8");
 
 const room = (id, overrides = {}) => ({
   id,
@@ -201,4 +208,36 @@ test("quiet hours use the profile timezone and wrap past midnight", () => {
   assert.equal(inQuietHours(preferences, "UTC", at), false);
   assert.equal(inQuietHours(preferences, "America/New_York", new Date("2026-12-21T12:00:00Z")), false);
   assert.equal(inQuietHours({ quiet_start: "09:00", quiet_end: "12:00" }, "UTC", at), true);
+});
+
+test("clear count is offered only while the current index still has badge rows", () => {
+  const empty = { me: "me", people: [], rooms: [room("read", { unread: 0 })], requests: [], alerts: [] };
+  const unread = {
+    me: "me",
+    people: [],
+    rooms: [room("live", { unread: 4 })],
+    requests: [],
+    alerts: [],
+  };
+  assert.equal(canClearNotificationCount(empty), false);
+  assert.equal(canClearNotificationCount(unread), true);
+  unread.rooms[0].unread = 0;
+  assert.equal(canClearNotificationCount(unread), false);
+});
+
+test("bell clear count posts current-user mark-all-read and reloads the team index", () => {
+  const bell = read("notifications.tsx");
+  const api = read("api.ts");
+  assert.match(bell, /canClearNotificationCount/);
+  assert.match(bell, /markAllNotificationsRead\(workspaceSlug\)/);
+  assert.match(bell, /mutate\(teamIndexKey\(workspaceSlug\)\)/);
+  assert.match(bell, /t\("notification\.options\.mark_all_as_read"\)/);
+  assert.match(bell, /something_went_wrong_please_try_again/);
+  assert.match(api, /\/api\/workspaces\/\$\{workspaceSlug\}\/team\/notifications\/read\//);
+});
+
+test("read requests stay actionable without keeping a badge", () => {
+  const index = { me: "me", rooms: [], alerts: [], requests: [{ id: "r", recipient_id: "me", read: true }] };
+  assert.equal(buildNotificationItems(index).length, 1);
+  assert.equal(notificationBadgeCount(index), 0);
 });

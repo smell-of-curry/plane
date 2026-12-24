@@ -1,5 +1,10 @@
 {
+  "preview": "Previzualizare",
+  "history": "Istoric",
+  "needs_testing": "De testat",
   "team_qa": {
+    "previous_pass": "Test trecut anterior · versiune modificată",
+    "carried": "Trecut · aceeași versiune",
     "other_devices": "Alte dispozitive pe care ați observat problema (opțional)",
     "unlisted_bug": "Ați găsit o eroare pe care aceste teste nu o acoperă?",
     "report_help": "Indicați pașii, dispozitivele și versiunea Minecraft într-un comentariu la această evaluare. Dacă un test eșuează, alegeți „{report}”. Cu „{contextLabel}” adăugați dovezi la test. „{add}” doar creează un test nou.",

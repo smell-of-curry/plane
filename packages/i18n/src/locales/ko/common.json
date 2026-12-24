@@ -1,5 +1,10 @@
 {
+  "preview": "미리보기",
+  "history": "히스토리",
+  "needs_testing": "테스트 필요",
   "team_qa": {
+    "previous_pass": "이전 테스트 통과 · 빌드 변경됨",
+    "carried": "통과 · 동일한 빌드",
     "other_devices": "같은 문제가 발생한 다른 기기(선택 사항)",
     "unlisted_bug": "테스트 범위 밖의 버그를 발견하셨나요?",
     "report_help": "이 검토의 댓글에 재현 단계, 기기 및 Minecraft 버전을 적어 주세요. 테스트에 실패하면 ‘{report}’를 선택하세요. ‘{contextLabel}’으로 테스트에 증빙 자료를 추가할 수 있습니다. ‘{add}’는 새 테스트만 만듭니다.",

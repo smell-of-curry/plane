@@ -15,10 +15,12 @@ interface IPeekOverviewProperties {
   issueId: string;
   disabled: boolean;
   issueOperations: TIssueOperations;
+  /** Mobile detail fallback for QA reviews; peek leaves this unset. */
+  showPrimaryProperties?: boolean;
 }
 
 export const PeekOverviewProperties = observer(function PeekOverviewProperties(props: IPeekOverviewProperties) {
-  const { workspaceSlug, projectId, issueId, issueOperations, disabled } = props;
+  const { workspaceSlug, projectId, issueId, issueOperations, disabled, showPrimaryProperties = false } = props;
 
   return (
     <div className="flex w-full flex-col gap-4 py-6">
@@ -28,6 +30,7 @@ export const PeekOverviewProperties = observer(function PeekOverviewProperties(p
         issueId={issueId}
         issueOperations={issueOperations}
         disabled={disabled}
+        showPrimaryProperties={showPrimaryProperties}
       />
     </div>
   );

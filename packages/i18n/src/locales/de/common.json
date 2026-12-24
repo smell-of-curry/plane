@@ -1,5 +1,10 @@
 {
+  "preview": "Vorschau",
+  "history": "Verlauf",
+  "needs_testing": "Zu testen",
   "team_qa": {
+    "previous_pass": "Früher bestanden · Build geändert",
+    "carried": "Bestanden · gleicher Build",
     "other_devices": "Weitere Geräte, auf denen Sie das Problem beobachtet haben (optional)",
     "unlisted_bug": "Haben Sie einen Fehler außerhalb dieser Tests gefunden?",
     "report_help": "Hinterlassen Sie bei dieser Prüfung einen Kommentar mit den Schritten, Geräten und der Minecraft-Version. Schlägt ein Test fehl, wählen Sie „{report}“. Mit „{contextLabel}“ fügen Sie einem Test Belege hinzu. „{add}“ erstellt nur einen neuen Test.",

@@ -1,5 +1,10 @@
 {
+  "preview": "Förhandsgranskning",
+  "history": "Historik",
+  "needs_testing": "Behöver testas",
   "team_qa": {
+    "previous_pass": "Tidigare godkänt · ändrad version",
+    "carried": "Godkänt · samma version",
     "other_devices": "Andra enheter där du såg problemet (valfritt)",
     "unlisted_bug": "Hittade du ett fel utanför de här kontrollerna?",
     "report_help": "Kommentera granskningen med stegen, enheterna och Minecraft-versionen. Om en kontroll misslyckas väljer du ”{report}”. Med ”{contextLabel}” lägger du till underlag för en kontroll. ”{add}” skapar bara ett nytt test.",

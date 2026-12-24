@@ -1,5 +1,10 @@
 {
+  "preview": "Önizleme",
+  "history": "Geçmiş",
+  "needs_testing": "Test bekliyor",
   "team_qa": {
+    "previous_pass": "Daha önce geçti · sürüm değişti",
+    "carried": "Geçti · aynı sürüm",
     "other_devices": "Bu sorunu gördüğünüz diğer cihazlar (isteğe bağlı)",
     "unlisted_bug": "Bu testlerin kapsamı dışında bir hata mı buldunuz?",
     "report_help": "Bu incelemeye yorum yazarak adımları, cihazları ve Minecraft sürümünü belirtin. Test başarısız olursa “{report}” seçeneğini kullanın. “{contextLabel}” ile teste kanıt ekleyebilirsiniz. “{add}” yalnızca yeni bir test oluşturur.",

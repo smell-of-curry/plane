@@ -16,11 +16,11 @@ from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, Project
+from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, ModuleIssue, Project
 from plane.db.models.state import StateGroup
 from plane.db.models.project import ROLE
 
-from .access import TeamView, active, item, project_ids, projects, refresh, visible_rooms
+from .access import STAGE_TITLES, TeamView, active, item, project_ids, projects, refresh, visible_rooms
 
 from .models import Agent, Audit, Device, Message, Profile, Update
 
@@ -218,6 +218,7 @@ def _person(user, profile, agent, projects):
         "backup": (profile.backup if profile else "") or "",
         "devices": _devices(profile),
         "automated": automated,
+        "agent_role": agent.role if automated else "",
         "owner": owner,
         "permissions": permissions,
         "paused": paused,
@@ -317,7 +318,7 @@ def _post(pid, author_id, project_id, text, created_at, kind, issue=None, room_i
         "text": text or "",
         "created_at": iso(created_at),
         "kind": kind,
-        "item": item(issue) if issue is not None else None,
+        "item": item(issue, module_name="") if issue is not None else None,
         "room_id": str(room_id) if room_id else None,
         "message_id": message_id,
         "_sort": created_at or timezone.now(),
@@ -412,6 +413,11 @@ def _collect_activity(project_ids_):
         .exclude(issue__state__group=StateGroup.TRIAGE.value)
         .filter(Q(verb="created") | Q(field__in=MEANINGFUL) | Q(issue_comment_id__isnull=False))
         .select_related("issue", "issue__project", "issue__state")
+        .only(
+            "created_at", "actor_id", "project_id", "field", "verb", "comment", "new_value", "issue_comment_id",
+            "issue__name", "issue__sequence_id", "issue__deleted_at", "issue__archived_at", "issue__is_draft",
+            "issue__project__identifier", "issue__state__group", "issue__state__name",
+        )
         .order_by("-created_at", "-id")[:400]
     )
     rows.sort(key=lambda row: (row.created_at, str(row.id)))
@@ -485,14 +491,14 @@ def _collect_blockers(project_ids_):
         .exclude(related_issue__state__group__in=CLOSED)
         .exclude(issue__archived_at__isnull=False)
         .exclude(related_issue__archived_at__isnull=False)
-        .select_related("issue", "issue__project", "issue__state", "related_issue", "related_issue__project")
+        .select_related("issue", "issue__project", "issue__state", "related_issue", "related_issue__project", "related_issue__state")
         .order_by("-created_at")[:40]
     )
     for relation in relations:
         if not _live_issue(relation.issue, relation.project_id) or not _live_issue(relation.related_issue):
             continue
-        blocked = item(relation.issue)
-        blocker = item(relation.related_issue)
+        blocked = item(relation.issue, module_name="")
+        blocker = item(relation.related_issue, module_name="")
         posts.append(
             _post(
                 f"blocker:{relation.id}",
@@ -531,7 +537,7 @@ def _collect_reviews(workspace_id, project_ids_):
         issue = build.review.issue
         if not _live_issue(issue, build.review.project_id):
             continue
-        packed = item(issue)
+        packed = item(issue, module_name="")
         posts.append(
             _post(
                 f"review:{issue.id}",
@@ -559,8 +565,25 @@ def feed_posts(workspace_id, user_id, author_id=None):
     if author_id:
         posts = [post for post in posts if post["author_id"] == str(author_id)]
     posts.sort(key=lambda post: post["_sort"], reverse=True)
+    # Resolve stage names once, only for visible rows that survived sorting.
+    page = posts[:FEED_LIMIT]
+    stages = [p["item"] for p in page if p["item"] and p["item"]["name"] in STAGE_TITLES]
+    if stages:
+        names = {}
+        for issue_id, title in ModuleIssue.objects.filter(
+            issue_id__in={row["id"] for row in stages},
+            project_id=F("issue__project_id"),
+            module__project_id=F("issue__project_id"),
+            module__workspace_id=workspace_id,
+            module__deleted_at=None,
+            module__archived_at=None,
+        ).order_by("-created_at", "-id").values_list("issue_id", "module__name"):
+            names.setdefault(str(issue_id), title)
+        for row in stages:
+            if name := names.get(row["id"]):
+                row["name"] = f"{name} · {row['name']}"
     trimmed = []
-    for post in posts[:FEED_LIMIT]:
+    for post in page:
         post.pop("_sort", None)
         trimmed.append(post)
     return trimmed

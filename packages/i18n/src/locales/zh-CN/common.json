@@ -1,5 +1,10 @@
 {
+  "preview": "预览",
+  "history": "历史",
+  "needs_testing": "待测试",
   "team_qa": {
+    "previous_pass": "此前已通过 · 构建已更改",
+    "carried": "已通过 · 构建未变",
     "other_devices": "您发现同一问题的其他设备（可选）",
     "unlisted_bug": "发现了这些测试未涵盖的错误？",
     "report_help": "请在本次评审下留言，说明复现步骤、设备和 Minecraft 版本。如果测试失败，请选择“{report}”。“{contextLabel}”可为测试添加证据。“{add}”只会创建新测试。",

@@ -1,5 +1,10 @@
 {
+  "preview": "Voorbeeld",
+  "history": "Geschiedenis",
+  "needs_testing": "Te testen",
   "team_qa": {
+    "previous_pass": "Eerder geslaagd · gewijzigde build",
+    "carried": "Geslaagd · zelfde build",
     "other_devices": "Andere apparaten waarop u het probleem hebt gezien (optioneel)",
     "unlisted_bug": "Een bug gevonden die buiten deze tests valt?",
     "report_help": "Vermeld de stappen, apparaten en Minecraft-versie in een reactie bij deze beoordeling. Als een test mislukt, kiest u ‘{report}’. Met ‘{contextLabel}’ voegt u bewijs toe aan een test. Met ‘{add}’ maakt u alleen een nieuwe test aan.",

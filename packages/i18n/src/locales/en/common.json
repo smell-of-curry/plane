@@ -1,5 +1,10 @@
 {
+  "preview": "Preview",
+  "history": "History",
+  "needs_testing": "Needs Testing",
   "team_qa": {
+    "previous_pass": "Earlier pass · changed build",
+    "carried": "Passed · unchanged build",
     "other_devices": "Other devices where you saw this problem (optional)",
     "unlisted_bug": "Found a bug outside these checks?",
     "report_help": "Comment on this review with the steps, devices and Minecraft version. If a check fails, choose “{report}”. “{contextLabel}” adds evidence to a check. “{add}” only creates a new test.",

@@ -8,7 +8,7 @@ from collections import Counter
 
 from plane.team.models import Update
 
-from .access import feature, signal
+from .access import signal
 from .connectors import clean, digest
 from .models import Check, Notice, Record
 
@@ -91,6 +91,20 @@ def _platforms(counts):
     return ", ".join(f"{name} ×{count}" for name, count in sorted(counts.items())) or "none"
 
 
+def coverage_digest(server, total, passed, excepted, claimed, failed, blocked, covered, unsupported):
+    """Project-feed QA summary. Feed already shows the work item; keep counts testers scan."""
+    lines = [
+        f"QA on {clean(server)}",
+        f"{passed}/{total} passed · {excepted} excepted · {claimed} in progress · "
+        f"{failed} failed · {blocked} blocked.",
+        f"Requested or testing: {_platforms(covered)}.",
+    ]
+    if unsupported:
+        lines.append(f"No available tester: {_platforms(unsupported)}.")
+    lines.append("Open QA to claim a remaining check.")
+    return "\n".join(lines)
+
+
 def publish(review, build, testers, profiles, author_id):
     """Post to the project feed only when coverage, failures or a quarter of progress changes. No names or join."""
     checks = list(build.checks.filter(revised_at=None))
@@ -123,16 +137,21 @@ def publish(review, build, testers, profiles, author_id):
     # Only the latest summary is remembered, so a state that returns is reported again.
     receipts.delete()
     Notice.objects.create(key=key, build=build)
-    lines = [
-        f"{review.project.identifier}-{review.issue.sequence_id} · {clean(feature(review.issue))} · "
-        f"QA on {clean(build.evidence['server'])}",
-        f"{passed}/{len(checks)} passed · {excepted} excepted · {status[Check.Status.CLAIMED]} in progress · "
-        f"{failed} failed · {blocked} blocked.",
-        f"Requested or testing: {_platforms(covered)}.",
-    ]
-    if unsupported:
-        lines.append(f"No available tester: {_platforms(unsupported)}.")
     Update.objects.create(
-        project=review.project, author_id=author_id, item=review.issue, kind="qa", text="\n".join(lines)
+        project=review.project,
+        author_id=author_id,
+        item=review.issue,
+        kind="qa",
+        text=coverage_digest(
+            build.evidence["server"],
+            len(checks),
+            passed,
+            excepted,
+            status[Check.Status.CLAIMED],
+            failed,
+            blocked,
+            covered,
+            unsupported,
+        ),
     )
     signal(review)

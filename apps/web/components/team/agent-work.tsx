@@ -15,6 +15,7 @@ import {
   idleReason,
   isOverdue,
   nextAction,
+  openTasks,
   stateLabels,
   taskStatus,
   waitHref,
@@ -35,9 +36,9 @@ const runLabels = {
 
 export function AgentStatus({ person, compact = false }: { person: TeamPerson; compact?: boolean }) {
   const task = person.work?.[0];
-  const state = person.paused ? "paused" : task?.status;
+  const state = person.paused ? "paused" : task?.status ?? (person.waiting?.length ? "waiting" : undefined);
   if (compact && !state) return null;
-  const label = !compact && task ? taskStatus(person, task).label : state ? stateLabels[state] : "Idle";
+  const label = !compact && task ? taskStatus(person, task).label : state ? stateLabels[state] : person.automated && person.idle === "no_work" ? "Between tasks" : "Idle";
   return (
     <span
       className={cn(
@@ -92,7 +93,7 @@ export function WaitCard(props: { slug: string; person: TeamPerson; wait: TeamWa
       <span className="block text-body-xs-medium break-words text-primary">
         {person.id === index.me ? "You are" : `${person.name} is`} waiting on {waitingOn(wait, index, person.id)}
       </span>
-      {text && <span className="line-clamp-3 text-body-xs-regular break-words text-secondary">{text}</span>}
+      {text && !wait.target && <span className="block text-body-xs-regular break-words text-secondary">{text}</span>}
       <span className="block text-body-xs-regular break-words text-secondary">Next: {nextAction(wait)}</span>
       <span className="flex flex-wrap gap-x-2 text-caption-md-regular text-tertiary">
         {subject && <span className="break-words">{subject}</span>}
@@ -148,7 +149,7 @@ export function LastActivity({ slug, person }: { slug: string; person: TeamPerso
 
 export function AgentWork({ slug, person, index }: { slug: string; person: TeamPerson; index: WorkIndex }) {
   const [expanded, setExpanded] = useState(false);
-  const tasks = person.work ?? [];
+  const tasks = openTasks(person);
   const waits = person.waiting ?? [];
   const checks = person.checks ?? [];
   const reason = idleReason(person);
@@ -156,10 +157,10 @@ export function AgentWork({ slug, person, index }: { slug: string; person: TeamP
     <section aria-label={`Current work for ${person.name}`} className="mb-4 space-y-2">
       <div className="flex items-center justify-between gap-2">
         <h3 className="text-body-sm-medium text-primary">Current work</h3>
-        {(person.automated || tasks.length > 0) && <AgentStatus person={person} />}
+        {(person.automated || (person.work?.length ?? 0) > 0) && <AgentStatus person={person} />}
       </div>
       <LastActivity slug={slug} person={person} />
-      {(reason || (!tasks.length && !checks.length)) && (
+      {(reason || (!tasks.length && !checks.length && !waits.length)) && (
         <p className="text-body-xs-regular text-secondary">{reason || "No current work in projects you can access."}</p>
       )}
       {waits.length > 0 && (

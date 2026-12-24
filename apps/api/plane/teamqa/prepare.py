@@ -278,6 +278,17 @@ def _context(review, build):
     }
 
 
+def _coverage_key(spec):
+    # Changing the responsible stage or cosmetic copy is not new player coverage.
+    return tuple(
+        " ".join(str(spec.get(key, default)).split()).casefold().rstrip(".")
+        for key, default in (
+            ("action", ""), ("setup", ""), ("expected", ""), ("players", 1),
+            ("platform", "Any"), ("pack", "either"), ("save", "either"),
+        )
+    )
+
+
 def prepare(build):
     from plane.team.agents import agent_for, prepare_review
 
@@ -310,10 +321,12 @@ def prepare(build):
             build.questions = clean(rows.get("questions"), 1000) or "A lead should add the missing acceptance checks."
         else:
             build.questions = clean(rows.get("questions"), 1000)
-        signatures = set(build.checks.filter(revised_at=None).values_list("signature", flat=True))
+        active = build.checks.filter(revised_at=None)
+        signatures = set(active.values_list("signature", flat=True))
+        coverage = {_coverage_key(item) for item in active.values_list("spec", flat=True)}
         for spec in rows.get("checks", []):
             signature = digest(spec)
-            if signature in signatures:
+            if signature in signatures or _coverage_key(spec) in coverage:
                 continue
             if len(signatures) >= 100:
                 if not build.questions:
@@ -321,6 +334,7 @@ def prepare(build):
                 break
             Check.objects.create(build=build, signature=signature, spec=spec)
             signatures.add(signature)
+            coverage.add(_coverage_key(spec))
         build.change = clean(rows.get("change"), 2000)
         build.risks = clean(rows.get("risks"), 2000)
         build.prepared_at = timezone.now()

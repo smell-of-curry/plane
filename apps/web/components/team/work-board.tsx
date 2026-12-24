@@ -9,7 +9,7 @@ import Link from "next/link";
 import { peoplePath } from "./helpers";
 import { AgentStatus, CheckCard, LastActivity, TaskCard, WaitCard } from "./agent-work";
 import type { TeamPerson } from "./types";
-import { boardRows, idleReason } from "./work-summary";
+import { boardRows, idleReason, openTasks } from "./work-summary";
 import type { WorkIndex } from "./work-summary";
 
 const WAITS_SHOWN = 6;
@@ -37,7 +37,7 @@ function PersonLink({ slug, person, me }: { slug: string; person: TeamPerson; me
 }
 
 function PersonWork({ slug, person, me }: { slug: string; person: TeamPerson; me: string }) {
-  const tasks = person.work ?? [];
+  const tasks = openTasks(person);
   const checks = person.checks ?? [];
   const [open, setOpen] = useState(false);
   const limit = open ? Infinity : ITEMS_SHOWN;
@@ -46,7 +46,7 @@ function PersonWork({ slug, person, me }: { slug: string; person: TeamPerson; me
     <li className="min-w-0 space-y-2 rounded-lg border border-subtle bg-surface-1 p-3">
       <div className="flex items-center justify-between gap-2">
         <PersonLink slug={slug} person={person} me={me} />
-        {tasks.length > 0 && <AgentStatus person={person} />}
+        {(person.work?.length ?? 0) > 0 && <AgentStatus person={person} />}
       </div>
       <LastActivity slug={slug} person={person} />
       {reason && <p className="text-body-xs-regular text-secondary">{reason}</p>}

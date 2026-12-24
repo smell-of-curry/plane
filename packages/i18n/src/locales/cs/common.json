@@ -1,5 +1,10 @@
 {
+  "preview": "Náhled",
+  "history": "Historie",
+  "needs_testing": "K otestování",
   "team_qa": {
+    "previous_pass": "Dřívější úspěšný test · změněné sestavení",
+    "carried": "Úspěšný test · stejné sestavení",
     "other_devices": "Další zařízení, na kterých jste problém zaznamenali (nepovinné)",
     "unlisted_bug": "Našli jste chybu, které se tyto testy netýkají?",
     "report_help": "Do komentáře k této kontrole uveďte postup, zařízení a verzi hry Minecraft. Pokud test selže, vyberte „{report}“. Volbou „{contextLabel}“ přidáte k testu podklady. Volba „{add}“ pouze vytvoří nový test.",

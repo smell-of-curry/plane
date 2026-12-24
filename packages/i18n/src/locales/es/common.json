@@ -1,5 +1,10 @@
 {
+  "preview": "Vista previa",
+  "history": "Historial",
+  "needs_testing": "Por probar",
   "team_qa": {
+    "previous_pass": "Prueba anterior superada · versión modificada",
+    "carried": "Superada · misma versión",
     "other_devices": "Otros dispositivos en los que detectó el problema (opcional)",
     "unlisted_bug": "¿Encontró un error que estas pruebas no cubren?",
     "report_help": "Deje un comentario en esta revisión con los pasos, los dispositivos y la versión de Minecraft. Si falla una prueba, seleccione «{report}». Con «{contextLabel}» puede añadir pruebas de lo ocurrido. «{add}» solo crea una nueva prueba.",

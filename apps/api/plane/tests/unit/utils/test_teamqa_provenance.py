@@ -258,7 +258,7 @@ def test_due_claims_and_lead_escalation_respect_local_working_days():
     active = {role: SimpleNamespace(user_timezone="UTC") for role in ("tester", "lead", "manager")}
     testers = {"tester": active["tester"]}
     with (
-        patch("plane.teamqa.notices.feature", return_value="Review"),
+        patch("plane.teamqa.notices._label", return_value="PRJ-7"),
         patch("plane.teamqa.notices._once") as post,
         patch("plane.teamqa.notices._lead_ids", side_effect=lambda review, role, active: {role or "lead"}),
         patch("plane.teamqa.notices.timezone.now", return_value=friday) as clock,

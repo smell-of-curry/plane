@@ -183,7 +183,7 @@ def submit(agent, key, kind, project_id=None, issue_id=None, context=None, messa
     jobs = Job.objects.filter(agent=current)
     if jobs.filter(created_at__gte=now() - timedelta(days=1)).count() >= current.daily_limit:
         return None
-    if kind == "work" and jobs.filter(status__in=["pending", "running"]).count() >= current.concurrency:
+    if kind in ("work", "linked_review", "preparation") and jobs.filter(status__in=["pending", "running"]).count() >= current.concurrency:
         return None
     job = Job.objects.create(
         agent=current,
@@ -257,6 +257,12 @@ def allowed(job):
     agent = eligible(ws, job.project_id).filter(pk=job.agent_id).first()
     if not agent or not enabled():
         return False
+    if job.kind in ("linked_review", "preparation"):
+        from . import linked_reviews, preparation
+        from .coordination import _coordinate, _private_ids
+
+        worker = linked_reviews if job.kind == "linked_review" else preparation
+        return "coordinate" in agent.permissions and job.project_id not in _private_ids() and _coordinate(job.project_id) and worker.allowed(job)
     if job.kind == "work":
         from plane.teamflow.engine import authorized
 
