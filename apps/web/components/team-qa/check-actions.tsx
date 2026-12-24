@@ -9,7 +9,7 @@ import type { FormEvent } from "react";
 import { useTranslation } from "@plane/i18n";
 import { setToast } from "@plane/blocks/toast";
 import { ActionButton, Choices, EvidenceField, Field, formClass, gridClass, inputClass, lineClass } from "./fields";
-import { checkActions, fileField, formFields } from "./helpers";
+import { checkActions, devices, fileField, formFields, resultFields } from "./helpers";
 import type { Panel, TestCase } from "./types";
 
 type Mode = "context" | "passed" | "failed" | "blocked" | "exception" | "retest" | "late report";
@@ -39,9 +39,8 @@ const savedMessages: Record<Exclude<Mode, "context" | "passed">, string> = {
   "late report": "Evidence saved to the earlier preview",
 };
 
-const devices = ["PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch"];
-
-function DeviceFields({ item, client, pass }: { item: TestCase; client: boolean; pass: boolean }) {
+function DeviceFields({ item, mode }: { item: TestCase; mode: Mode }) {
+  const client = mode === "passed" || mode === "failed";
   const { t } = useTranslation();
   const [selected, setSelected] = useState("");
   const device = client ? "Device" : "Device (optional)";
@@ -78,7 +77,22 @@ function DeviceFields({ item, client, pass }: { item: TestCase; client: boolean;
           />
         </Field>
       </div>
-      {pass && selected && item.platform !== "Any" && item.platform !== selected && (
+      {mode === "failed" && selected && (
+        <fieldset className="min-w-0">
+          <legend className="mb-1 text-body-xs-medium text-secondary">{t("team_qa.other_devices")}</legend>
+          <div className={lineClass}>
+            {devices.map((option) =>
+              option === selected ? null : (
+                <label key={option} className="flex cursor-pointer items-center gap-1.5 py-1 text-body-sm-regular">
+                  <input type="checkbox" name="other_device" value={option} />
+                  {option}
+                </label>
+              )
+            )}
+          </div>
+        </fieldset>
+      )}
+      {mode === "passed" && selected && item.platform !== "Any" && item.platform !== selected && (
         <p role="status" className="text-warning-primary">
           {t("team_qa.partial")} · {t("team_qa.needs_device", { device: item.platform })}
         </p>
@@ -138,7 +152,7 @@ function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
-    const fields = { ...formFields(form), check_id: item.id };
+    const fields = { ...resultFields(mode, new FormData(form)), check_id: item.id };
     if (await send(mode, fields, fileField(form, "evidence_id"))) {
       setToast({
         type: "success",
@@ -157,7 +171,7 @@ function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase
         {title} · {panel.build.server}
       </h5>
 
-      {outcome && <DeviceFields item={item} client={client} pass={mode === "passed"} />}
+      {outcome && <DeviceFields item={item} mode={mode} />}
       {context && <p className="text-secondary">{t("team_qa.context_hint")}</p>}
       <Field title={notes}>
         <textarea
@@ -200,6 +214,7 @@ function ResultForm({ panel, item, mode, close }: { panel: Panel; item: TestCase
 }
 
 export function EditCheck({ panel, item, close }: { panel: Panel; item?: TestCase; close: () => void }) {
+  const { t } = useTranslation();
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const spec = formFields(event.currentTarget);
@@ -264,7 +279,7 @@ export function EditCheck({ panel, item, close }: { panel: Panel; item?: TestCas
       </div>
       {item && <p>Editing creates a new check that requires retesting. Earlier results remain in history.</p>}
       <div className={lineClass}>
-        <ActionButton label={item ? "Save revision" : "Add check"} primary submit disabled={panel.busy} />
+        <ActionButton label={item ? "Save revision" : t("team_qa.add_check")} primary submit disabled={panel.busy} />
         <ActionButton label="Cancel" onClick={close} disabled={panel.busy} />
       </div>
     </form>
@@ -321,7 +336,7 @@ export function CheckActions({ panel, item, onStart, leadOpen, onContext }: Acti
         {choices.record && (
           <>
             <ActionButton label="Pass" primary onClick={() => choose("passed")} disabled={busy} />
-            <ActionButton label="Report a problem" onClick={() => choose("failed")} disabled={busy} />
+            <ActionButton label={t("team_qa.report_problem")} onClick={() => choose("failed")} disabled={busy} />
             <ActionButton label="Can’t test" onClick={() => choose("blocked")} disabled={busy} />
           </>
         )}

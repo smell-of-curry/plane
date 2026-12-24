@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Perangkat lain tempat Anda menemukan masalah ini (opsional)",
+    "unlisted_bug": "Menemukan bug di luar pengujian ini?",
+    "report_help": "Tuliskan langkah-langkah, perangkat, dan versi Minecraft dalam komentar di tinjauan ini. Jika pengujian gagal, pilih “{report}”. “{contextLabel}” menambahkan bukti ke pengujian. “{add}” hanya membuat pengujian baru.",
+    "report_problem": "Laporkan masalah",
+    "add_check": "Tambahkan pengujian",
     "add_context": "Tambahkan konteks",
     "context_saved": "Konteks disimpan",
     "context_hint": "Tambahkan catatan atau file tanpa mengubah hasil atau mengambil alih pengujian.",

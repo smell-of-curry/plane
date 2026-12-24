@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Ďalšie zariadenia, na ktorých ste zaznamenali problém (nepovinné)",
+    "unlisted_bug": "Našli ste chybu, ktorú tieto testy nepokrývajú?",
+    "report_help": "V komentári k tejto kontrole uveďte postup, zariadenia a verziu hry Minecraft. Ak test zlyhá, vyberte možnosť „{report}“. Pomocou možnosti „{contextLabel}“ pridáte k testu dôkazy. Možnosť „{add}“ iba vytvorí nový test.",
+    "report_problem": "Nahlásiť problém",
+    "add_check": "Pridať test",
     "add_context": "Pridať podrobnosti",
     "context_saved": "Podrobnosti uložené",
     "context_hint": "Pridajte poznámky alebo súbor bez zmeny výsledku alebo prevzatia testu.",

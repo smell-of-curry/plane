@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Các thiết bị khác mà bạn gặp sự cố này (không bắt buộc)",
+    "unlisted_bug": "Bạn phát hiện lỗi ngoài phạm vi kiểm thử?",
+    "report_help": "Hãy bình luận trong phần đánh giá này và nêu các bước, thiết bị cùng phiên bản Minecraft. Nếu kiểm thử không đạt, hãy chọn “{report}”. Dùng “{contextLabel}” để bổ sung bằng chứng cho bài kiểm thử. “{add}” chỉ tạo bài kiểm thử mới.",
+    "report_problem": "Báo cáo sự cố",
+    "add_check": "Thêm bài kiểm thử",
     "add_context": "Thêm thông tin",
     "context_saved": "Đã lưu thông tin",
     "context_hint": "Thêm ghi chú hoặc tệp mà không thay đổi kết quả hay nhận việc kiểm thử.",

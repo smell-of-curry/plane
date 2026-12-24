@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Other devices where you saw this problem (optional)",
+    "unlisted_bug": "Found a bug outside these checks?",
+    "report_help": "Comment on this review with the steps, devices and Minecraft version. If a check fails, choose “{report}”. “{contextLabel}” adds evidence to a check. “{add}” only creates a new test.",
+    "report_problem": "Report a problem",
+    "add_check": "Add check",
     "add_context": "Add context",
     "context_saved": "Context saved",
     "context_hint": "Add notes or a file without changing the result or taking the check.",

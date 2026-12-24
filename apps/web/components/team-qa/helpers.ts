@@ -134,8 +134,23 @@ export function compact(value: string) {
   return /^[a-f0-9]{40}$/.test(value) ? value.slice(0, 10) : value;
 }
 
-export function formFields(form: HTMLFormElement) {
-  return Object.fromEntries(Array.from(new FormData(form)).filter(([, value]) => typeof value === "string"));
+export const devices = ["PC", "Mobile", "Xbox", "PlayStation", "Nintendo Switch"];
+
+export function formFields(form: HTMLFormElement | FormData) {
+  const data = form instanceof FormData ? form : new FormData(form);
+  return Object.fromEntries(Array.from(data).filter(([, value]) => typeof value === "string"));
+}
+
+export function resultFields(mode: string, data: FormData) {
+  const fields = formFields(data);
+  delete fields.other_device;
+  const primary = fields.device;
+  if (mode === "failed" && typeof primary === "string" && primary) {
+    const selected = new Set(data.getAll("other_device"));
+    const others = devices.filter((option) => option !== primary && selected.has(option));
+    fields.device = [primary, ...others].join(", ");
+  }
+  return fields;
 }
 
 export function fileField(form: HTMLFormElement, field: "screenshot_id" | "evidence_id") {

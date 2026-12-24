@@ -291,6 +291,7 @@ const filterClass =
   "min-w-0 max-w-full cursor-pointer rounded-md border border-subtle bg-surface-1 px-2 py-1.5 text-body-xs-medium text-primary";
 
 function ManageChecks({ panel, ready }: { panel: Panel; ready: boolean }) {
+  const { t } = useTranslation();
   const { review, build, busy, send } = panel;
   const [adding, setAdding] = useState(false);
   if (!review.can_manage || !canEditChecks(review, build)) return null;
@@ -298,7 +299,7 @@ function ManageChecks({ panel, ready }: { panel: Panel; ready: boolean }) {
   const resPending = build.prs.some((pr) => pr.role === "res" && pr.ci !== "success");
   return (
     <div className={lineClass}>
-      <ActionButton label="Add check" onClick={() => setAdding(true)} disabled={busy} />
+      <ActionButton label={t("team_qa.add_check")} onClick={() => setAdding(true)} disabled={busy} />
       {ready && !build.questions && (
         <ActionButton
           label="Approve testing"
@@ -332,6 +333,20 @@ export function Checklist({ panel }: { panel: Panel }) {
   };
   return (
     <div className="min-w-0 space-y-3">
+      {canEditChecks(review, build) && (
+        <details className="text-body-sm-regular text-secondary">
+          <summary className="w-fit cursor-pointer text-accent-primary hover:underline">
+            {t("team_qa.unlisted_bug")}
+          </summary>
+          <p className="mt-1 max-w-prose">
+            {t("team_qa.report_help", {
+              report: t("team_qa.report_problem"),
+              contextLabel: t("team_qa.add_context"),
+              add: t("team_qa.add_check"),
+            })}
+          </p>
+        </details>
+      )}
       {build.checks.length > 0 && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">

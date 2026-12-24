@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Otros dispositivos en los que detectó el problema (opcional)",
+    "unlisted_bug": "¿Encontró un error que estas pruebas no cubren?",
+    "report_help": "Deje un comentario en esta revisión con los pasos, los dispositivos y la versión de Minecraft. Si falla una prueba, seleccione «{report}». Con «{contextLabel}» puede añadir pruebas de lo ocurrido. «{add}» solo crea una nueva prueba.",
+    "report_problem": "Informar de un problema",
+    "add_check": "Añadir prueba",
     "add_context": "Añadir contexto",
     "context_saved": "Contexto guardado",
     "context_hint": "Añada notas o un archivo sin cambiar el resultado ni hacerse cargo de la prueba.",
