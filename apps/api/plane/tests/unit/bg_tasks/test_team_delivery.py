@@ -792,3 +792,79 @@ def test_stale_qa_alert_is_not_delivered(team_env):
     assert (alert.receipt or {}).get("skipped") == "qa_closed"
     expo.assert_not_called()
     mail_cls.return_value.send.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_private_push_preview_names_sender_and_preserves_thread_without_raw_text(team_env):
+    actor = team_env["actor"]
+    actor.display_name = "Nora"
+    actor.save(update_fields=["display_name"])
+    _notify(team_env, kind="direct", key="incoming")
+    patches, _, _, expo, _ = _deliver()
+    try:
+        deliver_pending()
+    finally:
+        _stop(patches)
+    payload = expo.call_args.kwargs["json"][0]
+    assert payload["title"] == "Message from Nora"
+    assert payload["threadId"] and "collapseId" not in payload
+    assert SECRET_TEXT not in str(payload)
+    assert payload["data"]["message_id"] == team_env["message"].pk
+
+
+@pytest.mark.django_db
+def test_qa_retest_push_groups_only_repeated_reminders(team_env):
+    from plane.team.delivery import _phone
+    from plane.teamqa.models import Build, Check, Notice, Review
+
+    issue = team_env["issue"]
+    issue.refresh_from_db()
+    review = Review.objects.create(issue=issue, workspace=team_env["workspace"], project=team_env["project"])
+    build = Build.objects.create(review=review, fingerprint="a" * 64, evidence={})
+    uid = team_env["recipient"].id
+    check = Check.objects.create(
+        build=build, signature="b" * 64, spec={"platform": "Xbox", "action": SECRET_TEXT},
+        requested_tester_id=uid, status="retest",
+    )
+    key = f"qa:{build.id}:retest:{uid}"
+    Notice.objects.create(build=build, key=key)
+    alert = _qa_alert(team_env, key=key)
+    first = _phone(alert, {})
+    assert first["title"] == f"TEAM-{issue.sequence_id} · Retest ready"
+    assert "1 check again on Xbox" in first["body"]
+    assert first["collapseId"] == first["tag"] and len(first["collapseId"]) <= 64
+    assert SECRET_TEXT not in str(first)
+    check.requested_tester = None
+    check.save(update_fields=["requested_tester"])
+    assert "Xbox" not in _phone(alert, {})["body"]
+    alert.key = f"qa:{build.id}:questions:{uid}"
+    Notice.objects.create(build=build, key=alert.key)
+    decision = _phone(alert, {})
+    assert decision["threadId"] == first["threadId"]
+    assert "collapseId" not in decision and "Answer" in decision["body"]
+
+
+@pytest.mark.django_db
+def test_question_reminder_opens_request_only_for_recipient(team_env):
+    from plane.team.delivery import _phone
+    from plane.team.models import Request
+
+    room = team_env["room"]
+    room.project = team_env["project"]
+    room.purpose = "work"
+    room.save(update_fields=["project", "purpose"])
+    request = Request.objects.create(
+        message=team_env["message"], recipient=team_env["recipient"], issue=team_env["issue"], kind="question"
+    )
+    alert = _notify(
+        team_env, project_id=room.project_id, issue_id=request.issue_id,
+        kind="question", key=f"coord:request:{request.id}:first", message=None,
+    )
+    data = {}
+    preview = _phone(alert, data)
+    assert data == {"room_id": str(room.pk), "message_id": request.message_id}
+    assert "TEAM-" in preview["title"] and SECRET_TEXT not in str(preview)
+    alert.key = f"coord:request:{request.id}:day2"
+    lead_data = {}
+    assert "Follow-up" in _phone(alert, lead_data)["title"]
+    assert not lead_data
