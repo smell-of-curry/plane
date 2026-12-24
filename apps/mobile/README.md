@@ -23,7 +23,7 @@ Use the account, project UUID and identifier registered for this app. The Expo p
 
 ## Verify and build
 
-Run checks and builds on CI or an isolated build host.
+Run the checks on CI or an isolated host. Keep release signing on a trusted machine.
 
 ```sh
 npm ci
@@ -35,19 +35,33 @@ npx expo export --platform ios
 
 The [iOS navigation workflow](../../.github/workflows/mobile-ios.yml) builds a temporary simulator app and tests it against a [local fixture](../../.github/mobile-ios/fixture.mjs). It uses synthetic people, projects and messages. The test configuration and HTTP exception belong only to the temporary copy on the runner. The `iphone-navigation` artifact includes screenshots, request counts and layout measurements.
 
-Use EAS CLI 27.5 or newer. Configure the project's signing credentials, check the account's available build capacity and use the matching profile.
+## Native releases
 
-| Profile              | EAS command                                       | Artifact                      |
-| -------------------- | ------------------------------------------------- | ----------------------------- |
-| Internal Android     | `eas build --profile internal --platform android` | Signed APK                    |
-| Internal iOS testing | `eas build --profile testflight --platform ios`   | Signed archive for TestFlight |
-| iOS simulator        | `eas build --profile simulator --platform ios`    | Simulator package             |
+Use Node 24, the locked npm dependencies and the same reviewed commit for both platforms. The release scripts require no Expo login, EAS Build, EAS Submit or hosted version counter. The Expo SDK and the existing push project remain in use.
 
-Creating the signed iOS archive does not upload it to TestFlight. Create a matching app record in App Store Connect and supply its numeric app ID in a private submit profile. Select the completed iOS build by ID and limit access to the intended internal testers. The included profiles have no automatic submission or public release step.
+1. Reserve a positive integer greater than the latest build in both the Android catalog and App Store Connect. Record the number and source revision together. Never reuse a published number.
+2. On the Linux Android builder or Mac archive host, stage a fresh copy of the tracked mobile source and the public installation metadata. Only the signing host needs signing files. Use JDK 17 and the Android SDK matching React Native for Android, or Xcode and CocoaPods for iOS.
+3. Run the corresponding command from the staged mobile directory. Each invocation needs a clean directory. Keep artifacts private.
+
+```sh
+# Set ROOT to the repository checkout and BUILD to the reserved integer.
+bash "$ROOT/.github/mobile-release/build.sh" android "$BUILD" "$PWD/out"
+# In a separate staging directory on macOS
+nice -n 15 bash "$ROOT/.github/mobile-release/build.sh" ios "$BUILD" "$PWD/out"
+```
+
+The Android builder creates an unsigned release APK in `out/unsigned.tar.gz`. Transfer the archive over SSH and verify the digest before extracting it on the signing host. The Mac creates `out/Plane.xcarchive`. Apply the original signing identities so that existing installs keep their update path. Keep the owner-only `PLANE_SIGNING_DIR` outside the repository with `app.private.json`, the deployment's `assetlinks.json`, and `credentials.json` in the [local credentials format](https://docs.expo.dev/app-signing/local-credentials/) with its relative key and profile files. Android needs apkanalyzer and apksigner on PATH or an explicit APKSIGNER_JAR with Java. The iOS signer handles one application target with push and associated domains. Review the entitlements before adding capabilities or extensions.
+
+```sh
+python3 "$ROOT/.github/mobile-release/sign.py" android "$BUILD" app-release-unsigned.apk "Plane-$BUILD.apk"
+python3 "$ROOT/.github/mobile-release/sign.py" ios "$BUILD" out/Plane.xcarchive "Plane-$BUILD.ipa"
+```
+
+Signing prints the SHA-256 digest. It does not publish either binary. Keep the previous catalog entry until an upgrade has been checked. For a separately authorized Apple submission, configure `apple.json` in the signing directory with `keyId`, `issuer` and the absolute `keypath` to the App Store Connect key. Run `python3 "$ROOT/.github/mobile-release/upload.py" "Plane-$BUILD.ipa" --sha256 "$DIGEST"` to validate with Apple. Add `--upload` only for an approved upload. Confirm processing and tester access in App Store Connect before announcing availability.
 
 ## Notifications and links
 
-- Configure the APNs key on the same EAS project as the iOS signing profile. On Android, register the package in Firebase, set the EAS preview file variable `GOOGLE_SERVICES_JSON` and associate the matching FCM v1 key with the EAS project. Build a new binary after changing the Firebase file.
+- Keep the APNs key on the existing Expo push project. On Android, register the package in Firebase, set `GOOGLE_SERVICES_JSON` to the local client configuration file during Android prebuild and associate the matching FCM v1 sender key with the Expo push project. Build a new binary after changing the Firebase file.
 - The server sends Expo push notifications to registered devices. Enabling mobile notifications in Settings requests permission on the current phone. Mobile alert preferences, quiet hours, conversation muting and device removal use the same team API as the web client.
 - The foreground client listens on `/live/team/{workspace}/events`, revalidates when the app returns to the foreground and retries dropped streams. Visible alerts contain generic activity labels. Without Android push provisioning the APK still syncs in the foreground.
 - Serve `/.well-known/apple-app-site-association` and `/.well-known/assetlinks.json` with the deployment's signed app identifiers. Verify the Apple team ID, Android SHA-256 certificate fingerprint and HTTPS origin. Test both a conversation message and a work item link.
