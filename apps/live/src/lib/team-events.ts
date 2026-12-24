@@ -15,6 +15,11 @@ import { redisManager } from "@/redis";
 import { isWorkspaceSlug, TeamStreamService } from "@/services/team-stream.service";
 
 export const TEAM_REFRESH_EVENT = "team:refresh";
+export const TEAM_TYPING_EVENT = "team:typing";
+export const TEAM_READ_EVENT = "team:read";
+
+export const TEAM_CHAT_EVENT = "team:chat";
+const TEAM_SIGNAL_EVENTS = new Set<string>([TEAM_TYPING_EVENT, TEAM_READ_EVENT, TEAM_CHAT_EVENT]);
 
 // ponytail: process-local counters; a second live replica needs a shared limiter.
 export const teamEventConfig = {
@@ -57,6 +62,18 @@ const writeChunk = (res: Response, chunk: string) => {
 };
 
 const sendRefresh = (res: Response) => writeChunk(res, `data: ${TEAM_REFRESH_EVENT}\n\n`);
+
+/** Exact `?signals=1` only; arrays and other values stay on the refresh path. */
+const wantsTeamSignals = (query: Request["query"]): boolean => query.signals === "1";
+
+const sendTeamMessage = (res: Response, payload: unknown, signals: boolean) => {
+  // Allowlisted tokens only. Anything else, including IDs or JSON, stays content-free.
+  if (signals && typeof payload === "string" && TEAM_SIGNAL_EVENTS.has(payload)) {
+    writeChunk(res, `data: ${payload}\n\n`);
+    return;
+  }
+  sendRefresh(res);
+};
 
 const jsonError = (res: Response, status: number, error: string, code: string) => {
   if (res.headersSent) {
@@ -135,6 +152,7 @@ export async function openTeamEventStream(req: Request, res: Response): Promise<
   const cookie = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
   const slugParam = req.params.slug;
   const workspaceSlug = typeof slugParam === "string" ? slugParam : "";
+  const signals = wantsTeamSignals(req.query);
 
   if (!cookie) {
     jsonError(res, 401, "Authentication required", "INVALID_CREDENTIALS");
@@ -203,10 +221,9 @@ export async function openTeamEventStream(req: Request, res: Response): Promise<
     writeChunk(res, "retry: 3000\n\n");
     writeChunk(res, ": connected\n\n");
 
-    subscriber.on("message", (receivedChannel: string) => {
+    subscriber.on("message", (receivedChannel: string, payload: string) => {
       if (closed || receivedChannel !== channel) return;
-      // Content-free: never copy the Redis payload onto the EventSource.
-      sendRefresh(res);
+      sendTeamMessage(res, payload, signals);
     });
     subscriber.on("ready", () => {
       if (closed) return;
@@ -215,6 +232,7 @@ export async function openTeamEventStream(req: Request, res: Response): Promise<
         return;
       }
       // Pub/sub drops messages while the subscriber is down; tell the client to refetch.
+      // Recovery stays team:refresh even when the connection opted into signals.
       sendRefresh(res);
     });
     subscriber.on("end", close);

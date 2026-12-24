@@ -148,3 +148,50 @@ test("desktop alerts keep receiving unread deltas in a hidden tab without refetc
   flushTimers();
   assert.deepEqual(calls, ["unread", "refresh"]);
 });
+
+test("read signals only refresh the index and never downgrade a pending full refresh", () => {
+  let pending;
+  const calls = [];
+  const live = createTeamLiveRefresh({
+    hidden: () => false,
+    refresh: () => calls.push("full"),
+    read: () => calls.push("read"),
+    setTimer: (fn) => {
+      pending = fn;
+      return 1;
+    },
+    clearTimer: () => {},
+  });
+  live.request("read");
+  live.request("read");
+  pending();
+  live.request("read");
+  live.request();
+  live.request("read");
+  pending();
+  assert.deepEqual(calls, ["read", "full"]);
+});
+
+test("a local chat write and its live echo share one refresh and keep full invalidations", () => {
+  let flush;
+  const calls = [];
+  const gate = createTeamLiveRefresh({
+    hidden: () => false,
+    refresh: () => calls.push("full"),
+    chat: () => calls.push("chat"),
+    read: () => calls.push("read"),
+    setTimer: (fn) => {
+      flush = fn;
+      return 1;
+    },
+    clearTimer: () => {},
+  });
+  gate.request("chat");
+  gate.request("read");
+  gate.request("chat");
+  flush();
+  gate.request();
+  gate.request("chat");
+  flush();
+  assert.deepEqual(calls, ["chat", "full"]);
+});

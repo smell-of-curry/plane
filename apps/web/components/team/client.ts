@@ -45,8 +45,8 @@ class TeamClient extends APIService {
       });
   }
 
-  index(workspaceSlug: string) {
-    return this.unwrap<TeamIndex>(this.get(teamPath(workspaceSlug, "index/")));
+  index(workspaceSlug: string, split = false) {
+    return this.unwrap<TeamIndex>(this.get(teamPath(workspaceSlug, split ? "index/?view=core" : "index/")));
   }
 
   ownProfile(workspaceSlug: string) {
@@ -73,6 +73,14 @@ class TeamClient extends APIService {
 
   createRoom(workspaceSlug: string, payload: TeamCreateRoomPayload) {
     return this.unwrap<TeamRoom>(this.post(teamPath(workspaceSlug, "rooms/"), payload));
+  }
+
+  typing(workspaceSlug: string, roomId: string) {
+    return this.unwrap<{ typing: string[] }>(this.get(teamPath(workspaceSlug, `rooms/${roomId}/typing/`)));
+  }
+
+  pingTyping(workspaceSlug: string, roomId: string) {
+    return this.unwrap<{ ok: boolean }>(this.post(teamPath(workspaceSlug, `rooms/${roomId}/?ack=1`), { typing: true }));
   }
 
   updateRoom(workspaceSlug: string, roomId: string, payload: TeamUpdateRoomPayload) {

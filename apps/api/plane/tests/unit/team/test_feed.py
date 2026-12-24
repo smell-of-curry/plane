@@ -15,6 +15,7 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from plane.db.models import (
+    FileAsset,
     Issue,
     IssueActivity,
     IssueAssignee,
@@ -729,6 +730,96 @@ def test_repeated_device_registration_only_refreshes_on_change(team_env):
         register(remove=True)
         register(remove=True)
         notify.assert_called_once_with(workspace.id, [user.id])
+
+
+def _avatar_asset(user):
+    asset = FileAsset.objects.create(
+        attributes={"name": "avatar.png", "type": "image/png", "size": 1024},
+        asset="avatar.png",
+        size=1024,
+        user=user,
+        entity_type=FileAsset.EntityTypeContext.USER_AVATAR,
+    )
+    User.objects.filter(pk=user.pk).update(avatar_asset=asset, avatar="https://cdn.example/fallback.png")
+    return asset
+
+
+@pytest.mark.django_db
+def test_people_hydrates_avatars_without_per_user_queries(team_env):
+    asset = _avatar_asset(team_env["me"])
+    User.objects.filter(pk=team_env["teammate"].pk).update(avatar="https://cdn.example/teammate.png")
+    workspace_id, viewer_id = team_env["workspace"].id, team_env["me"].id
+    with CaptureQueriesContext(connection) as baseline:
+        rows = people(workspace_id, viewer_id)
+    me = next(row for row in rows if row["id"] == str(team_env["me"].id))
+    teammate = next(row for row in rows if row["id"] == str(team_env["teammate"].id))
+    assert me["avatar"] == f"/api/assets/v2/static/{asset.id}/"
+    assert teammate["avatar"] == "https://cdn.example/teammate.png"
+    extras = []
+    for index in range(6):
+        extra = _user(f"avatar{index}@plane.so")
+        WorkspaceMember.objects.create(workspace=team_env["workspace"], member=extra, role=15)
+        ProjectMember.objects.create(
+            project=team_env["project"], member=extra, workspace=team_env["workspace"], role=15
+        )
+        extras.append((_avatar_asset(extra), extra))
+    with CaptureQueriesContext(connection) as grown:
+        grown_rows = people(workspace_id, viewer_id)
+    assert len(grown) <= len(baseline)
+    assert sum('FROM "file_assets"' in query["sql"] for query in grown) <= 1
+    by_id = {row["id"]: row for row in grown_rows}
+    for extra_asset, extra in extras:
+        assert by_id[str(extra.id)]["avatar"] == f"/api/assets/v2/static/{extra_asset.id}/"
+
+
+@pytest.mark.django_db
+def test_people_reads_fresh_agent_permissions_and_profile_fields(team_env):
+    agent_user = team_env["agent_user"]
+    Agent.objects.filter(profile__user=agent_user).update(permissions=["chat", "work"], paused=True, role="ops")
+    Profile.objects.filter(workspace=team_env["workspace"], user=team_env["teammate"]).update(
+        role="Staff", team="Ops", skills="go", focus="ship", availability="mornings", timezone="Europe/Paris"
+    )
+    rows = people(team_env["workspace"].id, team_env["me"].id)
+    agent = next(row for row in rows if row["id"] == str(agent_user.id))
+    teammate = next(row for row in rows if row["id"] == str(team_env["teammate"].id))
+    assert agent["permissions"] == "chat,work"
+    assert agent["paused"] is True
+    assert agent["agent_role"] == "ops"
+    assert agent["owner"] == str(team_env["me"].id)
+    assert teammate["role"] == "Staff"
+    assert teammate["team"] == "Ops"
+    assert teammate["skills"] == "go"
+    assert teammate["focus"] == "ship"
+    assert teammate["availability"] == "mornings"
+    assert teammate["timezone"] == "Europe/Paris"
+    assert people(team_env["workspace"].id, team_env["guest"].id) == []
+
+
+@pytest.mark.django_db
+def test_people_agent_scope_ignores_soft_deleted_configured_projects(team_env):
+    agent = Agent.objects.get(profile__user=team_env["agent_user"])
+    extra = Project.objects.create(
+        name="Scoped", identifier="SCP", workspace=team_env["workspace"], created_by=team_env["me"]
+    )
+    ProjectMember.objects.create(
+        project=extra, member=team_env["me"], workspace=team_env["workspace"], role=20
+    )
+    ProjectMember.objects.create(
+        project=extra, member=team_env["agent_user"], workspace=team_env["workspace"], role=15
+    )
+    agent.projects.add(extra)
+    visible = next(
+        row for row in people(team_env["workspace"].id, team_env["me"].id)
+        if row["id"] == str(team_env["agent_user"].id)
+    )
+    assert str(extra.id) in visible["projects"]
+    extra.deleted_at = timezone.now()
+    extra.save(update_fields=["deleted_at"])
+    remaining = next(
+        row for row in people(team_env["workspace"].id, team_env["me"].id)
+        if row["id"] == str(team_env["agent_user"].id)
+    )
+    assert remaining["projects"] == [str(team_env["project"].id)]
 
 
 def test_stage_room_names_are_batched(team_env):

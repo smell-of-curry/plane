@@ -111,8 +111,8 @@ afterEach(() => {
   Object.assign(teamEventConfig, defaultConfig);
 });
 
-const openStream = (slug: string, headers: Record<string, string> = {}, signal?: AbortSignal) =>
-  fetch(`${liveUrl}/team/${slug}/events`, {
+const openStream = (slug: string, headers: Record<string, string> = {}, signal?: AbortSignal, query = "") =>
+  fetch(`${liveUrl}/team/${slug}/events${query}`, {
     headers: { Accept: "text/event-stream", ...headers },
     signal,
   });
@@ -177,6 +177,75 @@ describe("GET /live/team/:slug/events", () => {
     abort.abort();
   });
 
+  it.each(["team:typing", "team:read", "team:chat"])("keeps old clients on team:refresh for %s", async (payload) => {
+    const abort = new AbortController();
+    const response = await openStream("acme", { Cookie: COOKIE }, abort.signal);
+    redis.subscriber?.emit("message", CHANNEL, payload);
+    const body = await readUntil(response, (text) => text.includes("data: team:refresh"));
+
+    expect(body).toContain("data: team:refresh\n\n");
+    expect(body).not.toContain(`data: ${payload}`);
+    abort.abort();
+  });
+
+  it.each(["team:typing", "team:read", "team:chat"])("forwards exact allowlisted %s only when signals=1", async (payload) => {
+    const abort = new AbortController();
+    const response = await openStream("acme", { Cookie: COOKIE }, abort.signal, "?signals=1");
+    await readUntil(response, (text) => text.includes(": connected"));
+
+    redis.subscriber?.emit("message", CHANNEL, payload);
+    const body = await readUntil(response, (text) => text.includes(`data: ${payload}`));
+
+    expect(body).toContain(`data: ${payload}\n\n`);
+    expect(body).not.toContain("data: team:refresh");
+    expect(body).not.toContain(CHANNEL);
+    abort.abort();
+  });
+
+  it("does not forward arbitrary payloads or IDs on a signals=1 connection", async () => {
+    const abort = new AbortController();
+    const response = await openStream("acme", { Cookie: COOKIE }, abort.signal, "?signals=1");
+    await readUntil(response, (text) => text.includes(": connected"));
+
+    const rejected = [
+      SECRET_PAYLOAD,
+      "team:typing:user-123",
+      "team:read:issue-9",
+      JSON.stringify({ type: "team:typing", userId: "user-123" }),
+      "team:refresh",
+    ];
+    let body = "";
+    for (const payload of rejected) {
+      redis.subscriber?.emit("message", CHANNEL, payload);
+      // Each payload must produce its own frame before the next is emitted.
+      // oxlint-disable-next-line no-await-in-loop
+      body += await readUntil(response, (text) => text.includes("data: team:refresh"));
+    }
+
+    expect(body).toContain("data: team:refresh\n\n");
+    expect(body).not.toContain(SECRET_PAYLOAD);
+    expect(body).not.toContain("user-123");
+    expect(body).not.toContain("issue-9");
+    expect(body).not.toContain("data: team:typing");
+    expect(body).not.toContain("data: team:read");
+    expect(body).not.toContain(CHANNEL);
+    abort.abort();
+  });
+
+  it.each(["?signals=0", "?signals=true", "?signals=1&signals=1", "?signals="])(
+    "ignores non-exact opt-in %s",
+    async (query) => {
+      const abort = new AbortController();
+      const response = await openStream("acme", { Cookie: COOKIE }, abort.signal, query);
+      redis.subscriber?.emit("message", CHANNEL, "team:typing");
+      const body = await readUntil(response, (text) => text.includes("data: team:refresh"));
+
+      expect(body).toContain("data: team:refresh\n\n");
+      expect(body).not.toContain("data: team:typing");
+      abort.abort();
+    }
+  );
+
   it("sends a keepalive comment", async () => {
     teamEventConfig.keepaliveMs = 20;
     const abort = new AbortController();
@@ -193,6 +262,22 @@ describe("GET /live/team/:slug/events", () => {
     redis.subscriber?.emit("ready");
     const body = await readUntil(response, (text) => text.includes("data: team:refresh"));
     expect(body).toContain("data: team:refresh\n\n");
+    abort.abort();
+  });
+
+  it("keeps reconnect recovery on team:refresh for signals=1 connections", async () => {
+    const abort = new AbortController();
+    const response = await openStream("acme", { Cookie: COOKIE }, abort.signal, "?signals=1");
+    const connected = await readUntil(response, (text) => text.includes(": connected"));
+    expect(connected).not.toContain("data: team:refresh");
+    expect(connected).not.toContain("data: team:typing");
+    expect(connected).not.toContain("data: team:read");
+
+    redis.subscriber?.emit("ready");
+    const body = await readUntil(response, (text) => text.includes("data: team:refresh"));
+    expect(body).toContain("data: team:refresh\n\n");
+    expect(body).not.toContain("data: team:typing");
+    expect(body).not.toContain("data: team:read");
     abort.abort();
   });
 

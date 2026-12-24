@@ -184,7 +184,7 @@ def resolve(question, actor, answer):
     transaction.on_commit(lambda: resume.delay(str(question.id)), robust=True)
 
 
-def posted(message, *, depth=0, silent=False):
+def posted(message, *, depth=0, silent=False, chat_only=False):
     """Run inside the same transaction as message creation."""
     room = message.room
     ws = room.workspace_id
@@ -192,7 +192,10 @@ def posted(message, *, depth=0, silent=False):
     room.save(update_fields=["updated_at"])
     Participant.objects.filter(room=room, user_id=message.author_id).update(typing_until=None)
     users = audience(room)
-    refresh(ws, users)
+    if chat_only:
+        refresh(ws, users, signal="team:chat")
+    else:
+        refresh(ws, users)
     if silent:
         return
     from .delivery import notify
@@ -214,7 +217,12 @@ def posted(message, *, depth=0, silent=False):
             else ("direct" if room.kind == "direct" else "mention")
         )
         linked_issue = question.issue_id if question and question.recipient_id == who else room.issue_id
-        notify(ws, room.project_id, who, kind, "", linked_issue, f"message:{message.id}", message=message)
+        # The audience already receives an invalidation after this transaction.
+        # A second general refresh here would undo the chat-only fast path.
+        notify(
+            ws, room.project_id, who, kind, "", linked_issue, f"message:{message.id}",
+            message=message, refresh_recipient=False,
+        )
     if agents and depth < 3:
         enqueue_replies(message, agents, depth)
 
@@ -309,7 +317,10 @@ class MessagesView(TeamView):
             question = Request.objects.filter(message=parent, kind="asset", recipient_id=user, resolved_at=None).first()
             if question:
                 resolve(question, user, text or "Asset attached to the reply.")
-        posted(msg)
+        # Private chat is excluded from the work board and project feed.
+        # Requests, linked work and thread replies can have wider side effects.
+        chat_only = room.kind in ("direct", "group") and not (parent or issue or data.get("request"))
+        posted(msg, chat_only=chat_only)
         return Response(message_data(msg, slug, allowed), status=201)
 
 

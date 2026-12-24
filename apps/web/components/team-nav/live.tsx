@@ -15,15 +15,18 @@ type Props = {
 };
 
 export function TeamLive({ workspaceSlug }: Props) {
-  const { mutate } = useTeamIndex(workspaceSlug);
+  const { mutate, refreshWork } = useTeamIndex(workspaceSlug);
   const mutateRef = useRef(mutate);
   mutateRef.current = mutate;
+  const workRef = useRef(refreshWork);
+  workRef.current = refreshWork;
 
   useEffect(() => {
     if (!workspaceSlug || typeof window === "undefined") return;
 
     // One refresh for the shared index and its subscribers, including focus recovery.
     const revalidate = () => {
+      void workRef.current();
       window.dispatchEvent(new Event(TEAM_REFRESH_EVENT));
       void mutateRef.current();
     };
@@ -31,6 +34,11 @@ export function TeamLive({ workspaceSlug }: Props) {
     const refresh = createTeamLiveRefresh({
       hidden: () => document.hidden,
       refresh: revalidate,
+      read: () => void mutateRef.current(),
+      chat: () => {
+        window.dispatchEvent(new Event("team:chat"));
+        void mutateRef.current();
+      },
       // Desktop notifications depend on unread deltas even while the tab is hidden.
       // Keep the index live without refetching feed, profile and QA subscribers.
       canNotify: () => "Notification" in window && Notification.permission === "granted",
@@ -40,11 +48,21 @@ export function TeamLive({ workspaceSlug }: Props) {
     });
 
     const url = teamEventsUrl(workspaceSlug, LIVE_BASE_URL, LIVE_BASE_PATH, window.location.origin);
-    const source = new EventSource(url, { withCredentials: true });
+    const source = new EventSource(`${url}?signals=1`, { withCredentials: true });
     let opened = false;
     let dropped = false;
 
-    const onMessage = () => refresh.request();
+    const onMessage = (event: MessageEvent) => {
+      if (event.data === "team:typing") {
+        window.dispatchEvent(new Event("team:typing"));
+      } else if (event.data === "team:chat") {
+        refresh.request("chat");
+      } else if (event.data === "team:read") {
+        refresh.request("read");
+      } else {
+        refresh.request();
+      }
+    };
     source.addEventListener("message", onMessage);
     source.addEventListener("open", () => {
       if (opened && dropped) refresh.request();
@@ -55,6 +73,14 @@ export function TeamLive({ workspaceSlug }: Props) {
       dropped = true;
     });
 
+    // Acknowledge local writes through the same queue as their SSE echo.
+    // A disconnected tab still refreshes after its own writes.
+    const onLocal = (event: Event) => {
+      if (!(event instanceof CustomEvent) || event.detail?.slug !== workspaceSlug) return;
+      event.preventDefault();
+      refresh.request(event.detail.kind);
+    };
+    window.addEventListener("team:local", onLocal);
     const onFocus = () => refresh.request();
     const onPageShow = (event: PageTransitionEvent) => {
       if (event.persisted) refresh.recover();
@@ -69,6 +95,7 @@ export function TeamLive({ workspaceSlug }: Props) {
 
     return () => {
       refresh.dispose();
+      window.removeEventListener("team:local", onLocal);
       source.removeEventListener("message", onMessage);
       source.close();
       window.removeEventListener("focus", onFocus);

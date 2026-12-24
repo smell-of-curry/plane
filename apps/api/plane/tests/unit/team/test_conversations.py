@@ -735,3 +735,73 @@ def test_issue_room_lazy_and_project_scoped(chat):
     assert again["id"] == room["id"]
     _send(chat["member_c"], chat["base"], room["id"], "on the item")
     _denied(chat["hidden_c"].get(f"{chat['base']}rooms/{room['id']}/messages/"))
+
+
+def test_split_directory_matches_legacy_index_and_rechecks_access(chat, monkeypatch):
+    url = chat["base"] + "index/"
+    client = chat["member_c"]
+    full = _ok(client.get(url))
+    work = _ok(client.get(url + "?view=work"))
+    assert work.keys() == {"me", "admin", "people"}
+    assert work["me"] == full["me"] and work["admin"] == full["admin"]
+    assert not work["admin"]
+    assert all("avatar" not in row and "work" in row for row in work["people"])
+    monkeypatch.setattr("plane.team.work.add_directory_work", lambda *_: pytest.fail("unexpected work load"))
+    core = _ok(client.get(url + "?view=core"))
+    assert all("work" not in row and "waiting" not in row for row in core["people"])
+    base = {row["id"]: row for row in core["people"]}
+    by_id = {row["id"]: row for row in work["people"]}
+    assert [person | by_id[key] for key, person in base.items()] == full["people"]
+    assert core["rooms"] == full["rooms"]
+    WorkspaceMember.objects.filter(workspace=chat["workspace"], member=chat["member"]).update(is_active=False)
+    for view in ("core", "work"):
+        _denied(client.get(url + "?view=" + view))
+
+
+def test_typing_is_a_private_hint_not_a_directory_or_message_refresh(chat, monkeypatch):
+    group = _group(chat)
+    path = chat["base"] + "rooms/" + group["id"] + "/"
+    typing = path + "typing/"
+    events = []
+    monkeypatch.setattr("plane.team.rooms.refresh", lambda ws, ids, **kw: events.append((set(ids), kw)))
+    monkeypatch.setattr("plane.team.rooms.one", lambda *_: pytest.fail("typing ack serialized the room"))
+    assert _ok(_post(chat["member_c"], path + "?ack=1", {"typing": True})) == {"ok": True}
+    assert events == [({chat["admin"].pk, chat["peer"].pk}, {"signal": "team:typing"})]
+    assert _ok(chat["admin_c"].get(typing)) == {"typing": [str(chat["member"].pk)]}
+    assert _ok(chat["member_c"].get(typing)) == {"typing": []}
+    for client in ("hidden_c", "stranger_c", "guest_c"):
+        _denied(chat[client].get(typing))
+    Participant.objects.filter(room_id=group["id"], user=chat["admin"]).delete()
+    _denied(chat["admin_c"].get(typing))
+    WorkspaceMember.objects.filter(workspace=chat["workspace"], member=chat["member"]).update(is_active=False)
+    assert _ok(chat["peer_c"].get(typing)) == {"typing": []}
+
+
+def test_only_single_purpose_updates_are_narrow(chat, monkeypatch):
+    direct = _direct(chat)
+    path = chat["base"] + "rooms/" + direct["id"] + "/"
+    msg = _send(chat["admin_c"], chat["base"], direct["id"], "New message")
+    events = []
+    monkeypatch.setattr("plane.team.rooms.refresh", lambda ws, ids, **kw: events.append((set(ids), kw)))
+    read = _ok(_post(chat["member_c"], path, {"read": msg["id"]}))
+    assert read["unread"] == 0 and events == [({chat["member"].pk}, {"signal": "team:read"})]
+    legacy = _ok(_post(chat["member_c"], path, {"typing": True, "muted": True}))
+    assert legacy["id"] == direct["id"] and legacy["muted"]
+    assert events[-1][1] == {}
+
+
+def test_private_message_invalidates_chat_but_work_requests_still_refresh_everything(chat, monkeypatch):
+    direct = _direct(chat)
+    events = []
+    monkeypatch.setattr("plane.team.messages.refresh", lambda ws, ids, **kw: events.append((set(ids), kw)))
+    monkeypatch.setattr("plane.team.delivery.refresh", lambda *_: pytest.fail("duplicate full refresh"))
+    msg = _send(chat["admin_c"], chat["base"], direct["id"], "Hello")
+    assert Alert.objects.filter(message_id=msg["id"], recipient=chat["member"]).exists()
+    assert events[-1] == ({chat["admin"].pk, chat["member"].pk}, {"signal": "team:chat"})
+    _send(
+        chat["admin_c"], chat["base"], direct["id"], "Question", request="question", recipient_id=str(chat["member"].pk)
+    )
+    assert events[-1][1] == {}
+    project = _project_room(chat)
+    _send(chat["admin_c"], chat["base"], project["id"], "Public project update")
+    assert events[-1][1] == {}

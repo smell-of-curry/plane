@@ -22,7 +22,7 @@ type Props = {
 };
 
 export function TeamHomeActivity({ workspaceSlug }: Props) {
-  const { data: index } = useTeamIndex(workspaceSlug);
+  const { data: index, workError } = useTeamIndex(workspaceSlug);
   const { data, error, mutate } = useSWR<TTeamFeed>(
     teamFeedKey(workspaceSlug),
     () => teamNavService.getFeed(workspaceSlug),
@@ -128,7 +128,8 @@ export function TeamHomeActivity({ workspaceSlug }: Props) {
         </div>
       )}
 
-      {index && <TeamWorkBoard slug={workspaceSlug} index={index} />}
+      {workError && <p role="alert" className="text-body-sm-regular text-danger-primary">{teamErrorDetail(workError)}</p>}
+      {index && index.people.some((person) => person.work !== undefined) && <TeamWorkBoard slug={workspaceSlug} index={index} />}
 
       <div className="flex flex-col gap-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2">

@@ -11,12 +11,12 @@ from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django.db import IntegrityError, transaction
-from django.db.models import F, Q
+from django.db.models import F, Prefetch, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, ModuleIssue, Project
+from plane.db.models import FileAsset, Issue, IssueActivity, IssueAssignee, IssueRelation, ModuleIssue, Project
 from plane.db.models.state import StateGroup
 from plane.db.models.project import ROLE
 
@@ -145,12 +145,42 @@ def pin_contact(profile, peer, pinned):
     profile.save(update_fields=["preferences"])
 
 
-def people(workspace_id, viewer_id):
-    if not active(workspace_id).filter(member_id=viewer_id).exists():
-        return []
+def people(workspace_id, viewer_id, *, work_only=False):
     private = _private_ids()
-    members = list(active(workspace_id).select_related("member"))
+    members = (
+        active(workspace_id)
+        .select_related("member")
+        .prefetch_related(
+            Prefetch(
+                "member__avatar_asset",
+                queryset=FileAsset.objects.select_related("workspace").only(
+                    "id",
+                    "entity_type",
+                    "workspace_id",
+                    "project_id",
+                    "issue_id",
+                    "workspace__id",
+                    "workspace__slug",
+                ),
+            )
+        )
+        .only(
+            "member_id",
+            "member__id",
+            "member__display_name",
+            "member__first_name",
+            "member__last_name",
+            "member__is_bot",
+            "member__avatar",
+            "member__avatar_asset_id",
+        )
+    )
+    if work_only:
+        members = members.prefetch_related(None).only("member_id", "member__is_bot")
+    members = list(members)
     member_ids = [row.member_id for row in members]
+    if viewer_id not in member_ids:
+        return []
     owned = {member_id: set() for member_id in member_ids}
     if member_ids:
         for member_id, project_id in (
@@ -159,37 +189,75 @@ def people(workspace_id, viewer_id):
             if project_id not in private:
                 owned[member_id].add(project_id)
     viewer_projects = owned.get(viewer_id, set())
-    profiles = {
+    profiles = {} if work_only else {
         profile.user_id: profile
-        for profile in Profile.objects.filter(workspace_id=workspace_id, user_id__in=member_ids)
+        for profile in Profile.objects.filter(workspace_id=workspace_id, user_id__in=member_ids).only(
+            "user_id",
+            "role",
+            "team",
+            "skills",
+            "focus",
+            "availability",
+            "timezone",
+            "backup",
+            "devices",
+        )
     }
-    agents = {
-        agent.profile.user_id: agent
-        for agent in Agent.objects.filter(profile__workspace_id=workspace_id, profile__user_id__in=member_ids)
-        .select_related("profile", "profile__user", "owner")
-        .prefetch_related("projects")
-    }
+    agents = {}
+    agent_ids = []
+    for agent in (
+        Agent.objects.filter(profile__workspace_id=workspace_id, profile__user_id__in=member_ids)
+        .annotate(user_id=F("profile__user_id"))
+        .only("id", "profile_id", "owner_id", "role", "paused", "permissions")
+    ):
+        agents[agent.user_id] = agent
+        agent_ids.append(agent.id)
+    configured = {agent_id: set() for agent_id in agent_ids}
+    if agent_ids:
+        # Match Agent.projects: Project's default manager hides soft-deleted rows.
+        for agent_id, project_id in Agent.projects.through.objects.filter(
+            agent_id__in=agent_ids, project__deleted_at__isnull=True
+        ).values_list("agent_id", "project_id"):
+            configured[agent_id].add(project_id)
     rows = []
     for membership in members:
         user = membership.member
         agent = agents.get(user.id)
         if user.is_bot and agent is None:
             continue
-        shared = _shared_projects(owned.get(user.id, set()), agent, viewer_projects)
+        shared = _shared_projects(
+            owned.get(user.id, set()),
+            configured.get(agent.id) if agent is not None else None,
+            viewer_projects,
+        )
         if agent is not None and not shared:
             continue
-        rows.append(_person(user, profiles.get(user.id), agent, shared))
+        if work_only:
+            rows.append({
+                "id": str(user.id),
+                "projects": shared,
+                "automated": agent is not None,
+                "paused": bool(agent and agent.paused),
+                "permissions": _agent_permissions(agent),
+            })
+        else:
+            rows.append(_person(user, profiles.get(user.id), agent, shared))
+    if work_only:
+        return rows
     rows.sort(key=lambda row: (row["name"].lower(), row["id"]))
     return rows
 
 
-def _shared_projects(owned, agent, viewer_projects):
+def _shared_projects(owned, configured, viewer_projects):
     projects_owned = set(owned)
-    if agent is not None:
-        configured = {project.id for project in agent.projects.all()}
-        if configured:
-            projects_owned &= configured
+    if configured:
+        projects_owned &= configured
     return sorted(str(pid) for pid in projects_owned & viewer_projects)
+
+
+def _agent_permissions(agent):
+    raw = agent.permissions if agent and isinstance(agent.permissions, list) else []
+    return ",".join(str(item) for item in raw if item)
 
 
 def _person(user, profile, agent, projects):
@@ -203,8 +271,7 @@ def _person(user, profile, agent, projects):
         automated = True
         owner = str(agent.owner_id) if agent.owner_id else ""
         paused = bool(agent.paused)
-        raw = agent.permissions if isinstance(agent.permissions, list) else []
-        permissions = ",".join(str(item) for item in raw if item)
+        permissions = _agent_permissions(agent)
     return {
         "id": str(user.id),
         "name": name,

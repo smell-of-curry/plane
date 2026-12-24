@@ -13,10 +13,11 @@ from collections import defaultdict
 from datetime import timedelta
 from uuid import UUID
 
-from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models import Case, F, OuterRef, Prefetch, Q, Subquery, TextField, Value, When, Window
+from django.db.models.functions import RowNumber
 from django.utils.timezone import now
 
-from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, ModuleIssue
+from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, ModuleIssue, Project
 from plane.db.models.module import ModuleStatus
 from plane.db.models.project import ROLE
 from plane.teamflow.models import FlowStep
@@ -104,12 +105,15 @@ def _cards(opened, workspace_id, requested):
         for issue in opened.filter(pk__in=requested)
         .select_related("project", "state")
         .only(
+            "id",
             "name",
             "sequence_id",
             "project_id",
+            "project__id",
             "project__name",
             "project__identifier",
             "state_id",
+            "state__id",
             "state__name",
             "state__group",
             "start_date",
@@ -129,7 +133,8 @@ def _agents(workspace_id, scopes):
             profile__user__is_bot=True,
         )
         .select_related("profile")
-        .prefetch_related("projects")
+        .only("id", "profile__user_id", "permissions", "role", "paused")
+        .prefetch_related(Prefetch("projects", queryset=Project.objects.only("id")))
     }
 
 
@@ -160,14 +165,23 @@ def _qa_rows(workspace_id, scopes, opened, jobs):
             issue_id__in=opened.values("pk"),
             issue__project_id=F("project_id"),
         )
-        .select_related("issue", "issue__project", "issue__state")
+        .values(
+            "pk",
+            "project_id",
+            "issue_id",
+            "paused",
+            "checked_at",
+            "created_at",
+            "project__identifier",
+            "issue__sequence_id",
+        )
     )
     if not reviews:
         return {}
     builds = {
         build.review_id: build
         for build in Build.objects.filter(
-            review_id__in=[review.pk for review in reviews],
+            review_id__in=[review["pk"] for review in reviews],
             superseded_at=None,
         ).only("id", "review_id", "approved_at", "prepared_at", "questions", "updated_at")
     }
@@ -184,7 +198,7 @@ def _qa_rows(workspace_id, scopes, opened, jobs):
                 blocked.add(build_id)
     by_project = defaultdict(list)
     for review in reviews:
-        by_project[review.project_id].append(review)
+        by_project[review["project_id"]].append(review)
     rows = defaultdict(list)
     for user_id, agent in agents.items():
         allowed = scopes.get(user_id, ())
@@ -193,12 +207,12 @@ def _qa_rows(workspace_id, scopes, opened, jobs):
             if project_id not in allowed:
                 continue
             for review in by_project.get(project_id, ()):
-                build = builds.get(review.pk)
-                job = jobs.get((user_id, review.issue_id))
+                build = builds.get(review["pk"])
+                job = jobs.get((user_id, review["issue_id"]))
                 if build and build.approved_at:
                     continue
                 wait = None
-                if review.paused or agent.paused:
+                if review["paused"] or agent.paused:
                     status = "paused"
                 elif job:
                     status = job[0]
@@ -219,14 +233,14 @@ def _qa_rows(workspace_id, scopes, opened, jobs):
                 stamp = (
                     (job[1] if job else None)
                     or (build.updated_at if build else None)
-                    or review.checked_at
-                    or review.created_at
+                    or review["checked_at"]
+                    or review["created_at"]
                 )
                 rows[user_id].append(
                     {
-                        "issue_id": review.issue_id,
-                        "project_id": review.project_id,
-                        "identifier": f"{review.project.identifier}-{review.issue.sequence_id}",
+                        "issue_id": review["issue_id"],
+                        "project_id": review["project_id"],
+                        "identifier": f"{review['project__identifier']}-{review['issue__sequence_id']}",
                         "updated_at": stamp,
                         "status": status,
                         "wait": wait,
@@ -362,7 +376,14 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset(), opene
             issue_id__in=opened.values("pk"),
         )
         .exclude(status="cancelled")
-        .values_list("agent_id", "issue__project_id", "issue_id", "status", "module__status", "summary")
+        .annotate(
+            wait_summary=Case(
+                When(status="waiting", module__status=ModuleStatus.IN_PROGRESS, then=F("summary")),
+                default=Value(""),
+                output_field=TextField(),
+            )
+        )
+        .values_list("agent_id", "issue__project_id", "issue_id", "status", "module__status", "wait_summary")
     ):
         if module_status == ModuleStatus.PAUSED:
             status = "paused"
@@ -399,10 +420,18 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset(), opene
     # Project-facing handoff notes are explicit, unlike private request messages.
     pending = {(req["author"], req["issue_id"]): req["created_at"] for req in requests}
     if pending:
-        notes = Update.objects.filter(
-            project_id__in=project_ids, item_id__in=[i for _, i in pending if i],
-            project_id=F("item__project_id"), kind="handoff", author_id__in=scopes,
-        ).order_by("-created_at").values_list("author_id", "item_id", "created_at", "text")
+        notes = (
+            Update.objects.filter(
+                project_id__in=project_ids,
+                item_id__in=[i for _, i in pending if i],
+                project_id=F("item__project_id"),
+                kind="handoff",
+                author_id__in=scopes,
+            )
+            .order_by("author_id", "item_id", "-created_at")
+            .distinct("author_id", "item_id")
+            .values_list("author_id", "item_id", "created_at", "text")
+        )
         for author, issue, at, text in notes:
             key = (author, issue)
             if key in pending and at >= pending[key]:
@@ -441,12 +470,13 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset(), opene
     }
 
 
-def shared_runs(workspace_id, scopes):
+def shared_runs(workspace_id, scopes, *, opened=None):
     """Recent work/QA executions. Never return context, results, or reply jobs."""
     if not scopes:
         return {}
     project_ids = set().union(*scopes.values())
-    opened = _opened(workspace_id, project_ids)
+    if opened is None:
+        opened = _opened(workspace_id, project_ids)
     visible = Q()
     for user_id, allowed in scopes.items():
         if allowed:
@@ -454,7 +484,7 @@ def shared_runs(workspace_id, scopes):
     recent = defaultdict(list)
     if not visible:
         return {}
-    for row in (
+    for user_id, project_id, status, updated_at, name, sequence_id, project_name, identifier, state_name in (
         Job.objects.filter(
             visible,
             agent__profile__workspace_id=workspace_id,
@@ -466,31 +496,37 @@ def shared_runs(workspace_id, scopes):
             issue_id__in=opened.values("pk"),
             status__in=RUN_STATUSES,
         )
-        .select_related("agent__profile", "issue", "issue__project", "issue__state")
-        .only(
+        .annotate(
+            run_rank=Window(
+                expression=RowNumber(),
+                partition_by=[F("agent__profile__user_id")],
+                order_by=[F("updated_at").desc(), F("id").desc()],
+            )
+        )
+        .filter(run_rank__lte=3)
+        .order_by("agent__profile__user_id", "-updated_at", "-id")
+        .values_list(
             "agent__profile__user_id",
+            "project_id",
             "status",
             "updated_at",
             "issue__name",
             "issue__sequence_id",
-            "issue__project_id",
             "issue__project__name",
             "issue__project__identifier",
             "issue__state__name",
         )
-        .order_by("agent__profile__user_id", "-updated_at", "-id")
     ):
-        user_id = row.agent.profile.user_id
-        if row.issue.project_id not in scopes.get(user_id, ()) or len(recent[user_id]) >= 3:
+        if project_id not in scopes.get(user_id, ()) or len(recent[user_id]) >= 3:
             continue
         recent[user_id].append(
             {
-                "identifier": f"{row.issue.project.identifier}-{row.issue.sequence_id}",
-                "name": row.issue.name,
-                "project": row.issue.project.name,
-                "state": row.issue.state.name if row.issue.state else "",
-                "status": row.status,
-                "updated_at": row.updated_at,
+                "identifier": f"{identifier}-{sequence_id}",
+                "name": name,
+                "project": project_name,
+                "state": state_name or "",
+                "status": status,
+                "updated_at": updated_at,
             }
         )
     return recent
@@ -819,7 +855,7 @@ def add_directory_work(workspace_id, directory, viewer_id=None):
     }
     opened = _opened(workspace_id, set().union(*scopes.values()) if scopes else set())
     work = shared_work(workspace_id, scopes, activity=activity, staff=scopes.keys() - agents, opened=opened)
-    runs = shared_runs(workspace_id, {user: scopes[user] for user in agents})
+    runs = shared_runs(workspace_id, {user: scopes[user] for user in agents}, opened=opened)
     checks = _assigned_checks(workspace_id, scopes, opened)
     blockers = _blockers(workspace_id, scopes, opened, {UUID(task["id"]) for tasks in work.values() for task in tasks})
     waits = _waits(scopes, work, activity, checks, blockers)

@@ -19,7 +19,7 @@ import { TourRoot } from "@/components/onboarding/tour/root";
 // local imports
 import { DashboardWidgets } from "./home-dashboard-widgets";
 import { UserGreetingsView } from "./user-greetings";
-import { HomePeekOverviewsRoot } from "../issues/peek-overview/peek-overviews";
+import { HomePeek } from "./peek";
 import { TeamHomeActivity } from "@/components/team-nav";
 
 export const WorkspaceHomeView = observer(function WorkspaceHomeView() {
@@ -61,7 +61,7 @@ export const WorkspaceHomeView = observer(function WorkspaceHomeView() {
         </div>
       )}
       <>
-        <HomePeekOverviewsRoot />
+        <HomePeek />
         <ContentWrapper className="mx-auto scrollbar-hide gap-6 bg-surface-1 px-page-x">
           <div className="mx-auto w-full max-w-[750px]">
             {currentUser && <UserGreetingsView user={currentUser} />}

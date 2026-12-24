@@ -51,7 +51,7 @@ def coordinate():
 def expire_typing(room_id):
     room = Room.objects.filter(pk=room_id).first()
     if room and Participant.objects.filter(room=room, typing_until__lte=now()).update(typing_until=None):
-        refresh(room.workspace_id, audience(room))
+        refresh(room.workspace_id, audience(room), signal="team:typing")
 
 
 @shared_task(ignore_result=True)
