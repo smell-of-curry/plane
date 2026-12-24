@@ -8,6 +8,7 @@ from django.utils import timezone
 from plane.db.models import Issue, IssueLink
 from plane.teamflow.models import Brief, FlowStep
 
+from . import beta as tracking
 from .access import Conflict, pause_reason, review_step, scope, scoped_reviews, signal
 from .connectors import Unavailable, beta_matches, beta_review, digest, links_for, project_settings
 from .devices import covers_device, reopen_mismatches
@@ -97,16 +98,21 @@ def _reuse_checklist(build):
     return True
 
 
-def _retain_passes(build, source):
+def _retain_passes(build, source, *, exclude=()):
     """Record reuse, never fabricate a fresh submission or copy an approval."""
     passes = {}
-    for row in source.records.filter(action__in=["passed", "carried"], test_case__status=Check.Status.PASSED):
+    for row in source.records.filter(
+        action__in=["passed", "carried"], test_case__status=Check.Status.PASSED,
+        test_case__revised_at=None, actor__is_bot=False,
+    ):
         passes.setdefault(row.test_case_id, row)
     if not passes:
         return
     records = []
     checks = []
-    for check in build.checks.filter(previous_id__in=passes, status=Check.Status.UNTESTED).select_related("previous"):
+    for check in build.checks.filter(
+        previous_id__in=passes, status=Check.Status.UNTESTED, revised_at=None,
+    ).exclude(signature__in=exclude).select_related("previous"):
         result = passes[check.previous_id]
         if (
             not result.actor_id or result.actor_id != check.previous.tester_id
@@ -130,10 +136,10 @@ def _retain_passes(build, source):
     Record.objects.bulk_create(records)
 
 
-def _start_build(review, report, fingerprint):
+def _start_build(review, report, fingerprint, *, impact=None, policy=None):
     latest = review.builds.order_by("-verified_at").first()
     if latest and latest.superseded_at is None:
-        if latest.fingerprint == fingerprint:
+        if latest.fingerprint == fingerprint and impact is None:
             # CI status, reviews and the automated run may finish after the server boots.
             if latest.evidence != report:
                 old_run = latest.evidence.get("run") or {}
@@ -153,6 +159,13 @@ def _start_build(review, report, fingerprint):
         latest.superseded_at = timezone.now()
         latest.save(update_fields=["superseded_at"])
     new = Build.objects.create(review=review, fingerprint=fingerprint, evidence=report)
+    if latest and impact is not None and latest.prepared_at and latest.checks.filter(revised_at=None).exists():
+        exclude = tracking.inherit(new, latest, impact, policy)
+        _retain_passes(new, latest, exclude=exclude)
+        Record.objects.create(build=new, action="prepared", details={
+            "source_build": str(latest.pk), "checks": new.checks.count(), "detail": new.change,
+        })
+        return new
     if latest:
         changed = set()
         if latest.evidence["beh"] != report["beh"]:
@@ -189,10 +202,33 @@ def refresh(issue_id, *, quick=False):
     config = project_settings(review.project_id)
     plan = _plan(review.issue)
     refs = []
+    impact = None
+    prior = None
+    following = False
     try:
         refs = _references(review.issue)
         beta = beta_review(config, issue_id)
-        report, reason = observe(config, refs, review.observation, quick, beta)
+        following = bool(beta and beta.get("follow_main") is True)
+        previous = review.observation
+        if following:
+            prior = review.builds.filter(superseded_at=None).first()
+            previous = prior.evidence if prior else {}
+            if (
+                not prior or not beta_matches(config, issue_id, previous)
+                or refs != [(item["role"], item["number"]) for item in previous.get("prs", [])]
+            ):
+                raise Unavailable("BETA tracking needs the original verified review and its source links.")
+        report, reason = observe(config, refs, previous, quick, beta)
+        if following and not reason:
+            report["plan"] = plan
+            # The manager may learn a runtime version or a dependency can change
+            # independently of the pack timestamp. Never overwrite old evidence.
+            if identity(report) != prior.fingerprint or any(
+                previous.get(key) != report.get(key) for key in ("pins", "resource_source", "game_version")
+            ):
+                impact = tracking.compare(config, previous, report)
+            elif "beta_impact" in previous:
+                report["beta_impact"] = previous["beta_impact"]
     except Unavailable as exc:
         report, reason = {"prs": []}, str(exc)
     with transaction.atomic():
@@ -207,8 +243,11 @@ def refresh(issue_id, *, quick=False):
                     refs != _references(review.issue)
                     or _plan(review.issue) != plan
                     or beta != beta_review(project_settings(review.project_id), issue_id)
+                    or (following and not review.builds.filter(pk=prior.pk, superseded_at=None).exists())
                 ):
                     reason = "The plan or linked pull requests changed. Check the preview again."
+                elif following:
+                    tracking.advance_links(review.issue, refs, report)
             except Unavailable as exc:
                 reason = str(exc)
         report["plan"] = plan
@@ -227,7 +266,7 @@ def refresh(issue_id, *, quick=False):
             signal(review)
         if reason:
             return None
-        return _start_build(review, report, identity(report))
+        return _start_build(review, report, identity(report), impact=impact, policy=config.get("beta_policy"))
 
 
 def still_current(review, build):

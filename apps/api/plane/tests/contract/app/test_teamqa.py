@@ -118,12 +118,14 @@ def qa(workspace, create_user, session_client, monkeypatch, mock_celery):
         )
 
 
-def add_check(qa):
+def add_check(qa, overrides=None):
     enroll(qa.issue, explicit=True)
     build = refresh(qa.issue.pk)
-    response = qa.client.post(qa.path, {"action": "add", "build_id": str(build.pk), "spec": SPEC}, format="json")
+    response = qa.client.post(
+        qa.path, {"action": "add", "build_id": str(build.pk), "spec": {**SPEC, **(overrides or {})}}, format="json"
+    )
     assert response.status_code == 200, response.data
-    return {"build_id": str(build.pk), "check_id": str(response.data["build"]["checks"][0]["id"])}
+    return {"build_id": str(build.pk), "check_id": str(response.data["build"]["checks"][-1]["id"])}
 
 
 def post(qa, action, payload, expected=200, client=None):
@@ -1191,3 +1193,216 @@ def test_proposals_cannot_duplicate_coverage_by_rewording_format_or_stage(qa):
     ):
         prepare(current)
     assert sorted(current.checks.values_list("spec__platform", flat=True)) == ["Mobile", "PC"]
+
+
+def test_beta_poll_tracks_installed_merges_and_reopens_only_affected_evidence(qa, monkeypatch):
+    """Exercise the scheduled path, then recheck the same build as an ordinary tester."""
+    from plane.teamqa import preview
+    from plane.teamqa.connectors import Unavailable
+    from plane.teamqa.service import still_current
+    from plane.teamqa.tasks import synchronize_review
+
+    seed = {"beh": "a" * 40, "res": "b" * 40}
+    policy = {"areas": {"roles": ["beh:src/permissions.py"], "store": ["res:ui/store.json"]}, "checks": {}}
+    config = {
+        "owner": "team",
+        "repositories": {"beh": "engine", "res": "assets"},
+        "beta_reviews": {str(qa.issue.pk): seed},
+        "beta_policy": policy,
+    }
+
+    def configure():
+        monkeypatch.setenv("TEAM_QA_PROJECTS", json.dumps({str(qa.project.id): config}))
+
+    configure()
+    qa.probe.side_effect = preview.observe
+    for repo, number in [("engine", 947), ("assets", 100)]:
+        IssueLink.objects.create(
+            issue=qa.issue, project=qa.project, url=f"https://git.example/team/{repo}/pulls/{number}"
+        )
+    sibling = IssueLink.objects.create(
+        issue=qa.code, project=qa.project, url="https://git.example/team/engine/pulls/22"
+    )
+    server = {
+        "name": "BETA",
+        "type": "beta",
+        "status": "running",
+        "branch": "main",
+        "resBranch": "main",
+        "behRevision": seed["beh"],
+        "resRevision": seed["res"][:7],
+        "updatedAt": "2026-12-24T12:00:00Z",
+    }
+    merges = {947: seed["beh"], 100: seed["res"], 948: "c" * 40, 101: "d" * 40}
+    pins = {"data": "e" * 40, "sdk": "f" * 40, "showdown": "1" * 40}
+
+    def lookup(client, service, path):
+        if path == "/dev-servers":
+            return {"servers": [server.copy()]}
+        if path == "/dev-servers/beta/tests":
+            return {"runs": []}
+        assert service == "FORGEJO"
+        if "/git/commits/" in path:
+            return {"sha": server["resRevision"][0] * 40}
+        assert path.endswith("/pull")
+        sha = path.split("/")[-2]
+        return {
+            "number": next(n for n, s in merges.items() if s == sha),
+            "merged": True,
+            "merge_commit_sha": sha,
+            "base": {"ref": "main"},
+        }
+
+    def pull(client, config, role, number, *args):
+        repo = config["repositories"][role]
+        return {
+            **CANDIDATE["prs"][0],
+            "state": "merged",
+            "preview": False,
+            "role": role,
+            "base_branch": "main",
+            "repo": repo,
+            "number": number,
+            "merge_sha": merges[number],
+            "head": f"{number:040x}",
+            "url": f"https://git.example/team/{repo}/pulls/{number}",
+        }
+
+    monkeypatch.setattr(preview, "_json", lookup)
+    monkeypatch.setattr(preview, "_record_pr", pull)
+    monkeypatch.setattr(preview, "_pins", lambda *args: pins.copy())
+    monkeypatch.setattr("plane.teamqa.beta._json", lookup)
+    paths = {"beh": {"src/permissions.py"}, "res": {"ui/store.json"}}
+
+    def diff(client, config, role, old, new):
+        return paths[role] if old != new else set()
+
+    monkeypatch.setattr("plane.teamqa.beta.changed_paths", diff)
+    role = add_check(qa, {"action": "Test role refresh"})
+    store = add_check(qa, {"action": "Buy from the store"})
+    pending = add_check(qa, {"action": "Try the store on Xbox", "platform": "Xbox"})
+    for fields in (role, store):
+        post(qa, "claim", fields)
+        post(qa, "passed", {**fields, **DETAILS})
+    source = Build.objects.get(pk=role["build_id"])
+    original = source.records.get(action="passed", test_case_id=store["check_id"])
+    for fields, area in [(role, "roles"), (store, "store"), (pending, "store")]:
+        policy["checks"][Check.objects.get(pk=fields["check_id"]).signature] = [area]
+    seed["follow_main"] = True
+    configure()
+    assert refresh(qa.issue.pk).pk == source.pk
+    assert source.records.filter(action="passed").count() == 2
+    # No deployment, even if the forge already knows about a new merge.
+    assert Build.objects.count() == 1
+    server.update(behRevision=merges[948], updatedAt="2026-12-24T13:00:00Z")
+    with patch("plane.teamqa.beta.changed_paths", side_effect=Unavailable("Comparison unavailable")):
+        assert refresh(qa.issue.pk) is None
+    assert Build.objects.count() == 1 and qa.issue.issue_link.filter(url__endswith="/947").exists()
+    with patch("plane.teamqa.tasks.prepare", wraps=prepare), patch("plane.team.agents.prepare_review") as generator:
+        synchronize_review(str(qa.issue.pk))
+        assert not generator.called
+    current = Build.objects.get(superseded_at=None)
+    assert current.pk != source.pk and current.prepared_at and not current.approved_at
+    assert current.checks.count() == 3
+    assert current.checks.get(previous_id=role["check_id"]).status == "retest"
+    assert current.checks.get(previous_id=store["check_id"]).status == "passed"
+    assert current.checks.get(previous_id=pending["check_id"]).status == "untested"
+    row = current.records.get(action="carried")
+    assert row.actor == original.actor and row.details["source_record"] == str(original.pk)
+    assert current.evidence["beta_impact"]["retests"] == [Check.objects.get(pk=role["check_id"]).signature]
+    assert qa.issue.issue_link.filter(url__endswith="/948").count() == 1
+    assert IssueLink.objects.get(pk=sibling.pk).url.endswith("/22")
+    assert still_current(current.review, current)
+    assert qa.client.get(qa.path).data["build"]["available"]
+    post(qa, "claim", pending, 409)
+    assert refresh(qa.issue.pk).pk == current.pk
+    assert current.records.filter(action="carried").count() == 1
+    from plane.teamqa.coverage import publish
+    from plane.team.models import Update
+
+    publish(current.review, current, {}, {}, qa.actor.pk)
+    feed_count = Update.objects.filter(item=qa.issue, kind="qa").count()
+    # A restart must retain the original receipt and avoid a second invitation.
+    server.update(updatedAt="2026-12-24T14:00:00Z")
+    restart = refresh(qa.issue.pk)
+    assert restart.pk != current.pk
+    publish(restart.review, restart, {}, {}, qa.actor.pk)
+    assert Update.objects.filter(item=qa.issue, kind="qa").count() == feed_count
+    assert restart.evidence["beta_impact"]["retests"] == []
+    assert restart.records.get(action="carried").details["source_record"] == str(original.pk)
+    server.update(resRevision="d" * 7, updatedAt="2026-12-24T15:00:00Z")
+    resources = refresh(qa.issue.pk)
+    assert resources.checks.get(spec__action="Buy from the store").status == "retest"
+    assert resources.checks.count() == 3 and resources.records.filter(action="retest").count() == 1
+    assert qa.issue.issue_link.filter(url__endswith="/101").exists()
+    assert source.records.filter(action="passed").count() == 2
+    assert not resources.records.filter(action__in=["passed", "QA approved"]).exists()
+    # A runtime change without an updated timestamp is not a metadata-only poll.
+    server["bdsVersion"] = "next-runtime"
+    runtime = refresh(qa.issue.pk)
+    assert runtime.pk != resources.pk
+    assert runtime.evidence["game_version"] == "next-runtime"
+    assert "build:game_version" in runtime.evidence["beta_impact"]["unmapped"]
+    assert refresh(qa.issue.pk).pk == runtime.pk
+    seed.pop("follow_main")
+    configure()
+    assert not qa.client.get(qa.path).data["build"]["available"]
+
+
+def test_followed_build_never_promotes_invalid_results_or_repeats_retired_checks(qa):
+    from plane.teamqa.preview import identity
+    from plane.teamqa.service import _start_build
+
+    fields = add_check(qa)
+    source = Build.objects.get(pk=fields["build_id"])
+    policy = {"areas": {"shop": [], "combat": []}, "checks": {}}
+    for state in ["passed", "claimed", "failed", "blocked", "exception", "retest", "untested", "retired"]:
+        spec = {**SPEC, "action": state}
+        check = Check.objects.create(
+            build=source,
+            spec=spec,
+            signature=digest(spec),
+            tester=qa.actor,
+            status=state if state != "retired" else "passed",
+            revised_at=timezone.now() if state == "retired" else None,
+        )
+        policy["checks"][check.signature] = ["shop" if state == "failed" else "combat"]
+        if state == "passed":
+            Record.objects.create(
+                build=source,
+                test_case=check,
+                actor=qa.actor,
+                action="passed",
+                details={**DETAILS, "device": "Xbox"},
+            )
+    source.approved_at = timezone.now()
+    source.approved_by = qa.actor
+    source.save()
+    report = {**source.evidence, "deployed": "2026-12-24T11:00:00Z"}
+    impact = {"areas": ["shop"], "unmapped": [], "files": 1}
+    current = _start_build(source.review, report, identity(report), impact=impact, policy=policy)
+    assert current.prepared_at and current.approved_at is None and current.approved_by is None
+    statuses = {row.spec["action"]: row.status for row in current.checks.all()}
+    assert "retired" not in statuses
+    assert statuses["claimed"] == statuses["exception"] == statuses["passed"] == "untested"
+    assert statuses["blocked"] == "blocked" and statuses["failed"] == statuses["retest"] == "retest"
+    assert current.records.filter(action="retest").get().test_case.spec["action"] == "failed"
+    assert not current.records.filter(action__in=["carried", "passed", "QA approved"]).exists()
+    assert current.evidence["beta_impact"]["retests"] == [current.checks.get(spec__action="failed").signature]
+
+
+def test_unclassified_change_routes_to_a_lead_instead_of_asking_every_tester(qa):
+    from plane.teamqa.preview import identity
+    from plane.teamqa.service import _start_build
+
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    post(qa, "passed", {**fields, **DETAILS})
+    source = Build.objects.get(pk=fields["build_id"])
+    report = {**source.evidence, "deployed": "2026-12-24T11:00:00Z"}
+    impact = {"areas": [], "unmapped": ["beh:new-file"], "files": 1}
+    current = _start_build(source.review, report, identity(report), impact=impact, policy={"areas": {}, "checks": {}})
+    assert current.questions and "beh:new-file" in current.questions
+    assert current.checks.count() == 1 and current.checks.get().status == "untested"
+    assert not current.records.filter(action__in=["retest", "carried"]).exists()
+    assert source.records.filter(action="passed").count() == 1

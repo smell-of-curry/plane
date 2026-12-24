@@ -135,6 +135,15 @@ def publish(review, build, testers, profiles, author_id):
     receipts = Notice.objects.filter(build=build, key__contains=":update:")
     if receipts.filter(key=key).exists():
         return
+    if build.evidence.get("beta_impact") is not None and not receipts.exists():
+        # A restarted instance with identical coverage does not need another
+        # project feed post. Look through consecutive silent deployments.
+        last = (
+            Notice.objects.filter(build__review=review, key__contains=":update:")
+            .order_by("-created_at").values_list("key", flat=True).first()
+        )
+        if last and last.rsplit(":", 1)[1] == key.rsplit(":", 1)[1]:
+            return
     # Only the latest summary is remembered, so a state that returns is reported again.
     receipts.delete()
     Notice.objects.create(key=key, build=build)
