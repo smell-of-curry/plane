@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { observer } from "mobx-react";
 import { useParams } from "next/navigation";
 // hooks
@@ -13,7 +13,12 @@ import { usePowerK } from "@/hooks/store/use-power-k";
 import { detectContextFromURL } from "./core/context-detector";
 import { ShortcutHandler } from "./core/shortcut-handler";
 import type { TPowerKCommandConfig, TPowerKContext } from "./core/types";
-import { ShortcutsModal } from "./ui/modal/shortcuts-root";
+
+const ShortcutsModal = lazy(function ShortcutsModal() {
+  return import("./ui/modal/shortcuts-root").then((module) => ({
+    default: module.ShortcutsModal,
+  }));
+});
 
 type GlobalShortcutsProps = {
   context: TPowerKContext;
@@ -31,6 +36,8 @@ export const GlobalShortcutsProvider = observer(function GlobalShortcutsProvider
   // store hooks
   const { commandRegistry, isShortcutsListModalOpen, setActiveContext, togglePowerKModal, toggleShortcutsListModal } =
     usePowerK();
+  const [hasOpenedShortcutsModal, setHasOpenedShortcutsModal] = useState(isShortcutsListModalOpen);
+  if (isShortcutsListModalOpen && !hasOpenedShortcutsModal) setHasOpenedShortcutsModal(true);
 
   // Detect context from URL and update store
   useEffect(() => {
@@ -80,5 +87,11 @@ export const GlobalShortcutsProvider = observer(function GlobalShortcutsProvider
     };
   }, [commandRegistry, togglePowerKModal]);
 
-  return <ShortcutsModal isOpen={isShortcutsListModalOpen} onClose={() => toggleShortcutsListModal(false)} />;
+  if (!hasOpenedShortcutsModal) return null;
+
+  return (
+    <Suspense fallback={null}>
+      <ShortcutsModal isOpen={isShortcutsListModalOpen} onClose={() => toggleShortcutsListModal(false)} />
+    </Suspense>
+  );
 });

@@ -8,7 +8,7 @@ import json
 
 # Django imports
 from django.core.serializers.json import DjangoJSONEncoder
-from django.db.models import Exists, F, OuterRef, Prefetch, Q, Subquery, Count
+from django.db.models import Exists, F, Max, OuterRef, Prefetch, Q, Subquery, Count
 from django.utils import timezone
 
 # Third Party imports
@@ -39,6 +39,7 @@ from plane.db.models import (
     DEFAULT_STATES,
     Workspace,
     WorkspaceMember,
+    IssueSequence,
 )
 from plane.db.models.intake import IntakeIssueStatus
 from plane.db.models.project import board_view_enabled
@@ -88,6 +89,15 @@ class ProjectViewSet(BaseViewSet):
                 ).values("anchor")
             )
             .annotate(sort_order=Subquery(sort_order))
+            .annotate(
+                max_issue_sequence=Subquery(
+                    IssueSequence.objects.filter(project_id=OuterRef("pk"))
+                    .order_by()
+                    .values("project_id")
+                    .annotate(max_seq=Max("sequence"))
+                    .values("max_seq")[:1]
+                )
+            )
             .prefetch_related(
                 Prefetch(
                     "project_projectmember",

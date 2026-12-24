@@ -41,7 +41,7 @@ const fetchDocument = async ({ context, documentName: pageId, instance }: FetchP
         try {
           const { contentBinaryEncoded, contentHTML, contentJSON } = getAllDocumentFormatsFromDocumentEditorBinaryData(
             convertedBinaryData,
-            true
+            false
           );
           const payload: TDocumentPayload = {
             description_binary: contentBinaryEncoded,
@@ -80,7 +80,7 @@ const storeDocument = async ({
     // convert binary data to all formats
     const { contentBinaryEncoded, contentHTML, contentJSON } = getAllDocumentFormatsFromDocumentEditorBinaryData(
       pageBinaryData,
-      true
+      false
     );
     // create payload
     const payload: TDocumentPayload = {

@@ -18,7 +18,7 @@ const useAutoSave = (handleSaveDescription: () => void) => {
     handleSaveDescriptionRef.current = handleSaveDescription;
   }, [handleSaveDescription]);
 
-  // Set up the interval to run every 10 seconds
+  // Set up the interval to run every 30 seconds
   useEffect(() => {
     intervalIdRef.current = setInterval(() => {
       try {
@@ -71,6 +71,7 @@ const useAutoSave = (handleSaveDescription: () => void) => {
     window.addEventListener("keydown", handleSave);
 
     return () => {
+      debouncedSave.cancel();
       window.removeEventListener("keydown", handleSave);
     };
   }, []);

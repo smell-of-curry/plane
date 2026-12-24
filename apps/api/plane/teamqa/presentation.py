@@ -9,7 +9,7 @@ from rest_framework.exceptions import NotFound
 
 from plane.db.models import Issue
 
-from .access import feature, permissions, review_step, scope, scoped_reviews, unavailable
+from .access import feature, list_access, permissions, review_step, scope, scoped_reviews, unavailable
 from .connectors import digest, project_settings
 from .devices import covers_device
 from .lead_request import ASKED
@@ -44,25 +44,29 @@ def list_data(reviews, user):
         .values("review_id", "pending", "mine", "open_checks", "questions")
     )
     counts = {row["review_id"]: row for row in active}
+    candidates = [
+        review
+        for review in reviews
+        if counts.get(review.pk) and project_settings(review.project_id)
+    ]
+    access = list_access(candidates, user)
     rows = []
-    for review in reviews:
-        row = counts.get(review.pk)
-        if not row or not project_settings(review.project_id):
-            continue
-        allowed = permissions(review.issue, user)
+    for review in candidates:
+        allowed, name, reason = access[review.pk]
         if not allowed.test:
             continue
+        row = counts[review.pk]
         held = bool(row["questions"])
         # Testers keep the previous queue: hide a hold unless they already own a check.
         if held and not allowed.manage and not row["mine"]:
             continue
-        available = not unavailable(review)
+        available = not reason
         rows.append(
             {
                 "id": review.pk,
                 "identifier": f"{review.project.identifier}-{review.issue.sequence_id}",
                 "project_id": review.project_id,
-                "name": feature(review.issue),
+                "name": name,
                 "available": available,
                 "paused": review.paused,
                 "pending": row["pending"],
@@ -151,8 +155,8 @@ def _check(review, check, records, *, active):
     }
 
 
-def _build_data(review, build, can_release):
-    reason = "A newer preview replaced this build." if build.superseded_at else unavailable(review)
+def _build_data(review, build, can_release, reason):
+    reason = "A newer preview replaced this build." if build.superseded_at else reason
     groups = {}
     previous_runs = []
     question_digest = digest(build.questions) if build.questions and not build.superseded_at else None
@@ -265,7 +269,7 @@ def review_data(issue, user, requested=None):
     }
     if not review:
         return result
-    builds = review.builds.select_related("approved_by", "release", "screenshot__workspace")
+    builds = list(review.builds.select_related("approved_by", "release", "screenshot__workspace"))
     result["history"] = [
         {
             "id": item.pk,
@@ -277,11 +281,14 @@ def review_data(issue, user, requested=None):
         }
         for item in builds
     ]
-    current = builds.filter(pk=requested).first() if requested else builds.filter(superseded_at=None).first()
-    if requested and not current:
-        raise NotFound("Build not found.")
+    if requested:
+        current = next((item for item in builds if item.pk == requested), None)
+        if not current:
+            raise NotFound("Build not found.")
+    else:
+        current = next((item for item in builds if item.superseded_at is None), None)
     if current:
-        result["build"] = _build_data(review, current, allowed.release)
+        result["build"] = _build_data(review, current, allowed.release, result["reason"])
         checks = result["build"]["checks"]
         result["summary"] = dict(Counter(row["status"] for row in checks))
         # Leads retain their controls for answering, editing and rechecking the preview.
@@ -302,11 +309,10 @@ def review_data(issue, user, requested=None):
             .order_by("-updated_at")
             .values("version", "updated_at", "baseline", "target", "blog_url", "notes")[:30]
         )
-        replaced = dict(
-            builds.filter(release__project=issue.project, superseded_at__isnull=False).values_list(
-                "release__version", "pk"
-            )
-        )
+        replaced = {}
+        for item in builds:
+            if item.superseded_at and item.release_id and item.release.project_id == issue.project_id:
+                replaced[item.release.version] = item.pk
         for draft in result["drafts"]:
             draft["replace_id"] = replaced.get(draft["version"])
     return result

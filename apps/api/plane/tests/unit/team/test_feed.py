@@ -19,6 +19,8 @@ from plane.db.models import (
     IssueActivity,
     IssueAssignee,
     IssueRelation,
+    Module,
+    ModuleIssue,
     Project,
     ProjectMember,
     User,
@@ -26,6 +28,7 @@ from plane.db.models import (
 )
 from plane.team.feed import DeviceView, FeedView, PreferencesView, ProfileView, people, preferences
 from plane.team.models import Agent, Device, Message, Participant, Profile, Room, Update
+from plane.team.rooms import serialize_rooms
 from plane.teamqa.models import Build, Review
 
 pytestmark = pytest.mark.unit
@@ -707,3 +710,35 @@ def test_repeated_stages_use_one_module_lookup(team_env):
         rows = feed_posts(project.workspace_id, actor.id)
     assert sum(1 for q in queries if 'FROM "module_issues"' in q["sql"]) == 1
     assert sum(1 for row in rows if row["item"] and row["item"]["name"] == "Winter update · Review") >= 12
+
+
+def test_repeated_device_registration_only_refreshes_on_change(team_env):
+    user, workspace = team_env["me"], team_env["workspace"]
+    factory = APIRequestFactory()
+
+    def register(remove=False):
+        request = factory.post("/device/", {"token": "ExpoPushToken[phone]", "remove": remove}, format="json")
+        force_authenticate(request, user=user)
+        assert DeviceView.as_view()(request, slug=workspace.slug).status_code == 200
+
+    with mock.patch("plane.team.feed.refresh") as notify:
+        register()
+        register()
+        notify.assert_called_once_with(workspace.id, [user.id])
+        notify.reset_mock()
+        register(remove=True)
+        register(remove=True)
+        notify.assert_called_once_with(workspace.id, [user.id])
+
+
+def test_stage_room_names_are_batched(team_env):
+    workspace, project = team_env["workspace"], team_env["project"]
+    module = Module.objects.create(project=project, name="Walking")
+    for _ in range(5):
+        issue = Issue.objects.create(project=project, name="Review", state=team_env["issue"].state)
+        ModuleIssue.objects.create(issue=issue, project=project, module=module)
+        Room.objects.create(workspace=workspace, project=project, issue=issue, kind="issue")
+    with CaptureQueriesContext(connection) as queries:
+        rooms = serialize_rooms(workspace.id, team_env["me"].pk, Room.objects.filter(workspace=workspace))
+    assert sum(room["name"] == "Walking · Review" for room in rooms) == 5
+    assert sum('FROM "module_issues"' in q["sql"] for q in queries) == 1

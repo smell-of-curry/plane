@@ -998,6 +998,7 @@ def test_held_questions_reach_only_leads_and_keep_paused_stale_and_query_bounds(
     assert held not in json.dumps(many, default=str)
     assert all(row["open_checks"] == 0 for row in many)
     assert len(_build_queries(grown)) == len(_build_queries(first))
+    assert len(grown.captured_queries) == len(first.captured_queries)
     post(qa, "release", fields)
     post(qa, "clarify", {**fields, "answer": "Use the north route."})
     opened = next(row for row in qa.client.get(qa.base).data if row["id"] == qa.issue.pk)
@@ -1006,6 +1007,84 @@ def test_held_questions_reach_only_leads_and_keep_paused_stale_and_query_bounds(
     assert tester_row["id"] == qa.issue.pk and tester_row["needs_answer"] is False
     assert tester_row["open_checks"] == 1
 
+
+def test_list_keeps_lead_roster_module_workflow_and_hides_unscoped_access(qa):
+    add_check(qa)
+    outsider = User.objects.create(username="lead", email="lead@example.invalid")
+    WorkspaceMember.objects.create(workspace=qa.workspace, member=outsider, role=15)
+    ProjectMember.objects.create(project=qa.project, member=outsider, role=15)
+    lead_client = APIClient()
+    lead_client.force_authenticate(user=outsider)
+    assert lead_client.get(qa.base).data == []
+    qa.module.lead = outsider
+    qa.module.save()
+    led = lead_client.get(qa.base).data
+    assert len(led) == 1 and led[0]["id"] == qa.issue.pk and led[0]["name"] == f"Demo · {qa.issue.name}"
+    qa.module.lead = None
+    qa.module.save()
+    other = Project.objects.create(workspace=qa.workspace, name="Other", identifier="OTH")
+    foreign = Module.objects.create(project=other, name="Secret", status="in-progress", lead=outsider)
+    ModuleIssue.objects.create(project=qa.project, issue=qa.issue, module=foreign)
+    assert lead_client.get(qa.base).data == []
+    ModuleIssue.objects.filter(issue=qa.issue, module=foreign).delete()
+    tester, client = member(qa)
+    room = Room.objects.create(workspace=qa.workspace, project=qa.project, purpose="qa", kind="group")
+    Participant.objects.create(room=room, user=tester)
+    assert client.get(qa.base).data[0]["id"] == qa.issue.pk
+    FlowStep.objects.create(issue=qa.issue, module=qa.module, key="review", status=StepStatus.PAUSED)
+    paused = qa.client.get(qa.base).data[0]
+    assert paused["available"] is False and paused["needs_answer"] is False
+    FlowStep.objects.filter(issue=qa.issue).update(status=StepStatus.RUNNING)
+    qa.module.status = "paused"
+    qa.module.save()
+    assert qa.client.get(qa.base).data[0]["available"] is False
+    qa.module.status = "in-progress"
+    qa.module.save()
+    done = State.objects.get(project=qa.project, group="completed")
+    Issue.objects.filter(pk=qa.issue.pk).update(state=done)
+    closed = qa.client.get(qa.base).data[0]
+    assert closed["available"] is False
+    Issue.objects.filter(pk=qa.issue.pk).update(state=qa.issue.state)
+    Review.objects.filter(pk=qa.issue.pk).update(reason="Server offline")
+    assert qa.client.get(qa.base).data[0]["available"] is False
+    Review.objects.filter(pk=qa.issue.pk).update(reason="")
+    with CaptureQueriesContext(connection) as first:
+        one = client.get(qa.base).data
+    extra = Issue.objects.create(project=qa.project, name="Review", state=qa.issue.state)
+    ModuleIssue.objects.create(project=qa.project, issue=extra, module=qa.module)
+    _queue_build(qa, extra)
+    with CaptureQueriesContext(connection) as grown:
+        many = client.get(qa.base).data
+    assert len(one) == 1 and {row["id"] for row in many} == {qa.issue.pk, extra.pk}
+    assert len(grown.captured_queries) == len(first.captured_queries)
+
+
+def test_detail_loads_builds_once_and_reuses_review_availability(qa):
+    fields = add_check(qa)
+    with CaptureQueriesContext(connection) as ctx:
+        data = qa.client.get(qa.path).data
+    assert data["reason"] == data["build"]["reason"] == ""
+    assert data["build"]["available"] is True
+    build_selects = [
+        query["sql"]
+        for query in ctx.captured_queries
+        if query["sql"].lstrip().upper().startswith("SELECT")
+        and "teamqa_build" in query["sql"]
+        and "teamqa_check" not in query["sql"]
+        and "teamqa_record" not in query["sql"]
+    ]
+    assert len(build_selects) == 1
+    flow_selects = [query["sql"] for query in ctx.captured_queries if "teamflow_flowstep" in query["sql"]]
+    assert len(flow_selects) == 1
+    Review.objects.filter(pk=qa.issue.pk).update(paused=True)
+    paused = qa.client.get(qa.path).data
+    assert paused["reason"] == paused["build"]["reason"] == "QA is paused by a project lead."
+    assert paused["build"]["available"] is False
+    Review.objects.filter(pk=qa.issue.pk).update(paused=False)
+    qa.probe.side_effect = lambda *args: ({**deepcopy(CANDIDATE), "res": "c" * 40}, "")
+    refresh(qa.issue.pk)
+    old = qa.client.get(qa.path, {"build": fields["build_id"]}).data["build"]
+    assert old["available"] is False and old["reason"] == "A newer preview replaced this build."
 
 
 def test_configured_beta_review_can_be_claimed_and_rechecks_the_live_deployment(qa, monkeypatch):

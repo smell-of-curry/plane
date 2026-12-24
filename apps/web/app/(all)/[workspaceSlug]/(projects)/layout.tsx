@@ -9,6 +9,7 @@ import { Outlet } from "react-router";
 import { useParams } from "@/app/compat/workspace-router";
 import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 import { useUserPermissions } from "@/hooks/store/user";
+import { LiveWorkspace } from "@/components/team-nav/use-team-index";
 import { TeamLive } from "@/components/team-nav/live";
 import { TeamNotificationEffects } from "@/components/team-nav/notifications";
 import { ProjectsAppPowerKProvider } from "@/components/power-k/projects-app-provider";
@@ -22,7 +23,7 @@ function WorkspaceLayout() {
   const slug = workspaceSlug?.toString();
   const member = allowPermissions([EUserPermissions.ADMIN, EUserPermissions.MEMBER], EUserPermissionsLevel.WORKSPACE);
   return (
-    <>
+    <LiveWorkspace.Provider value={member ? slug : undefined}>
       <ProjectsAppPowerKProvider />
       {slug && member && (
         <>
@@ -40,7 +41,7 @@ function WorkspaceLayout() {
           </main>
         </div>
       </div>
-    </>
+    </LiveWorkspace.Provider>
   );
 }
 

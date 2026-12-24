@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
+from collections import defaultdict
 from dataclasses import dataclass
 from datetime import timedelta
 
@@ -9,11 +10,12 @@ from django.db.models import F
 from django.utils import timezone
 from rest_framework.exceptions import APIException, NotFound, PermissionDenied
 
-from plane.db.models import Issue, ModuleIssue, ProjectMember
+from plane.db.models import Issue, ModuleIssue, ProjectMember, WorkspaceMember
 from plane.db.models.module import ModuleStatus
 from plane.db.models.project import ROLE
 from plane.db.models.state import StateGroup
 from plane.team.access import projects, refresh as broadcast
+from plane.team.models import Participant, Room
 from plane.teamflow.access import active_members, can_control
 from plane.teamflow.models import FlowStep, StepStatus
 
@@ -148,26 +150,28 @@ def permissions(issue, user):
     return Permissions(manage or roster(issue).filter(member=user).exists(), manage, release)
 
 
-def pause_reason(review):
+def pause_reason(review, *, modules=None, step=None):
     if review.paused:
         return "QA is paused by a project lead."
     if review.issue.state and review.issue.state.group in (StateGroup.CANCELLED, StateGroup.COMPLETED):
         return "This Review is closed."
     if not project_settings(review.project_id):
         return "The preview connection is disabled for this project."
-    if module_links(review.issue).exclude(module__status=ModuleStatus.IN_PROGRESS, module__archived_at=None).exists():
+    if modules is None:
+        modules = [link.module for link in module_links(review.issue)]
+        step = FlowStep.objects.filter(issue_id=review.issue_id, key="review").first()
+    if any(module.status != ModuleStatus.IN_PROGRESS or module.archived_at for module in modules):
         return "Testing requires an active module."
-    step = FlowStep.objects.filter(issue_id=review.issue_id, key="review").first()
     if step and (
         step.status in (StepStatus.PAUSED, StepStatus.CANCELLED)
-        or not module_links(review.issue).filter(module_id=step.module_id).exists()
+        or all(module.pk != step.module_id for module in modules)
     ):
         return "The review workflow is paused or has moved."
     return ""
 
 
-def unavailable(review):
-    if reason := pause_reason(review):
+def unavailable(review, *, modules=None, step=None):
+    if reason := pause_reason(review, modules=modules, step=step):
         return reason
     if review.reason:
         return review.reason
@@ -179,3 +183,61 @@ def unavailable(review):
     if not review.checked_at or timezone.now() - review.checked_at > timedelta(minutes=5):
         return "Recheck the preview before continuing."
     return ""
+
+
+def list_access(reviews, user):
+    """Same permissions(), feature(), and unavailable() as the per-review path, in a flat query count."""
+    reviews = list(reviews)
+    if not reviews:
+        return {}
+    workspace_id = reviews[0].workspace_id
+    project_ids = {review.project_id for review in reviews}
+    issue_ids = {review.issue_id for review in reviews}
+    roles = dict(
+        projects(workspace_id).filter(member=user, project_id__in=project_ids).values_list("project_id", "role")
+    )
+    if any(review.workspace_id != workspace_id or review.project_id not in roles for review in reviews):
+        raise PermissionDenied("Active project membership is required.")
+    admin = WorkspaceMember.objects.filter(
+        workspace_id=workspace_id, member=user, is_active=True, role=ROLE.ADMIN.value
+    ).exists()
+
+    modules = defaultdict(list)
+    for link in (
+        ModuleIssue.objects.filter(
+            issue_id__in=issue_ids,
+            workspace_id=workspace_id,
+            project_id=F("issue__project_id"),
+            module__project_id=F("project_id"),
+            module__workspace_id=workspace_id,
+            module__deleted_at=None,
+        )
+        .select_related("module")
+        .only("issue_id", "module__name", "module__lead_id", "module__status", "module__archived_at")
+    ):
+        modules[link.issue_id].append(link.module)
+
+    # Match group_users(): only the first configured QA room grants access.
+    rooms = dict(
+        Room.objects.filter(workspace_id=workspace_id, project_id__in=project_ids, kind="group", purpose="qa")
+        .order_by("project_id", "pk")
+        .distinct("project_id")
+        .values_list("project_id", "pk")
+    )
+    joined = set(Participant.objects.filter(room_id__in=rooms.values(), user=user).values_list("room_id", flat=True))
+    steps = {
+        step.issue_id: step
+        for step in FlowStep.objects.filter(issue_id__in=issue_ids, key="review").only("issue_id", "module_id", "status")
+    }
+    access = {}
+    for review in reviews:
+        linked = modules[review.issue_id]
+        name = f"{linked[0].name} · {review.issue.name}" if len(linked) == 1 else review.issue.name
+        release = not user.is_bot and (
+            admin or roles[review.project_id] == ROLE.ADMIN.value or user.pk == review.project.project_lead_id
+        )
+        manage = release or (not user.is_bot and any(module.lead_id == user.pk for module in linked))
+        test = manage or (not user.is_bot and rooms.get(review.project_id) in joined)
+        reason = unavailable(review, modules=linked, step=steps.get(review.issue_id)) if test else ""
+        access[review.pk] = (Permissions(test, manage, release), name, reason)
+    return access

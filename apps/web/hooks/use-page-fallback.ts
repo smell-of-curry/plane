@@ -4,7 +4,7 @@
  * See the LICENSE file for details.
  */
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { EditorRefApi, CollaborationState } from "@plane/editor";
 // plane editor
 import { convertBinaryDataToBase64String, getBinaryDataFromDocumentEditorHTMLString } from "@plane/editor";
@@ -12,9 +12,11 @@ import { convertBinaryDataToBase64String, getBinaryDataFromDocumentEditorHTMLStr
 import type { TDocumentPayload } from "@plane/types";
 // hooks
 import useAutoSave from "@/hooks/use-auto-save";
+import { needsPageWrite, pageSyncQueue } from "./page-fallback-sync";
 import type { TPageInstance } from "@/store/pages/base-page";
 
 type TArgs = {
+  editorReady: boolean;
   editorRef: React.RefObject<EditorRefApi | null>;
   fetchPageDescription: () => Promise<ArrayBuffer>;
   collaborationState: CollaborationState | null;
@@ -23,7 +25,7 @@ type TArgs = {
 };
 
 export const usePageFallback = (args: TArgs) => {
-  const { editorRef, fetchPageDescription, collaborationState, updatePageDescription, page } = args;
+  const { editorReady, editorRef, fetchPageDescription, collaborationState, updatePageDescription, page } = args;
   const hasShownFallbackToast = useRef(false);
 
   const [isFetchingFallbackBinary, setIsFetchingFallbackBinary] = useState(false);
@@ -31,8 +33,20 @@ export const usePageFallback = (args: TArgs) => {
   // Derive connection failure from collaboration state
   const hasConnectionFailed = collaborationState?.stage.kind === "disconnected";
 
-  const handleUpdateDescription = useCallback(async () => {
-    if (!hasConnectionFailed) return;
+  const queue = useMemo(pageSyncQueue, [page.id]);
+  const current = useRef(false);
+  const activePage = useRef(page);
+  useEffect(() => {
+    current.current = hasConnectionFailed;
+    activePage.current = page;
+    return () => {
+      current.current = false;
+    };
+  }, [page, hasConnectionFailed]);
+
+  const sync = useCallback(async () => {
+    if (!current.current) return;
+    if (activePage.current !== page) return;
     const editor = editorRef.current;
     if (!editor) return;
 
@@ -46,6 +60,9 @@ export const usePageFallback = (args: TArgs) => {
       setIsFetchingFallbackBinary(true);
 
       const latestEncodedDescription = await fetchPageDescription();
+      // An in-flight save may finish during reconnect. Never merge into a
+      // different page or an editor that has already unmounted.
+      if (activePage.current !== page || editorRef.current !== editor) return;
       let latestDecodedDescription: Uint8Array;
       if (latestEncodedDescription && latestEncodedDescription.byteLength > 0) {
         latestDecodedDescription = new Uint8Array(latestEncodedDescription);
@@ -58,8 +75,11 @@ export const usePageFallback = (args: TArgs) => {
       }
 
       editor.setProviderDocument(latestDecodedDescription);
+      // Keep receiving edits from other users while the live service is down.
+      if (!page.isContentEditable) return;
       const { binary, html, json } = editor.getDocument();
       if (!binary || !json) return;
+      if (latestEncodedDescription?.byteLength && !needsPageWrite(latestDecodedDescription, binary)) return;
       const encodedBinary = convertBinaryDataToBase64String(binary);
 
       await updatePageDescription({
@@ -72,16 +92,24 @@ export const usePageFallback = (args: TArgs) => {
     } finally {
       setIsFetchingFallbackBinary(false);
     }
-  }, [editorRef, fetchPageDescription, hasConnectionFailed, updatePageDescription, page.description_html, page.name]);
+  }, [editorRef, fetchPageDescription, updatePageDescription, page]);
+
+  // The parent can recreate handlers on every render. Starting another
+  // request on each identity change would make the loading state self-trigger.
+  const latest = useRef(sync);
+  useEffect(() => {
+    latest.current = sync;
+  }, [sync]);
+  const handleUpdateDescription = useCallback(() => queue(latest.current), [queue]);
 
   useEffect(() => {
-    if (hasConnectionFailed) {
-      handleUpdateDescription();
+    if (hasConnectionFailed && editorReady) {
+      void handleUpdateDescription();
     } else {
       // Reset toast flag when connection is restored
       hasShownFallbackToast.current = false;
     }
-  }, [handleUpdateDescription, hasConnectionFailed]);
+  }, [editorReady, handleUpdateDescription, hasConnectionFailed]);
 
   useAutoSave(handleUpdateDescription);
 
