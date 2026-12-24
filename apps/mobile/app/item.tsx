@@ -10,6 +10,8 @@ import { View } from "react-native";
 import { request } from "../lib/api";
 import type { Issue, IssueFile, Module, PendingFile, Project, Review, State } from "../lib/contracts";
 import { itemRoot, projectRoot, teamRoot } from "../lib/deployment";
+import { cyclePath, cyclesRoute, issueCycleId, type Cycle } from "../lib/cycles";
+import { ItemLinks } from "../lib/item-links";
 import { Editor } from "../lib/editor";
 import { Attachment, attachments, FileDraft, PickFile, upload } from "../lib/files";
 import { Workflow } from "../lib/flow";
@@ -34,6 +36,8 @@ function Item({ project, issue }: { project: Project; issue: string }) {
     base = itemRoot(project.id, issue),
     files = attachments(project.id, issue);
   const { data, error } = useRead<Issue>(base);
+  const currentCycle = issueCycleId(data);
+  const cycle = useRead<Cycle>(cyclePath(prefix, currentCycle), !!currentCycle);
   const states = useRead<State[]>(prefix + "states/");
   const modules = useRead<Module[]>(prefix + "modules/");
   const qa = useRead<Review>(teamRoot + "qa/" + issue + "/", !!data);
@@ -79,6 +83,10 @@ function Item({ project, issue }: { project: Project; issue: string }) {
             {owners.length ? owners.map((p) => p.name).join(", ") : "Unassigned"}
             {data.target_date ? " · Due " + data.target_date : ""}
           </Caption>
+          {currentCycle ? (
+            <Row title={cycle.data?.name || "View cycle"} subtitle="Cycle"
+              onPress={() => router.push(cyclesRoute(project.id, currentCycle))} />
+          ) : null}
           {details ? <Body>{details}</Body> : null}
           <Button
             label="Open discussion"
@@ -105,6 +113,7 @@ function Item({ project, issue }: { project: Project; issue: string }) {
           onPress={() => router.push("/review?project=" + project.id + "&issue=" + review.id)}
         />
       ))}
+      <ItemLinks project={project.id} issue={issue} />
       <Workflow project={project.id} issue={issue} />
       <Section
         title="Attachments"

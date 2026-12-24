@@ -94,3 +94,14 @@ test("demo network guard has an explicit off state", () => {
   setDemoMode(false);
   assert.equal(isDemoMode(), false);
 });
+
+test("project notes, linked page and cycle are accessible in the offline demo", () => {
+  const [folder] = demoFixture(projectRoot + "pages/");
+  const [page] = demoFixture(projectRoot + "pages/?parent=" + folder.id);
+  assert.equal(page.parent, folder.id);
+  assert.match(demoFixture(projectRoot + "pages/" + page.id + "/").description_html, /What to test/);
+  assert.ok(demoFixture(itemRoot + "issue-links/")[0].url.endsWith("/pages/" + page.id + "/"));
+  const [cycle] = demoFixture(projectRoot + "cycles/");
+  assert.equal(demoFixture(itemRoot).cycle_id,cycle.id);
+  assert.equal(demoFixture(projectRoot + "cycles/" + cycle.id + "/cycle-issues/").results[0].id,issueId);
+});

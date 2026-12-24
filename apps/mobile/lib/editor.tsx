@@ -6,8 +6,22 @@
 
 import { useState } from "react";
 import { Alert } from "react-native";
-import { failure, request } from "./api";
+import { PlaneError, failure, request } from "./api";
 import type { Issue, Module, State } from "./contracts";
+import {
+  archivedCyclesPath,
+  cycleArchived,
+  cycleAssignBody,
+  cycleChoices,
+  cycleCompleted,
+  cycleIssuePath,
+  cycleIssuesPath,
+  cyclesPath,
+  issueCycleId,
+  mergeCycles,
+  planCycleChange,
+  readCycles,
+} from "./cycles";
 import { itemRoot, projectRoot } from "./deployment";
 import { description } from "./logic";
 import { Picker } from "./picker";
@@ -35,8 +49,28 @@ export function Editor({
   const [selected, setSelected] = useState(item?.state_id || state || "");
   const [priority, setPriority] = useState(item?.priority || "none");
   const [assignees, setAssignees] = useState(item?.assignee_ids || []);
+  const [cycle, setCycle] = useState(issueCycleId(item));
   const states = useRead<State[]>(projectRoot(project) + "states/");
   const modules = useRead<Module[]>(projectRoot(project) + "modules/", !!moduleId);
+  const root = projectRoot(project);
+  const cycleRows = useRead<unknown>(cyclesPath(root), !!item);
+  const archivedRows = useRead<unknown>(archivedCyclesPath(root), !!item);
+  const activeCycles = cycleRows.data !== undefined ? readCycles(cycleRows.data, project) : undefined;
+  const cycles = item
+    ? mergeCycles(
+        activeCycles,
+        archivedRows.data !== undefined
+          ? readCycles(archivedRows.data, project) || []
+          : archivedRows.error
+            ? []
+            : undefined
+      )
+    : undefined;
+  const cycleError =
+    cycleRows.error ||
+    (cycleRows.data !== undefined && !activeCycles ? new PlaneError(502, "Plane returned an unexpected page.") : undefined);
+  const currentCycle = cycles?.find((entry) => entry.id === issueCycleId(item));
+  const cyclePlan = item ? planCycleChange(issueCycleId(item), cycle, cycles) : { kind: "none" as const };
   const selectedModule = moduleId ? modules.data?.find((m) => m.id === moduleId) : undefined;
   const choices = team.people
     .filter((p) => p.projects.includes(project))
@@ -49,7 +83,24 @@ export function Editor({
     if (assignees.join() !== (item?.assignee_ids || []).join()) body.assignee_ids = assignees;
     if (!item && details.trim()) body.description_html = description(details);
     if (item) {
-      if (Object.keys(body).length) await request(itemRoot(project, item.id), { method: "PATCH", body });
+      const change = planCycleChange(issueCycleId(item), cycle, cycles);
+      if (change.kind === "blocked") throw new PlaneError(400, "Choose an active cycle, or clear the current cycle.");
+      const fieldsSaved = Object.keys(body).length > 0;
+      if (fieldsSaved) await request(itemRoot(project, item.id), { method: "PATCH", body });
+      // Cycle membership is a separate write. Keep a successful field save if it fails.
+      if (change.kind !== "none") {
+        try {
+          if (change.kind === "set")
+            await request(cycleIssuesPath(root, change.cycle), { body: cycleAssignBody(item.id) });
+          else
+            await request(cycleIssuePath(root, change.cycle, item.id), {
+              method: "DELETE",
+            });
+        } catch (error) {
+          if (!fieldsSaved) throw error;
+          Alert.alert("Work item saved", "Couldn’t confirm the cycle change. " + failure(error));
+        }
+      }
       onSave(item.id);
     } else {
       const result = await request<Issue>(projectRoot(project) + "issues/", { body });
@@ -119,11 +170,38 @@ export function Editor({
       ) : (
         <Caption>Assignment requires a visible project roster.</Caption>
       )}
+      {item ? (
+        !cycles ? (
+          <Load error={cycleError} retry={refresh} />
+        ) : (
+          <>
+            <Picker
+              label="Cycle"
+              selected={[cycle]}
+              choices={cycleChoices(cycles, issueCycleId(item))}
+              change={(v) => setCycle(v[0] || "")}
+              placeholder="No cycle"
+            />
+            {currentCycle && cycleArchived(currentCycle) ? (
+              <Caption>Archived cycle. Clear it or leave it unchanged.</Caption>
+            ) : currentCycle && cycleCompleted(currentCycle) ? (
+              <Caption>Completed cycle. New work items cannot be added.</Caption>
+            ) : archivedRows.error ? (
+              <Caption>Archived cycles could not be loaded.</Caption>
+            ) : null}
+          </>
+        )
+      ) : null}
       <Button
         label={item ? "Save changes" : "Create work item"}
         variant="primary"
         busy={save.busy}
-        disabled={offline || !name.trim() || (!!moduleId && !selectedModule)}
+        disabled={
+          offline ||
+          !name.trim() ||
+          (!!moduleId && !selectedModule) ||
+          (!!item && cyclePlan.kind !== "none" && (!cycles || cyclePlan.kind === "blocked"))
+        }
         onPress={() => save.run()}
       />
       <Button label="Cancel" variant="quiet" onPress={cancel} disabled={save.busy} />

@@ -59,6 +59,14 @@ function Modules({ project }: { project: Project }) {
         contentContainerStyle={{ padding: 16, width: "100%", maxWidth: 760, alignSelf: "center" }}
         ListHeaderComponent={
           <View style={[ui.stack, { paddingBottom: 14 }]}>
+            <View style={ui.row}>
+              <View style={ui.flex}>
+                <Button label="Pages" icon="documents-outline" onPress={() => router.push("/pages?project=" + project.id)} />
+              </View>
+              <View style={ui.flex}>
+                <Button label="Cycles" icon="calendar-outline" onPress={() => router.push("/cycles?project=" + project.id)} />
+              </View>
+            </View>
             <Section
               title="Modules"
               action={<Button label="All work items" icon="albums-outline" small onPress={() => router.push(board)} />}
