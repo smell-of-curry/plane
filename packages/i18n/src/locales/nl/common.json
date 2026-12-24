@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Andere apparaten waarop u het probleem hebt gezien (optioneel)",
+    "unlisted_bug": "Een bug gevonden die buiten deze tests valt?",
+    "report_help": "Vermeld de stappen, apparaten en Minecraft-versie in een reactie bij deze beoordeling. Als een test mislukt, kiest u ‘{report}’. Met ‘{contextLabel}’ voegt u bewijs toe aan een test. Met ‘{add}’ maakt u alleen een nieuwe test aan.",
+    "report_problem": "Probleem melden",
+    "add_check": "Test toevoegen",
     "add_context": "Context toevoegen",
     "context_saved": "Context opgeslagen",
     "context_hint": "Voeg notities of een bestand toe zonder het resultaat te wijzigen of de test op je te nemen.",

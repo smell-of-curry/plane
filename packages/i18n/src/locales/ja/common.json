@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "同じ問題を確認した他のデバイス（任意）",
+    "unlisted_bug": "テストの対象外の不具合を見つけましたか？",
+    "report_help": "このレビューのコメントに手順、デバイス、Minecraft のバージョンを記載してください。テストに失敗した場合は「{report}」を選択してください。「{contextLabel}」でテストに証拠を追加できます。「{add}」は新しいテストの作成専用です。",
+    "report_problem": "問題を報告",
+    "add_check": "テストを追加",
     "add_context": "補足情報を追加",
     "context_saved": "補足情報を保存しました",
     "context_hint": "結果を変更したり、テストを担当したりせずに、メモやファイルを追加できます。",

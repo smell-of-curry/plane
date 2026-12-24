@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Bu sorunu gördüğünüz diğer cihazlar (isteğe bağlı)",
+    "unlisted_bug": "Bu testlerin kapsamı dışında bir hata mı buldunuz?",
+    "report_help": "Bu incelemeye yorum yazarak adımları, cihazları ve Minecraft sürümünü belirtin. Test başarısız olursa “{report}” seçeneğini kullanın. “{contextLabel}” ile teste kanıt ekleyebilirsiniz. “{add}” yalnızca yeni bir test oluşturur.",
+    "report_problem": "Sorun bildir",
+    "add_check": "Test ekle",
     "add_context": "Bağlam ekle",
     "context_saved": "Bağlam kaydedildi",
     "context_hint": "Sonucu değiştirmeden veya testi üstlenmeden not ya da dosya ekleyebilirsiniz.",

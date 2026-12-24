@@ -450,7 +450,7 @@ def perform(job):
     check(job)
     if job.kind == "qa":
         review = Checklist(data=answer)
-        if not review.is_valid() or not review.validated_data["checks"]:
+        if not review.is_valid() or (not review.validated_data["checks"] and not data.get("previous_checks")):
             raise Invalid()
         return True, review.validated_data
     try:

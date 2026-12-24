@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "Alte dispozitive pe care ați observat problema (opțional)",
+    "unlisted_bug": "Ați găsit o eroare pe care aceste teste nu o acoperă?",
+    "report_help": "Indicați pașii, dispozitivele și versiunea Minecraft într-un comentariu la această evaluare. Dacă un test eșuează, alegeți „{report}”. Cu „{contextLabel}” adăugați dovezi la test. „{add}” doar creează un test nou.",
+    "report_problem": "Raportați o problemă",
+    "add_check": "Adăugați un test",
     "add_context": "Adăugați context",
     "context_saved": "Context salvat",
     "context_hint": "Adăugați note sau un fișier fără a modifica rezultatul sau a prelua testul.",

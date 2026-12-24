@@ -17,6 +17,7 @@ import {
   matchesCheck,
   latestResult,
   latestClientRun,
+  resultFields,
   revisedSpec,
   validDrop,
   progress,
@@ -264,4 +265,23 @@ test("only show proof for the active bot run and matching capture", () => {
     null
   );
   assert.equal(latestResult([result, proof]), undefined);
+});
+
+test("one failure lists each affected device once, primary first, without changing the pass device", () => {
+  const data = new FormData();
+  data.set("device", "Xbox");
+  data.set("actual", "The preview never opened.");
+  for (const option of ["PC", "Mobile", "Xbox", "Mobile", "Any"]) data.append("other_device", option);
+  assert.deepEqual(resultFields("failed", data), {
+    device: "Xbox, PC, Mobile",
+    actual: "The preview never opened.",
+  });
+  for (const mode of ["passed", "context", "blocked", "late report", "retest", "exception"]) {
+    assert.deepEqual(resultFields(mode, data), { device: "Xbox", actual: "The preview never opened." });
+  }
+  data.set("device", "");
+  assert.equal(resultFields("failed", data).device, "");
+  data.set("device", "PC");
+  data.delete("other_device");
+  assert.equal(resultFields("failed", data).device, "PC");
 });

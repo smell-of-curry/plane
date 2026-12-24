@@ -185,6 +185,21 @@ def _pages(issue):
     return [row[1] for row in ranked[:PAGE_KEEP]]
 
 
+def _existing_checks(build):
+    # A proposal is limited to 30 additions, but a lead can prepare up to 100
+    # checks. Bound the text per row so the tail of a long plan stays visible.
+    specs = build.checks.filter(revised_at=None).values_list("spec", flat=True)[:100]
+    return [
+        {
+            **spec,
+            "action": clean(spec.get("action"), 160),
+            "setup": clean(spec.get("setup"), 80),
+            "expected": clean(spec.get("expected"), 120),
+        }
+        for spec in specs
+    ]
+
+
 def _context(review, build):
     issue = review.issue
     ids = scope(issue)
@@ -258,7 +273,7 @@ def _context(review, build):
             for row in failures
             if row.test_case
         ],
-        "previous_checks": list(build.checks.filter(revised_at=None).values_list("spec", flat=True)[:30]),
+        "previous_checks": _existing_checks(build),
         "build": _preview_context(review, build.evidence),
     }
 
@@ -295,8 +310,17 @@ def prepare(build):
             build.questions = clean(rows.get("questions"), 1000) or "A lead should add the missing acceptance checks."
         else:
             build.questions = clean(rows.get("questions"), 1000)
+        signatures = set(build.checks.filter(revised_at=None).values_list("signature", flat=True))
         for spec in rows.get("checks", []):
-            Check.objects.get_or_create(build=build, signature=digest(spec), revised_at=None, defaults={"spec": spec})
+            signature = digest(spec)
+            if signature in signatures:
+                continue
+            if len(signatures) >= 100:
+                if not build.questions:
+                    build.questions = "The checklist is full. Which additional checks need a separate review?"
+                break
+            Check.objects.create(build=build, signature=signature, spec=spec)
+            signatures.add(signature)
         build.change = clean(rows.get("change"), 2000)
         build.risks = clean(rows.get("risks"), 2000)
         build.prepared_at = timezone.now()

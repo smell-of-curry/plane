@@ -804,6 +804,22 @@ def test_qa_job_accepts_valid_checklist(env, decide, monkeypatch, django_capture
     assert job.result["change"] == QA_OK["change"]
 
 
+def test_qa_job_can_leave_an_existing_checklist_unchanged(env, decide):
+    build = _qa_build(env)
+    job = _job(
+        env["qa"],
+        f"qa:{build.id}",
+        "qa",
+        project=env["project"],
+        issue=env["issue"],
+        context={"feature": "Spawn", "previous_checks": [QA_CHECK]},
+    )
+    decide.return_value = {**QA_OK, "checks": []}
+    _run(job)
+    assert job.status == "completed"
+    assert job.result["checks"] == []
+
+
 @pytest.mark.parametrize(
     "answer",
     [

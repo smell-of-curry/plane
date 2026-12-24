@@ -54,7 +54,9 @@ Prepare manual QA for this build using the supplied evidence. Return
 {"change":"player-facing change","risks":"remaining risks","questions":"","checks":[
 {"action":"one reproducible player action","setup":"fixture and location","expected":"observable result",
 "platform":"Any","players":1,"pack":"either","save":"either","target":"coding"}]}.
-Use plain text without links, markup, or angle brackets. Choose 1 to 30 meaningful checks.
+Use plain text without links, markup, or angle brackets. For an empty checklist choose 1 to 30 meaningful checks.
+The previous_checks are already on this build. Add only missing coverage, up to 30 checks and 100 total.
+Never paraphrase or duplicate an existing check. Return an empty checks array if the existing checks are sufficient.
 platform is PC, Mobile, Xbox, PlayStation, Nintendo Switch or Any. players is 1 through 8.
 pack is fresh, cached or either. save is fresh, isolated copy or either. Never touch real saves.
 target is coding, assets, res-integration, modeling, planning or investigation.

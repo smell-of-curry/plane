@@ -1,5 +1,10 @@
 {
   "team_qa": {
+    "other_devices": "您发现同一问题的其他设备（可选）",
+    "unlisted_bug": "发现了这些测试未涵盖的错误？",
+    "report_help": "请在本次评审下留言，说明复现步骤、设备和 Minecraft 版本。如果测试失败，请选择“{report}”。“{contextLabel}”可为测试添加证据。“{add}”只会创建新测试。",
+    "report_problem": "报告问题",
+    "add_check": "添加测试",
     "add_context": "添加补充信息",
     "context_saved": "已保存补充信息",
     "context_hint": "您可以添加备注或文件，无需更改结果或认领测试。",
