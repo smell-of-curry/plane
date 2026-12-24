@@ -149,6 +149,7 @@ def test_generated_digests_drop_repeated_titles_and_hashes():
 
 def _beta_row(signature, tester, action, platform="Any", status="retest"):
     row = _row(action, platform, status=status)
+    row.previous_id = None
     row.signature = signature
     row.pk = f"check-{signature}"
     row.requested_tester_id = tester
@@ -206,6 +207,11 @@ def test_beta_restart_does_not_invite_or_remind_for_a_pending_retest():
         assert _invite(review, build, rows, testers, {"qa"}, {}) == set()
         _remind(review, build, rows, testers, testers, {}, 120, starts)
         invite.assert_not_called()
+        follow_up.assert_not_called()
+        carried = _beta_row("open", "bob", "Repeated task.", status="untested")
+        carried.previous_id = "previous"
+        rows.append(carried)
+        _remind(review, build, rows, testers, testers, {}, 120, starts)
         follow_up.assert_not_called()
         rows.append(_beta_row("new", "bob", "Collect an egg.", status="untested"))
         _remind(review, build, rows, testers, testers, {}, 120, starts)

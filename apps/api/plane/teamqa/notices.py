@@ -252,12 +252,15 @@ def _beta_retests(build):
 
 
 def _reminder_rows(build, rows):
-    """Keep untested work and lead edits eligible without reviving unrelated inherited retests."""
+    """A deployment must not start fresh reminder clocks for unrelated inherited work."""
     available = [row for row in rows if row.status in OPEN]
     affected = _beta_retests(build)
     if affected is None:
         return available
-    inherited = {row.pk for row in available if row.status == Check.Status.RETEST and row.signature not in affected}
+    inherited = {
+        row.pk for row in available
+        if row.signature not in affected and (row.status == Check.Status.RETEST or row.previous_id)
+    }
     if not inherited:
         return available
     # A lead can revise a check or explicitly reopen a result after this deployment.

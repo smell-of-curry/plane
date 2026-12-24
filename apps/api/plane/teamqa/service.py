@@ -139,7 +139,7 @@ def _retain_passes(build, source, *, exclude=()):
 def _start_build(review, report, fingerprint, *, impact=None, policy=None):
     latest = review.builds.order_by("-verified_at").first()
     if latest and latest.superseded_at is None:
-        if latest.fingerprint == fingerprint:
+        if latest.fingerprint == fingerprint and impact is None:
             # CI status, reviews and the automated run may finish after the server boots.
             if latest.evidence != report:
                 old_run = latest.evidence.get("run") or {}
@@ -221,7 +221,11 @@ def refresh(issue_id, *, quick=False):
         report, reason = observe(config, refs, previous, quick, beta)
         if following and not reason:
             report["plan"] = plan
-            if identity(report) != prior.fingerprint:
+            # The manager may learn a runtime version or a dependency can change
+            # independently of the pack timestamp. Never overwrite old evidence.
+            if identity(report) != prior.fingerprint or any(
+                previous.get(key) != report.get(key) for key in ("pins", "resource_source", "game_version")
+            ):
                 impact = tracking.compare(config, previous, report)
             elif "beta_impact" in previous:
                 report["beta_impact"] = previous["beta_impact"]

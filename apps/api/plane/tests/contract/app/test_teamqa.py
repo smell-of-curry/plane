@@ -1317,10 +1317,17 @@ def test_beta_poll_tracks_installed_merges_and_reopens_only_affected_evidence(qa
     post(qa, "claim", pending, 409)
     assert refresh(qa.issue.pk).pk == current.pk
     assert current.records.filter(action="carried").count() == 1
+    from plane.teamqa.coverage import publish
+    from plane.team.models import Update
+
+    publish(current.review, current, {}, {}, qa.actor.pk)
+    feed_count = Update.objects.filter(item=qa.issue, kind="qa").count()
     # A restart must retain the original receipt and avoid a second invitation.
     server.update(updatedAt="2026-12-24T14:00:00Z")
     restart = refresh(qa.issue.pk)
     assert restart.pk != current.pk
+    publish(restart.review, restart, {}, {}, qa.actor.pk)
+    assert Update.objects.filter(item=qa.issue, kind="qa").count() == feed_count
     assert restart.evidence["beta_impact"]["retests"] == []
     assert restart.records.get(action="carried").details["source_record"] == str(original.pk)
     server.update(resRevision="d" * 7, updatedAt="2026-12-24T15:00:00Z")
@@ -1330,6 +1337,13 @@ def test_beta_poll_tracks_installed_merges_and_reopens_only_affected_evidence(qa
     assert qa.issue.issue_link.filter(url__endswith="/101").exists()
     assert source.records.filter(action="passed").count() == 2
     assert not resources.records.filter(action__in=["passed", "QA approved"]).exists()
+    # A runtime change without an updated timestamp is not a metadata-only poll.
+    server["bdsVersion"] = "next-runtime"
+    runtime = refresh(qa.issue.pk)
+    assert runtime.pk != resources.pk
+    assert runtime.evidence["game_version"] == "next-runtime"
+    assert "build:game_version" in runtime.evidence["beta_impact"]["unmapped"]
+    assert refresh(qa.issue.pk).pk == runtime.pk
     seed.pop("follow_main")
     configure()
     assert not qa.client.get(qa.path).data["build"]["available"]
