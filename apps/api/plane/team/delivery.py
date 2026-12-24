@@ -4,6 +4,7 @@
 
 """Alert outbox: persist once, push when away, email or digest if still unread."""
 
+import hashlib
 import logging
 import os
 import re
@@ -26,7 +27,8 @@ from plane.license.utils.instance_value import get_email_configuration
 from plane.settings.redis import redis_instance
 
 from .access import active, project_ids, refresh, visible_rooms
-from .models import Alert, Device, Message, Participant, Profile
+from .models import Alert, Device, Message, Participant, Profile, Request
+from .push_copy import qa_copy
 
 logger = logging.getLogger("plane.worker")
 
@@ -164,7 +166,7 @@ def _deliver_alert(alert_id):
     with transaction.atomic():
         alert = (
             Alert.objects.select_for_update(skip_locked=True, of=("self",))
-            .select_related("workspace", "message", "message__room", "recipient", "project", "issue")
+            .select_related("workspace", "message__author", "message__room", "recipient", "project", "issue")
             .filter(pk=alert_id)
             .first()
         )
@@ -239,8 +241,7 @@ def _send_push(snapshot):
     payload = [
         {
             "to": token,
-            "title": "Plane",
-            "body": snapshot["copy"],
+            **snapshot["phone"],
             "data": snapshot["data"],
             "sound": "default",
         }
@@ -431,6 +432,96 @@ def _deliver_digests():
     return sent
 
 
+def _qa_push(alert, identifier):
+    from plane.teamqa.models import Check, Notice
+
+    notice = Notice.objects.filter(
+        key=alert.key, build__review_id=alert.issue_id,
+        build__review__project_id=alert.project_id, build__review__workspace_id=alert.workspace_id,
+    ).select_related("build").first()
+    if not notice:
+        return (*qa_copy("", identifier), "")
+    build = notice.build
+    purpose = alert.key.split(":")[2]
+    kind = purpose.partition("-")[0]
+    rows = build.checks.filter(revised_at=None)
+    if kind == "failure":
+        record = build.records.filter(pk=_uuid(purpose[8:]), action__in=["failed", "blocked"]).first()
+        rows = rows.filter(pk=record.test_case_id) if record else rows.none()
+        if record and record.action == "blocked":
+            kind = "blocked"
+    elif kind == "coverage":
+        rows = rows.exclude(status__in=[Check.Status.PASSED, Check.Status.EXCEPTION])
+    elif kind == "due":
+        rows = rows.filter(status=Check.Status.CLAIMED, tester_id=alert.recipient_id)
+    elif kind == "retest":
+        rows = rows.filter(status=Check.Status.RETEST, requested_tester_id=alert.recipient_id)
+    elif kind in ("initial", "unclaimed"):
+        rows = rows.filter(status__in=[Check.Status.UNTESTED, Check.Status.RETEST])
+        mine = rows.filter(requested_tester_id=alert.recipient_id)
+        rows = mine if mine.exists() else rows.filter(requested_tester_id=None)
+    else:
+        rows = rows.none()
+    platforms = list(rows.values_list("spec__platform", flat=True)[:100])
+    title, body = qa_copy(kind, identifier, platforms, len(platforms))
+    # Repeated nudges replace their earlier reminder. Separate failures,
+    # questions and personal messages must stay individually actionable.
+    replace = kind if kind in ("unclaimed", "retest", "coverage", "due") else ""
+    return title, body, replace
+
+
+def _phone(alert, data):
+    """Build the Expo preview only after the delivery scope and quiet-hours checks."""
+    identifier = ""
+    if alert.issue_id and alert.project_id and alert.issue and alert.project:
+        candidate = f"{alert.project.identifier}-{alert.issue.sequence_id}"
+        if re.fullmatch(r"[A-Z0-9_]{1,12}-[1-9][0-9]{0,9}", candidate):
+            identifier = candidate
+    message = alert.message
+    escalation = False
+    if alert.key.startswith("coord:request:"):
+        parts = alert.key.split(":")
+        escalation = parts[-1] == "day2"
+        if not escalation and len(parts) == 4:
+            request = Request.objects.filter(
+                pk=_uuid(parts[2]), issue_id=alert.issue_id, recipient_id=alert.recipient_id,
+                message__room__in=visible_rooms(alert.workspace_id, alert.recipient_id),
+                message__room__project_id=alert.project_id, message__deleted=False, resolved_at=None,
+            ).select_related("message__author").first()
+            if request:
+                message = request.message
+                data.update(room_id=str(message.room_id), message_id=message.pk)
+    sender = ""
+    if message and message.author:
+        name = " ".join((message.author.display_name or "").split())
+        if re.fullmatch(r"[\w .’'-]{1,36}", name) and not re.search(r"\d{7}", name):
+            sender = name
+    kind = alert.kind
+    replace = ""
+    if kind == "qa":
+        title, body, replace = _qa_push(alert, identifier)
+    else:
+        title, body = {
+            "direct": (f"Message from {sender}" if sender else "Direct message", "Open the conversation to reply."),
+            "mention": ("Mention", f"{sender or 'A teammate'} mentioned you. Open the conversation."),
+            "assignment": ("Assigned to you", "Review the work item and its due date."),
+            "review": ("Review requested", "Check the latest changes and leave feedback."),
+            "question": ("Question", f"{sender or 'A teammate'} is waiting for your answer."),
+            "asset": ("Asset requested", f"{sender or 'A teammate'} needs a file. Open the request to attach it."),
+            "decision": ("Decision needed", f"{sender or 'A teammate'} needs your decision."),
+        }.get(kind, ("Team update", "Open Plane to see what changed."))
+        if escalation:
+            title, body = "Follow-up needed", "A teammate is still waiting for a response. Check who can help."
+        if identifier:
+            title = f"{title} · {identifier}"
+    target = data.get("room_id") or data.get("issue_id") or str(alert.id)
+    thread = f"{alert.workspace_id}:{alert.recipient_id}:{target}"
+    payload = {"title": title, "body": body, "threadId": hashlib.sha256(thread.encode()).hexdigest()[:32]}
+    if replace:
+        payload["collapseId"] = payload["tag"] = f"{payload['threadId']}-{replace}"
+    return payload
+
+
 def _snapshot(alert, profile):
     origin = _origin()
     tokens = []
@@ -459,6 +550,7 @@ def _snapshot(alert, profile):
         "push": alert.push_status == "sending",
         "email": alert.email_status == "sending",
         "tokens": tokens[:100],
+        "phone": _phone(alert, data) if alert.push_status == "sending" and tokens else {},
         "copy": _copy(kind),
         "intro": _email_intro(kind),
         "button_text": _email_button(kind),

@@ -36,9 +36,11 @@ def test_question_request_failure_falls_back_to_project_lead_alert(qa, monkeypat
     build = _question_build(qa, monkeypatch)
     qa.project.project_lead = qa.actor
     qa.project.save()
+    # Import the request module before patching its dependency. Otherwise
+    # its module-level reference retains the mock in a standalone test run.
     with (
-        patch("plane.team.agents.agent_for", return_value=qa.actor),
         patch("plane.teamqa.lead_request.ask_lead", return_value=False),
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
         patch("plane.teamqa.notices._once") as once,
     ):
         coordinate(build.pk)
