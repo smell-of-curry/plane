@@ -34,6 +34,7 @@ from plane.db.models import (
 from plane.team import delivery
 from plane.team.models import Alert, Message, Participant, Profile, Room
 from plane.teamflow.models import Brief, FlowStep, StepStatus
+from plane.teamqa.connectors import digest
 from plane.teamqa.models import Build, Check, Notice, Record, Review
 from plane.teamqa.notices import coordinate
 from plane.teamqa.prepare import prepare
@@ -404,6 +405,74 @@ def test_failure_reopens_only_affected_work_and_preserves_history(qa):
     post(qa, "late report", {**fields, "actual": "Late note"})
     assert Record.objects.filter(action="late report", build=fields["build_id"]).exists()
     assert Build.objects.count() == 2
+
+
+def test_redeploy_reuses_checks_without_replaying_old_results_or_appending_paraphrases(qa):
+    fields = add_check(qa)
+    post(qa, "claim", fields)
+    post(qa, "passed", {**fields, **DETAILS})
+    source = Build.objects.get()
+    specs = [{**SPEC, "action": f"Route {n}"} for n in range(30)]
+    Check.objects.bulk_create([Check(build=source, spec=spec, signature=digest(spec)) for spec in specs])
+    failed = source.checks.get(spec__action="Route 1")
+    failed.status = Check.Status.FAILED
+    failed.bug = qa.code
+    failed.save()
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.prepare_review", return_value={"checks": [{**SPEC, "action": "Rejoin."}]}) as propose,
+    ):
+        for stamp in ("2026-12-11T06:04:59Z", "2026-12-11T14:16:49Z"):
+            evidence = {**CANDIDATE, "deployed": stamp, "run": {}}
+            qa.probe.side_effect = lambda *args, report=evidence: (deepcopy(report), "")
+            current = refresh(qa.issue.pk)
+            prepare(current)
+            assert current.prepared_at and not current.approved_at
+            assert current.evidence["run"] == {}
+            assert current.checks.count() == 31
+            assert current.checks.filter(status=Check.Status.UNTESTED).count() == 30
+            assert current.checks.get(status=Check.Status.RETEST).bug_id == qa.code.pk
+            assert not current.records.exists()
+        propose.assert_not_called()
+    assert Build.objects.count() == 3
+    assert source.checks.get(pk=fields["check_id"]).status == Check.Status.PASSED
+    assert source.records.filter(action="passed").exists()
+    assert qa.client.get(qa.path).data["summary"] == {"untested": 30, "retest": 1}
+
+
+def test_pending_inherited_plan_recovers_without_dropping_an_open_lead_question(qa):
+    fields = add_check(qa)
+    question = "Which controller layout?"
+    Build.objects.filter(pk=fields["build_id"]).update(questions=question)
+    qa.probe.side_effect = lambda *args: ({**deepcopy(CANDIDATE), "deployed": "2026-12-11T06:04:59Z"}, "")
+    current = refresh(qa.issue.pk)
+    assert current.questions == question
+    # Existing deployments can be waiting indefinitely on a failed generation job.
+    Build.objects.filter(pk=current.pk).update(prepared_at=None, questions="")
+    recovered = refresh(qa.issue.pk)
+    assert recovered.pk == current.pk and recovered.prepared_at and recovered.questions == question
+    post(qa, "claim", {"build_id": str(current.pk), "check_id": str(current.checks.get().pk)}, 409)
+
+
+def test_changed_candidate_can_add_coverage_without_exceeding_the_lead_limit(qa):
+    add_check(qa)
+    source = Build.objects.get()
+    specs = [{**SPEC, "action": f"Route {n}"} for n in range(98)]
+    Check.objects.bulk_create([Check(build=source, spec=spec, signature=digest(spec)) for spec in specs])
+    qa.probe.side_effect = lambda *args: ({**deepcopy(CANDIDATE), "res": "e" * 40}, "")
+    current = refresh(qa.issue.pk)
+    assert not current.prepared_at
+    additions = [{**SPEC, "platform": platform} for platform in ("Xbox", "Mobile")]
+    with (
+        patch("plane.team.agents.agent_for", return_value=qa.actor),
+        patch("plane.team.agents.prepare_review", return_value={"checks": additions}) as propose,
+    ):
+        prepare(current)
+    previous = propose.call_args.args[1]["previous_checks"]
+    assert len(previous) == 99 and "Route 97" in {item["action"] for item in previous}
+    current.refresh_from_db()
+    assert current.checks.count() == 100 and current.questions
+    assert current.checks.get(spec__platform="Xbox").status == Check.Status.UNTESTED
 
 
 def test_fresh_verification_needed_and_replay_is_safe(qa):

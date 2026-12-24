@@ -71,6 +71,33 @@ def enroll(issue, *, explicit=False):
     return review
 
 
+def _reuse_checklist(build):
+    """A redeployment needs new results, but the inherited test plan is already complete."""
+    if build.prepared_at or build.approved_at:
+        return False
+    inherited = build.checks.filter(revised_at=None, previous__isnull=False).values("previous__build_id")
+    source = build.review.builds.filter(
+        pk__in=inherited, superseded_at__isnull=False, prepared_at__isnull=False
+    ).first()
+    if not source or not source.evidence.get("deployed"):
+        return False
+    # Use deployment-independent equality only to decide whether to ask for more
+    # steps. The build identity and all evidence remain deployment-specific.
+    if identity({**build.evidence, "deployed": source.evidence["deployed"]}) != source.fingerprint:
+        return False
+    if any(
+        source.evidence.get(key) != build.evidence.get(key)
+        for key in ("pins", "game_version", "resource_source")
+    ):
+        return False
+    # An unresolved lead decision must still block new claims. Do not copy
+    # summaries, approvals or run reports that may refer to the old deployment.
+    build.questions = source.questions
+    build.prepared_at = timezone.now()
+    build.save(update_fields=["questions", "prepared_at", "updated_at"])
+    return True
+
+
 def _start_build(review, report, fingerprint):
     latest = review.builds.order_by("-verified_at").first()
     if latest and latest.superseded_at is None:
@@ -82,7 +109,9 @@ def _start_build(review, report, fingerprint):
                     Record.objects.get_or_create(build=latest, action="bot run", details={"run": old_run})
                 latest.evidence = report
                 latest.save(update_fields=["evidence"])
-            if reopen_mismatches(latest):
+            # Also recover an inherited checklist left awaiting an earlier job.
+            reused = _reuse_checklist(latest)
+            if reopen_mismatches(latest) or reused:
                 signal(review)
             return latest
         if latest.questions:
@@ -114,6 +143,7 @@ def _start_build(review, report, fingerprint):
                 requested_tester_id=(previous.tester_id or previous.requested_tester_id) if needs_retest else None,
                 bug_id=previous.bug_id if needs_retest else None,
             )
+        _reuse_checklist(new)
     return new
 
 
