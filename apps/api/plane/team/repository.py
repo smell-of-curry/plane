@@ -528,6 +528,8 @@ def _read_pr(client, config, repo_key, repo, action, authorize, token):
     head = ((pull.get("head") or {}).get("sha") or "").lower()
     if not SHA.fullmatch(head):
         raise RepositoryError("The repository did not return a complete revision.")
+    if action.get("head_only") is True:
+        return {"ref": head, "state": _safe_text(pull.get("state"), 16)}
     files = _call(
         client,
         "GET",
@@ -583,7 +585,10 @@ def _edit_file(project_config, repo_key, base, path, sha, edits, authorize):
         raise RepositoryError("That path is unavailable.")
     budget = MAX_FILE
     for edit in edits:
-        if not isinstance(edit, dict) or not isinstance(edit.get("before"), str) or not isinstance(edit.get("after"), str):
+        if (
+            not isinstance(edit, dict) or not isinstance(edit.get("before"), str)
+            or not isinstance(edit.get("after"), str)
+        ):
             raise RepositoryError("Each edit needs before and after text.")
         before, after = edit["before"], edit["after"]
         budget -= len(before.encode()) + len(after.encode())

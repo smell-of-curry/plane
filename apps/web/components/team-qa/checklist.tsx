@@ -136,6 +136,12 @@ function CheckSteps({ panel, item, editable }: Pick<RowProps, "panel" | "item"> 
           <dd>{evidence.replace(/^On failure,\s+(.)/i, (_, first: string) => first.toUpperCase())}</dd>
         </div>
       )}
+      {item.previous_pass && !result && (
+        <div className="space-y-1 border-t border-subtle pt-3">
+          <dt className="text-body-sm-medium text-primary">{t("team_qa.previous_pass")}</dt>
+          <dd><EvidenceEntry row={item.previous_pass} /></dd>
+        </div>
+      )}
       {(result || item.bug) && (
         <div className="space-y-1 border-t border-subtle pt-3">
           <dt className="text-body-sm-medium text-primary">{t("team_qa.last_result")}</dt>
@@ -222,7 +228,7 @@ function CheckRow({ panel, item, number, onStart, onContext }: RowProps) {
               </span>
             </span>
             <span className={cn("rounded-md px-1.5 py-0.5 text-body-xs-medium", statusColors[item.status])}>
-              {mine ? "Yours" : item.status === "partial" ? t("team_qa.partial") : stateLabels[item.status]}
+              {item.status === "passed" && latestResult(item.records)?.action === "carried" ? t("team_qa.carried") : mine ? "Yours" : item.status === "partial" ? t("team_qa.partial") : stateLabels[item.status]}
             </span>
           </span>
           <ChevronRightOutline
@@ -333,20 +339,6 @@ export function Checklist({ panel }: { panel: Panel }) {
   };
   return (
     <div className="min-w-0 space-y-3">
-      {canEditChecks(review, build) && (
-        <details className="text-body-sm-regular text-secondary">
-          <summary className="w-fit cursor-pointer text-accent-primary hover:underline">
-            {t("team_qa.unlisted_bug")}
-          </summary>
-          <p className="mt-1 max-w-prose">
-            {t("team_qa.report_help", {
-              report: t("team_qa.report_problem"),
-              contextLabel: t("team_qa.add_context"),
-              add: t("team_qa.add_check"),
-            })}
-          </p>
-        </details>
-      )}
       {build.checks.length > 0 && (
         <>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -439,6 +431,20 @@ export function Checklist({ panel }: { panel: Panel }) {
               <CheckRow panel={panel} item={item} number={index + 1} key={item.id} />
             ))}
           </ol>
+        </details>
+      )}
+      {canEditChecks(review, build) && (
+        <details className="text-body-sm-regular text-secondary">
+          <summary className="w-fit cursor-pointer text-accent-primary hover:underline">
+            {t("team_qa.unlisted_bug")}
+          </summary>
+          <p className="mt-1 max-w-prose">
+            {t("team_qa.report_help", {
+              report: t("team_qa.report_problem"),
+              contextLabel: t("team_qa.add_context"),
+              add: t("team_qa.add_check"),
+            })}
+          </p>
         </details>
       )}
     </div>

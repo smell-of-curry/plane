@@ -309,13 +309,25 @@ def _sweep_project(project_id):
         return False
     manager = _coordinator(project, "manager")
     artist = _coordinator(project, "asset")
-    if not manager and not artist:
+    from . import agents, linked_reviews, planning, preparation
+    from plane.teamflow import pickup
+
+    engineer = _coordinator(project, "engineer")
+    reviewer = _coordinator(project, "reviewer")
+    if not any((manager, artist, engineer, reviewer)):
         return False
     if manager:
         _digest(project, manager)
         _escalate(project, manager)
     elif artist:
         _escalate(project, artist, kinds=ASSET_KINDS)
+    if agents.enabled() and project.id not in _private_ids():
+        if manager:
+            planning.sweep(project, manager)
+        if engineer and not pickup.sweep(project, engineer):
+            preparation.sweep(project, engineer)
+        if reviewer:
+            linked_reviews.sweep(project, reviewer)
     return True
 
 
@@ -377,7 +389,8 @@ def _escalate(project, agent, kinds=None):
         if 120 <= age < DAY:
             notify(
                 project.workspace_id, project.id, row.recipient_id, kind,
-                f"{sender} needs your {kind if kind != 'question' else 'answer'} on {label}. Open the request to reply.",
+                f"{sender} needs your {kind if kind != 'question' else 'answer'} on {label}. "
+                "Open the request to reply.",
                 issue_id, f"coord:request:{row.id}:first",
             )
         if age >= DAY:
@@ -623,7 +636,9 @@ def _live_request(project, row):
     if not row.message.room.participants.filter(user=row.recipient).exists():
         return False
     links = ModuleIssue.objects.filter(project=project, issue_id=row.issue_id)
-    if links.exclude(module__status=ModuleStatus.IN_PROGRESS, module__archived_at=None, module__deleted_at=None).exists():
+    if links.exclude(
+        module__status=ModuleStatus.IN_PROGRESS, module__archived_at=None, module__deleted_at=None
+    ).exists():
         return False
     return not Review.objects.filter(issue_id=row.issue_id, paused=True).exists()
 

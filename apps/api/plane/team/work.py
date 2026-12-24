@@ -2,26 +2,28 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # See the LICENSE file for details.
 
-"""Current, shared project work. Private conversations and model context never enter this summary.
+"""Current, shared project work. Unrelated private chat and model context never enter this summary.
 
-Waits name the people and the kind of request, as the work item already does. Text comes only from
-project-visible sources: project and work item discussions, or the update an agent published when it stopped.
+Waits name the people and the kind of request, as the work item already does. Project discussions stay
+readable to everyone who can open the project. A workspace admin who can open the project also sees the
+private work request's own text. Other viewers see a published handoff or flow note, never the room.
 """
 
 from collections import defaultdict
 from datetime import timedelta
 from uuid import UUID
 
-from django.db.models import Case, F, OuterRef, Q, Subquery, TextField, Value, When
+from django.db.models import F, OuterRef, Q, Subquery
 from django.utils.timezone import now
 
 from plane.db.models import Issue, IssueActivity, IssueAssignee, IssueRelation, ModuleIssue
 from plane.db.models.module import ModuleStatus
+from plane.db.models.project import ROLE
 from plane.teamflow.models import FlowStep
 from plane.teamqa.access import scoped_reviews
 from plane.teamqa.models import Build, Check, Record
 
-from .access import item
+from .access import active, item
 from .agents import enabled
 from .feed import FEED_DAYS, MEANINGFUL
 from .models import Agent, Job, Request, Update
@@ -249,10 +251,17 @@ def _qa_rows(workspace_id, scopes, opened, current):
     return rows
 
 
+def _admin_viewer(workspace_id, viewer_id):
+    """Workspace admins who are not bots. Project access is already applied to directory scopes."""
+    if not viewer_id:
+        return False
+    return active(workspace_id).filter(member_id=viewer_id, role=ROLE.ADMIN.value, member__is_bot=False).exists()
+
+
 def _open_requests(workspace_id, scopes, opened):
     """Unanswered requests from project discussions and project-pinned work messages.
 
-    Personal DMs and private groups are excluded. Work message text is blanked in the query itself.
+    Personal DMs and private groups are excluded. Only the request message is loaded, never later chat.
     """
     project_ids = set().union(*scopes.values()) if scopes else set()
     if not project_ids:
@@ -279,7 +288,7 @@ def _open_requests(workspace_id, scopes, opened):
             | Q(message__room__kind="project", issue_id=None)
         )
         .annotate(
-            question=Case(When(public, then=F("message__text")), default=Value(""), output_field=TextField()),
+            question=F("message__text"),
             author=F("message__author_id"),
             room=F("message__room_id"),
             room_kind=F("message__room__kind"),
@@ -382,7 +391,7 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset()):
         Job.objects.filter(
             agent__profile__workspace_id=workspace_id,
             agent__profile__user_id__in=scopes.keys(),
-            kind__in=["work", "qa"],
+            kind__in=["work", "qa", "linked_review", "preparation"],
             message_id=None,
             project_id=F("issue__project_id"),
             project__workspace_id=workspace_id,
@@ -456,7 +465,7 @@ def shared_runs(workspace_id, scopes):
         Job.objects.filter(
             visible,
             agent__profile__workspace_id=workspace_id,
-            kind__in=["work", "qa"],
+            kind__in=["work", "qa", "linked_review", "preparation"],
             message_id=None,
             project_id=F("issue__project_id"),
             project__workspace_id=workspace_id,
@@ -599,8 +608,10 @@ def _request_waits(scopes, activity):
     for row in activity["requests"]:
         user, issue, recipient = row["author"], row["issue_id"], row["recipient_id"]
         public = row["room_kind"] in PUBLIC_ROOMS
-        text = row["question"] if public else activity["summaries"].get((user, issue), "")
-        summary = " ".join((text or "").split())[:SUMMARY_LIMIT]
+        # Directory scopes already drop projects the viewer cannot open.
+        note = activity["summaries"].get((user, issue), "")
+        text = row["question"] if public or activity.get("admin") else note
+        summary = " ".join((text or note or "").split())[:4000 if activity.get("admin") else SUMMARY_LIMIT]
         repeat = (user, issue, recipient, row["kind"], summary)
         if repeat in seen:
             continue
@@ -747,7 +758,7 @@ def _last_activity(workspace_id, scopes):
                 agent__profile__workspace_id=workspace_id,
                 agent__profile__user_id__in=users,
                 project_id__in=project_ids,
-                kind__in=["work", "qa"],
+                kind__in=["work", "qa", "linked_review", "preparation"],
                 message_id=None,
                 status__in=["running", "completed", "failed"],
                 updated_at__gte=since,
@@ -802,11 +813,17 @@ def _idle(row, tasks, checks, automation):
     return "handed_off" if statuses & {"delivered", "manual"} else "work_paused"
 
 
-def add_directory_work(workspace_id, directory):
+def add_directory_work(workspace_id, directory, viewer_id=None):
     """Add shared work to each row. Every scope is already limited to projects the viewer can open."""
     scopes = {UUID(row["id"]): {UUID(pid) for pid in row["projects"]} for row in directory}
     agents = {UUID(row["id"]) for row in directory if row["automated"]}
-    activity = {"qa": {}, "questions": {}, "requests": [], "summaries": {}}
+    activity = {
+        "qa": {},
+        "questions": {},
+        "requests": [],
+        "summaries": {},
+        "admin": _admin_viewer(workspace_id, viewer_id),
+    }
     work = shared_work(workspace_id, scopes, activity=activity, staff=scopes.keys() - agents)
     runs = shared_runs(workspace_id, {user: scopes[user] for user in agents})
     opened = _opened(workspace_id, set().union(*scopes.values()))

@@ -133,7 +133,7 @@ def test_directory_and_dm_share_current_work_without_disclosing_private_chats(en
     issue = env.issue
     issue.name = "Coding"
     issue.save(update_fields=["name"])
-    completed = _job(env, status="completed")
+    _job(env, status="completed")
     run = directory()[0]["runs"][0]
     assert run["identifier"] == f"TEAM-{env.issue.sequence_id}"
     assert run["status"] == "completed"
@@ -372,15 +372,16 @@ def test_qa_summary_uses_live_review_state_without_private_text(env):
     assert person["qa"] == [] and person["work"] == []
 
 
-def test_outgoing_questions_hide_recipient_and_dm_text(env):
+def test_admin_wait_shows_only_the_request_while_task_fields_hide_the_dm(env):
     env.issue.name = "Coding"
     env.issue.save(update_fields=["name"])
-    outgoing = _work_request(env, author=env.bot, recipient=env.member, issue=env.issue)
-    _work_request(env, author=env.bot, recipient=env.member, issue=env.issue)
-    _work_request(env, author=env.member, recipient=env.bot, issue=env.issue)
+    outgoing = _work_request(env, author=env.bot, recipient=env.member, issue=env.issue, text="Which route?")
+    _work_request(env, author=env.bot, recipient=env.member, issue=env.issue, text="Which route?")
+    _work_request(env, author=env.member, recipient=env.bot, issue=env.issue, text="Which route?")
     _work_request(env, author=env.bot, recipient=env.member, issue=env.issue, resolved=True)
     _work_request(env, author=env.bot, recipient=env.member, issue=env.hidden)
     person = _directory(env)
+    assert person["waiting"][0]["summary"] == "Which route?"
     assert person["questions"] == [
         {
             "identifier": f"TEAM-{env.issue.sequence_id}",
@@ -404,7 +405,9 @@ def test_stale_module_pauses_do_not_replace_live_workflow(env):
     env.issue.name = "Coding"
     env.issue.save(update_fields=["name"])
     IssueAssignee.objects.create(workspace=env.ws, project=env.issue.project, issue=env.issue, assignee=env.bot)
-    module = Module.objects.create(workspace=env.ws, project=env.issue.project, name="Shared feature", status="completed")
+    module = Module.objects.create(
+        workspace=env.ws, project=env.issue.project, name="Shared feature", status="completed"
+    )
     ModuleIssue.objects.create(module=module, issue=env.issue, workspace=env.ws, project=env.issue.project)
     FlowStep.objects.create(module=module, issue=env.issue, key="coding", agent=env.bot, status="waiting")
     person = _directory(env)

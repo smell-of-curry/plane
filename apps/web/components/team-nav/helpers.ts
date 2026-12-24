@@ -263,7 +263,12 @@ export function buildNotificationItems(index: TTeamIndex): NotificationItem[] {
 
 /** One row per source; do not sum per-room unread into the badge. */
 export function notificationBadgeCount(index: TTeamIndex): number {
-  return buildNotificationItems(index).length;
+  return buildNotificationItems(index).filter((item) => item.kind !== "request" || !item.request.read).length;
+}
+
+/** Badge clear is available only while the current user still has unread rows. */
+export function canClearNotificationCount(index: TTeamIndex): boolean {
+  return notificationBadgeCount(index) > 0;
 }
 
 export function alertHref(workspaceSlug: string, alert: TTeamAlert): string {

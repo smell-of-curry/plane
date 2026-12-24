@@ -7,13 +7,15 @@
 from datetime import datetime, time, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
 from plane.team.models import Profile
 from plane.teamflow.access import active_members
+from plane.utils.workspace_links import workspace_web_url
 
-from .access import feature, module_links, roster, scoped_reviews, unavailable
+from .access import module_links, roster, scoped_reviews, unavailable
 from .connectors import Unavailable, beta_review, clean, project_settings
 from .coverage import OPEN, publish, request_testers
 from .coverage import available as _available
@@ -88,18 +90,123 @@ def _once(build, purpose, text, recipient=None):
         receipt.delete()
 
 
+def _label(review):
+    return f"{review.project.identifier}-{review.issue.sequence_id}"
+
+
+def checklist_url(review):
+    slug = getattr(getattr(review, "workspace", None), "slug", "") or ""
+    if not slug:
+        return ""
+    return workspace_web_url(getattr(settings, "WEB_URL", None), slug, f"/browse/{_label(review)}/#qa")
+
+
+def _join_line(build):
+    evidence = getattr(build, "evidence", None) or {}
+    join = clean(evidence.get("join") or "")
+    if join:
+        return f"Join: {join}"
+    server = clean(evidence.get("server") or "")
+    return f"Server: {server}" if server else ""
+
+
+def _devices(rows):
+    devices = sorted({c.spec["platform"] for c in rows if c.spec.get("platform") and c.spec["platform"] != "Any"})
+    return ", ".join(devices) or "Any device"
+
+
+def _action(rows, limit=140):
+    for row in rows or []:
+        action = clean((getattr(row, "spec", None) or {}).get("action"), limit)
+        if action:
+            return action
+    return ""
+
+
+def _copy(*parts):
+    """Single newlines: chat uses pre-wrap; alert lists collapse or clamp whitespace."""
+    return "\n".join(part.strip() for part in parts if part and str(part).strip())
+
+
 def staff_copy(review, build, rows):
-    label = f"{review.project.identifier}-{review.issue.sequence_id}"
-    devices = sorted({c.spec["platform"] for c in rows if c.spec["platform"] != "Any"})
-    coverage = ", ".join(devices) or "Any device"
-    example = clean(rows[0].spec["action"], 1000)
-    highlight = f"{example}\n\n" if len(example) <= 140 else ""
-    return (
-        f"{label} · {clean(feature(review.issue), 100)}\n"
-        f"{build.evidence['join']}\n\n"
-        f"{len(rows)} open · {coverage}\n{highlight}"
-        "Open Review → QA and start a check for your device. "
-        "Report problems with the version, steps and what happened. Hide account details in clips."
+    coverage = _devices(rows)
+    return _copy(
+        _label(review),
+        _action(rows),
+        f"{len(rows)} open · {coverage}",
+        _join_line(build),
+        "Claim a check for your device in QA and record what you saw.",
+        checklist_url(review),
+    )
+
+
+def request_copy(review, build, rows):
+    platforms = ", ".join(sorted({c.spec["platform"] for c in rows}))
+    return _copy(
+        _label(review),
+        _action(rows),
+        f"Checks requested from you: {len(rows)} ({platforms})",
+        _join_line(build),
+        "Claim one in QA.",
+        checklist_url(review),
+    )
+
+
+def retest_copy(review, build, devices, asked=None):
+    extra = f" Untested checks also requested from you: {len(asked)}." if asked else ""
+    return _copy(
+        _label(review),
+        _action(asked or []),
+        f"Ready for your {', '.join(sorted(devices))} retest.{extra}",
+        _join_line(build),
+        "Claim the retest in QA.",
+        checklist_url(review),
+    )
+
+
+def unclaimed_copy(review, build, rows, asked):
+    if asked:
+        body = f"{asked} checks requested from you still unclaimed · {_devices(rows)}"
+        step = "Claim one in QA."
+    else:
+        body = f"Still needs a tester on {_devices(rows)}."
+        step = "Claim a check in QA."
+    return _copy(_label(review), _action(rows), body, _join_line(build), step, checklist_url(review))
+
+
+def due_copy(review, build, milestone, rows=None):
+    device = f" on {_devices(rows)}" if rows else ""
+    return _copy(
+        _label(review),
+        f"Your checks{device} are due {milestone}.",
+        "Record the results or release them in QA.",
+        checklist_url(review),
+    )
+
+
+def coverage_copy(review, build, count, milestone):
+    return _copy(
+        _label(review),
+        f"{count} {'check' if count == 1 else 'checks'} still open for {milestone}.",
+        "Review QA coverage.",
+        checklist_url(review),
+    )
+
+
+def failure_copy(review, build, row):
+    spec = getattr(getattr(row, "test_case", None), "spec", None) or {}
+    action = clean(spec.get("action"), 140)
+    platform = spec.get("platform") or "your device"
+    headline = f"Check {row.action} on {platform}."
+    return _copy(_label(review), headline, action, "Open the QA evidence.", checklist_url(review))
+
+
+def questions_copy(review, build):
+    return _copy(
+        _label(review),
+        "QA needs a decision before testing.",
+        "Open Review and answer.",
+        checklist_url(review),
     )
 
 
@@ -133,7 +240,7 @@ def _report_failures(review, build, active, qa):
     ):
         if row.action != row.test_case.status:
             continue
-        message = f"{feature(review.issue)} · {row.action}. Open the QA evidence for {row.test_case.spec['platform']}."
+        message = failure_copy(review, build, row)
         for recipient in _owners(review, row, active).union(qa):
             _once(build, f"failure-{row.pk}", message, recipient)
 
@@ -201,24 +308,11 @@ def _invite(review, build, rows, testers, qa, profiles):
         for recipient in audience:
             if str(recipient) not in prior_retests:
                 asked = requests.get(recipient)
-                _once(build, "initial", _request_copy(review, build, asked) if asked else text, recipient)
+                _once(build, "initial", request_copy(review, build, asked) if asked else text, recipient)
         invited |= audience
     for recipient, devices in retests.items():
-        title = feature(review.issue)
-        text = f"{title} is ready for your {', '.join(sorted(devices))} retest on {build.evidence['server']}."
-        if asked := requests.get(recipient):
-            text += f" Untested checks also requested from you: {len(asked)}."
-        _once(build, "retest", text, recipient)
+        _once(build, "retest", retest_copy(review, build, devices, requests.get(recipient)), recipient)
     return invited
-
-
-def _request_copy(review, build, rows):
-    label = f"{review.project.identifier}-{review.issue.sequence_id}"
-    platforms = ", ".join(sorted({c.spec["platform"] for c in rows}))
-    return (
-        f"{label} · {clean(feature(review.issue))}\nChecks requested from you: {len(rows)} ({platforms}) on "
-        f"{build.evidence['server']}. Join: {build.evidence['join']}.\nOpen Review → QA and claim one."
-    )
 
 
 def _invitation_times(build, testers, invited):
@@ -256,7 +350,6 @@ def _remind(review, build, rows, active, testers, profiles, delay, starts):
     assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
     open_checks = [row for row in rows if row.status in OPEN]
     milestone = review.issue.target_date
-    name = feature(review.issue)
     ready = {uid for uid in testers if _available(profiles.get(uid))}
     for uid, person in testers.items():
         profile = profiles.get(uid)
@@ -267,7 +360,8 @@ def _remind(review, build, rows, active, testers, profiles, delay, starts):
         todo = _for_tester(open_checks, uid, ready)
         deadline = milestone and local.date() >= milestone - timedelta(days=1)
         if uid in assigned and deadline:
-            _once(build, "due", f"Your checks for {name} are due {milestone}. Record the results or release them.", uid)
+            claimed = [row for row in rows if row.status == Check.Status.CLAIMED and row.tester_id == uid]
+            _once(build, "due", due_copy(review, build, milestone, claimed), uid)
         elif (
             uid not in assigned
             and since
@@ -275,12 +369,7 @@ def _remind(review, build, rows, active, testers, profiles, delay, starts):
             and working_minutes(since.astimezone(local.tzinfo), local) >= delay
         ):
             asked = sum(c.requested_tester_id == uid for c in todo)
-            text = (
-                f"Checks requested from you on {name} and still unclaimed: {asked}. Open Review → QA and claim one."
-                if asked
-                else f"{name} still needs a tester on your platform. Claim a check in Review."
-            )
-            _follow_up(build, "unclaimed", uid, text, local)
+            _follow_up(build, "unclaimed", uid, unclaimed_copy(review, build, todo, asked), local)
     if not milestone or not rows:
         return
     for role in ("manager", None):
@@ -289,7 +378,7 @@ def _remind(review, build, rows, active, testers, profiles, delay, starts):
             if local.weekday() >= 5 or not 9 <= local.hour < 17:
                 continue
             if (role and local.date() >= milestone) or (not role and local.date() > milestone):
-                _once(build, "coverage", f"{name} has {len(rows)} unresolved checks for {milestone}.", uid)
+                _once(build, "coverage", coverage_copy(review, build, len(rows), milestone), uid)
 
 
 def still_needed(alert):
@@ -386,7 +475,7 @@ def coordinate(build_id):
 
         if not ask_lead(review, build, active):
             for uid in _lead_ids(review, None, active):
-                _once(build, "questions", f"{feature(review.issue)} has a QA question. Review the checklist.", uid)
+                _once(build, "questions", questions_copy(review, build), uid)
         return
     request_testers(review, build, testers, profiles)
     publish(review, build, testers, profiles, next(iter(qa)))

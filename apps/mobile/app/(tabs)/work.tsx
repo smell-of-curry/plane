@@ -5,25 +5,42 @@
  */
 
 import { useRouter } from "expo-router";
+import { reviewHint, reviewSections, unreadWork, type TestingLink } from "../../lib/attention";
 import { teamPost } from "../../lib/api";
 import type { Profile, ReviewSummary } from "../../lib/contracts";
 import { teamRoot } from "../../lib/deployment";
 import { issueRoute, roomRoute } from "../../lib/logic";
 import { Offline, SettingsButton, WorkRow } from "../../lib/overview";
 import { useAction, useRead, useSession } from "../../lib/session";
-import { Card, Empty, Heading, Icon, IconButton, Load, Row, Screen, Section } from "../../lib/ui";
+import { Button, Card, Empty, Heading, Icon, IconButton, Load, Row, Screen, Section } from "../../lib/ui";
 
 export default function Work() {
-  const { team, refresh } = useSession(),
+  const { team, refresh, offline } = useSession(),
     router = useRouter();
   const profile = useRead<Profile>(teamRoot + "profile/" + team.me + "/");
   const reviews = useRead<ReviewSummary[]>(teamRoot + "qa/");
+  const links = useRead<TestingLink[]>(teamRoot + "qa/needs-testing/");
+  const { testing, other } = reviewSections(team.projects, reviews.data ?? [], links.data);
+  const clear = useAction(() => teamPost("notifications/read/", {}));
+  const hasUnread = unreadWork(team) > 0 || team.rooms.some((room) => room.unread > 0 && !room.muted);
   const acknowledge = useAction<string>((id) => teamPost("alerts/" + id + "/", {}));
   const assigned = profile.data?.work.filter((item) => team.projects.some((p) => p.id === item.project_id));
   return (
     <Screen tab refresh={refresh}>
       <Heading title="Your work" right={<SettingsButton />} />
       <Offline />
+      {hasUnread ? (
+        <Button
+          label="Mark all as read"
+          icon="checkmark-done-outline"
+          variant="quiet"
+          small
+          busy={clear.busy}
+          disabled={offline || acknowledge.busy}
+          onPress={() => clear.run()}
+        />
+      ) : null}
+      {testing.length > 0 ? <ReviewRows title="Needs Testing" rows={testing} testing /> : null}
       {team.requests.length ? (
         <>
           <Section title="Waiting for you" />
@@ -57,7 +74,7 @@ export default function Work() {
                   <IconButton
                     icon="checkmark"
                     label="Mark as read"
-                    disabled={acknowledge.busy}
+                    disabled={offline || acknowledge.busy || clear.busy}
                     onPress={() => acknowledge.run(alert.id)}
                   />
                 }
@@ -78,33 +95,31 @@ export default function Work() {
       ) : (
         <Empty title="No active assignments" icon="checkmark-circle-outline" />
       )}
-      <Section title="QA and approvals" />
+      {other.length > 0 ? <ReviewRows title="QA and approvals" rows={other} /> : null}
       {!reviews.data ? (
         <Load error={reviews.error} retry={refresh} />
-      ) : !reviews.data.length ? (
+      ) : !testing.length && !other.length ? (
         <Empty title="No pending reviews" />
-      ) : (
-        <Card>
-          {reviews.data
-            .filter((row) => team.projects.some((p) => p.id === row.project_id))
-            .map((row) => (
-              <Row
-                key={row.id}
-                title={row.name}
-                subtitle={
-                  !row.available
-                    ? "Waiting for preview"
-                    : row.needs_answer
-                      ? "Waiting for a lead"
-                      : row.pending
-                        ? row.pending + (row.pending === 1 ? " check remaining" : " checks remaining")
-                        : "Ready for review"
-                }
-                onPress={() => router.push(issueRoute(row.project_id, row.id, true))}
-              />
-            ))}
-        </Card>
-      )}
+      ) : null}
     </Screen>
+  );
+}
+
+function ReviewRows({ title, rows, testing = false }: { title: string; rows: ReviewSummary[]; testing?: boolean }) {
+  const router = useRouter();
+  return (
+    <>
+      <Section title={title} />
+      <Card>
+        {rows.map((row) => (
+          <Row
+            key={row.id}
+            title={row.name}
+            subtitle={reviewHint(row, testing)}
+            onPress={() => router.push(issueRoute(row.project_id, row.id, true))}
+          />
+        ))}
+      </Card>
+    </>
   );
 }

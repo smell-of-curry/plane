@@ -34,6 +34,18 @@ or commit on a protected branch. Never claim success, a conversation, a check or
 Return only one valid JSON object without Markdown fences. Only the permitted actions below exist.
 """
 RULES = {
+    "preparation": """
+Prepare this unassigned work item for an engineer. Return {"summary":"..."} within 750 characters.
+Name the observed behavior, the next investigation or smallest implementation step and one specific
+acceptance check. State a missing requirement as a question. Never imply a change has been made.
+Do not include private details, URLs, or code. Keep it useful for the project discussion.
+""",
+    "linked_review": """
+Review the linked pull request using only the supplied patch and metadata. Return {"summary":"..."}
+within 1800 characters. Prioritize concrete regressions, name files, consequences and checks.
+Clearly state partial coverage, omitted files or missing diffs. Never claim approval or completed tests.
+No external actions. Do not include private details, URLs, or code.
+""",
     "reply": """
 You are replying in the same conversation. Return {"text":"your reply"}.
 Answer the last message in context. Files are metadata only. Concrete steps and clarifying questions
@@ -56,6 +68,8 @@ Prepare manual QA for this build using the supplied evidence. Return
 "platform":"Any","players":1,"pack":"either","save":"either","target":"coding"}]}.
 Use plain text without links, markup, or angle brackets. For an empty checklist choose 1 to 30 meaningful checks.
 The previous_checks are already on this build. Add only missing coverage, up to 30 checks and 100 total.
+On later rounds add only checks tied to a newly introduced risk in the changed files.
+If an existing action covers that risk, keep it even when its wording could be improved.
 Never paraphrase or duplicate an existing check. Return an empty checks array if the existing checks are sufficient.
 platform is PC, Mobile, Xbox, PlayStation, Nintendo Switch or Any. players is 1 through 8.
 pack is fresh, cached or either. save is fresh, isolated copy or either. Never touch real saves.
@@ -79,7 +93,8 @@ deployment status there or ask a lead to confirm information already present in 
 """,
     "work": """
 Take exactly one action each turn. Prioritize the paths named in the brief. Avoid unrelated directory listings.
-With two turns left, finish the task or state the exact blocker. Never use the final turn for another read. Continue from observations and checkpoint, do not repeat an action.
+With two turns left, finish the task or state the exact blocker. Never use the final turn for another read.
+Continue from observations and checkpoint, do not repeat an action.
 Plane supplies repository_keys from the current project configuration. Each entry maps the tool key
 to the exact repository name and allowed paths. Use that key for repo, even if its spelling differs
 from the name in the plan. Do not ask a teammate to confirm this mapping. For example if the key is

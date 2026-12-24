@@ -12,6 +12,11 @@ import {
   hasDraft,
   browseRoute,
   checkAction,
+  canAddContext,
+  contextReady,
+  latestContext,
+  latestResult,
+  recordNote,
   reviewProgress,
   latestAnswer,
   compareRooms,
@@ -229,7 +234,7 @@ test("the most recent lead decision stays on the selected preview", () => {
 });
 
 test("an open lead question keeps a current claim but holds new ones", () => {
-  for (const status of ["untested", "retest", "blocked"]) {
+  for (const status of ["untested", "partial", "retest", "blocked"]) {
     assert.equal(checkAction({ status }, me, true, true, "Which sign?"), null);
     assert.equal(checkAction({ status }, me, true, true, ""), "claim");
   }
@@ -237,7 +242,7 @@ test("an open lead question keeps a current claim but holds new ones", () => {
 });
 
 test("only eligible testers can claim a live check", () => {
-  for (const status of ["untested", "retest", "blocked"])
+  for (const status of ["untested", "partial", "retest", "blocked"])
     assert.equal(checkAction({ status }, me, true, true), "claim");
   for (const status of ["passed", "exception", "failed"]) assert.equal(checkAction({ status }, me, true, true), null);
   assert.equal(checkAction({ status: "claimed", tester_id: issue }, me, true, true), null);
@@ -337,6 +342,49 @@ test("explicit room order beats recency, unused project shortcuts only appear in
   assert.equal(peopleEntries(team, "missing", "all").length, 0);
 });
 
+test("partial coverage stays claimable and never counts as a pass", () => {
+  const build = {
+    available: true,
+    checks: [
+      { status: "partial", platform: "PC" },
+      { status: "passed", platform: "Any" },
+    ],
+  };
+  const result = reviewProgress(build, me, true);
+  assert.equal(result.passed, 1);
+  assert.equal(result.complete, false);
+  assert.equal(result.canApprove, false);
+  assert.equal(result.canStart, true);
+  assert.equal(checkAction({ status: "partial" }, me, true, true), "claim");
+});
+test("latest result ignores later context and keeps actor device version notes", () => {
+  const decision = {
+    action: "failed",
+    actor: "Sam",
+    at: "today",
+    details: { actual: "Door stuck", device: "PC", client_version: "1.21.0" },
+  };
+  const context = { action: "context", actor: "Pat", at: "later", details: { actual: "Clip attached" } };
+  const records = [context, { action: "claim" }, decision, { action: "partial", details: { device: "Mobile" } }];
+  assert.equal(latestResult(records), decision);
+  const carried = { action: "carried", details: { source_at: "yesterday" } };
+  assert.equal(latestResult([context, carried]), carried);
+  assert.equal(latestResult([context, { action: "claim" }]), null);
+  assert.equal(latestContext(records), context);
+  assert.equal(recordNote(decision.details, "device"), "PC");
+  assert.equal(recordNote(decision.details, "client_version"), "1.21.0");
+  assert.equal(recordNote(decision.details, "actual"), "Door stuck");
+});
+test("add context stays open on a claimed check and needs a note or evidence", () => {
+  assert.equal(canAddContext(true, true, true), true);
+  assert.equal(canAddContext(false, true, true), false);
+  assert.equal(canAddContext(true, false, true), false);
+  assert.equal(canAddContext(true, true, false), false);
+  assert.equal(checkAction({ status: "claimed", tester_id: issue }, me, true, true), null);
+  assert.equal(contextReady("  saw a flicker  "), true);
+  assert.equal(contextReady("", { name: "clip.mp4" }), true);
+  assert.equal(contextReady("   "), false);
+});
 test("a preview shows personal checks during a hold without letting anyone start a new one", () => {
   const build = {
     available: true,

@@ -30,6 +30,7 @@ import { useMember } from "@/hooks/store/use-member";
 import { useProject } from "@/hooks/store/use-project";
 // local imports
 import { IssueCycleSelect } from "./cycle-select";
+import { IssueDetailMetaRow } from "./detail-meta-row";
 import { IssueLabel } from "./label";
 import { IssueModuleSelect } from "./module-select";
 import type { TIssueOperations } from "./root";
@@ -43,6 +44,8 @@ type Props = {
   disabled: boolean;
   /** Show "Updated <time ago>" beside the Properties title (detail page). */
   showUpdatedMeta?: boolean;
+  /** QA reviews host state/priority/assignees/dates here instead of the title meta row. */
+  showPrimaryProperties?: boolean;
 };
 
 const AUDIT_DATE_FORMAT = "MMM d, yyyy h:mma";
@@ -55,7 +58,15 @@ const formatAuditDate = (date: string | null | undefined) =>
  * collapsible "Details" and "Project structure" sections, followed by created/updated metadata.
  */
 export const IssueDetailSidebarSections = observer(function IssueDetailSidebarSections(props: Props) {
-  const { workspaceSlug, projectId, issueId, issueOperations, disabled, showUpdatedMeta = false } = props;
+  const {
+    workspaceSlug,
+    projectId,
+    issueId,
+    issueOperations,
+    disabled,
+    showUpdatedMeta = false,
+    showPrimaryProperties = false,
+  } = props;
   // hooks
   const { t } = useTranslation();
   const { getProjectById } = useProject();
@@ -111,6 +122,16 @@ export const IssueDetailSidebarSections = observer(function IssueDetailSidebarSe
 
       <div className={cn("flex flex-col gap-5", { "opacity-60": disabled })}>
         <IssueDetailSidebarGroup label={t("common.details")}>
+          {showPrimaryProperties && (
+            <IssueDetailMetaRow
+              workspaceSlug={workspaceSlug}
+              projectId={projectId}
+              issueId={issueId}
+              issueOperations={issueOperations}
+              disabled={disabled}
+              layout="sidebar"
+            />
+          )}
           <SidebarPropertyListItem icon={ParentOutline} label={t("common.parent")}>
             <IssueParentSelectRoot
               className="w-full grow"

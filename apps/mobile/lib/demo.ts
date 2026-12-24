@@ -235,6 +235,8 @@ export function demoFixture<T>(path: string): T | undefined {
   if (route(pathname, team + "feed/")) return feed as T;
   const profile = route(pathname, team + "profile/(" + uuid + ")/");
   if (profile) return profileFor(profile[1]) as T;
+  if (route(pathname, team + "qa/needs-testing/"))
+    return [{ id: issue.id, project_id: issue.project_id, title: review.name, identifier: "ATL-" + issue.sequence_id }] as T;
   if (route(pathname, team + "qa/"))
     return [{ id: issue.id, project_id: issue.project_id, name: review.name, available: true, pending: 1 }] as T;
   const qa = route(pathname, team + "qa/(" + uuid + ")/");

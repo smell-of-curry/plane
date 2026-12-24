@@ -46,6 +46,7 @@ export type TeamPerson = {
   checks?: TeamCheck[];
   last_activity?: { at: string; identifier: string | null } | null;
   idle?: string | null;
+  agent_role?: string;
   qa?: import("../team-nav/types").AgentActivity[];
   questions?: import("../team-nav/types").AgentActivity[];
   id: string;

@@ -57,7 +57,7 @@ def _jobs(workspace_id, viewer_id, user_id, agent, shared):
     # administrator or agent owner. Apply this predicate before counting or
     # limiting rows so hidden work cannot be inferred from either result.
     work = Q(
-        kind__in=["work", "qa"],
+        kind__in=["work", "qa", "preparation", "linked_review"],
         message_id=None,
         project_id__in=shared,
         issue__workspace_id=workspace_id,

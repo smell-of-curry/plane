@@ -13,6 +13,7 @@ import { EUserPermissions, EUserPermissionsLevel } from "@plane/constants";
 // components
 import { SidebarWrapper } from "@/components/sidebar/sidebar-wrapper";
 import { TeamSidebarSections } from "@/components/team-nav";
+import { NeedsTestingSidebar } from "@/components/team-qa/needs-testing";
 import { SidebarFavoritesMenu } from "@/components/workspace/sidebar/favorites/favorites-menu";
 import { SidebarProjectsList } from "@/components/workspace/sidebar/projects-list";
 import { SidebarQuickActions } from "@/components/workspace/sidebar/quick-actions";
@@ -48,7 +49,14 @@ export const AppSidebar = observer(function AppSidebar() {
       <TeamSidebarSections
         enabled={canPerformWorkspaceMemberActions}
         navigation={<SidebarMenuItems />}
-        favorites={canPerformWorkspaceMemberActions && !isFavoriteEmpty && <SidebarFavoritesMenu />}
+        favorites={
+          canPerformWorkspaceMemberActions ? (
+            <>
+              {!isFavoriteEmpty && <SidebarFavoritesMenu />}
+              {workspaceSlug ? <NeedsTestingSidebar workspaceSlug={String(workspaceSlug)} /> : null}
+            </>
+          ) : null
+        }
         projects={<SidebarProjectsList />}
       />
     </SidebarWrapper>

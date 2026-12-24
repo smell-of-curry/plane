@@ -286,7 +286,24 @@ export function checkAction(check: Check, me: string, canTest: boolean, availabl
   if (!available || !canTest) return null;
   if (check.status === "claimed") return check.tester_id === me ? "result" : null;
   if (questions) return null;
-  return ["untested", "retest", "blocked"].includes(check.status) ? "claim" : null;
+  return ["untested", "partial", "retest", "blocked"].includes(check.status) ? "claim" : null;
+}
+export function canAddContext(canTest: boolean, available: boolean, current: boolean) {
+  return !!(canTest && available && current);
+}
+export function contextReady(actual: string, evidence?: unknown) {
+  return !!(actual.trim() || evidence);
+}
+const resultActions = ["carried", "passed", "partial", "failed", "blocked", "exception"];
+export function latestResult(records: Check["records"] = []) {
+  return records.find((entry) => resultActions.includes(entry.action)) ?? null;
+}
+export function latestContext(records: Check["records"] = []) {
+  return records.find((entry) => entry.action === "context") ?? null;
+}
+export function recordNote(details: Check["records"][number]["details"] | undefined, key: string) {
+  const value = details?.[key];
+  return typeof value === "string" ? value.trim() : "";
 }
 export function reviewProgress(build: NonNullable<Review["build"]>, me: string, canTest: boolean) {
   const checks = build.checks;

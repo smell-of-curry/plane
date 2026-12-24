@@ -33,7 +33,13 @@ const statusLabels = {
   failed: "Failed",
   cancelled: "Cancelled",
 };
-const kindLabels = { work: "Work item", qa: "QA checklist", reply: "Conversation" };
+const kindLabels = {
+  work: "Work item",
+  qa: "QA checklist",
+  reply: "Conversation",
+  preparation: "Engineering plan",
+  linked_review: "Pull request review",
+};
 const failureLabels = {
   execution_limit: "The run reached its execution limit.",
   invalid_response: "The response could not be applied.",

@@ -6,7 +6,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { TeamPerson, TeamTask, TeamWait } from "./types";
-import { boardRows, isOverdue, nextAction, taskStatus, waitHref, waitText, waitingOn } from "./work-summary";
+import { boardRows, groupWaits, isOverdue, nextAction, openTasks, taskStatus, waitHref, waitText, waitingOn } from "./work-summary";
 import type { WorkIndex } from "./work-summary";
 
 const person = (id: string, extra: Partial<TeamPerson> = {}) =>
@@ -48,19 +48,21 @@ const index = (extra: Partial<WorkIndex> = {}): WorkIndex => ({
 });
 
 describe("work summary", () => {
-  it("shows private request text and its room only to the recipient", () => {
-    expect(waitText(wait(), index())).toMatch(/private work conversation/);
+  it("shows private request text to the recipient, and admin summary without a private room link", () => {
+    expect(waitText(wait(), index())).toBe("");
     expect(waitHref("ws", wait(), index())).toBe("/ws/browse/TEAM-1/");
     const mine = index({ requests: [request] });
     expect(waitText(wait({ on: ["me"] }), mine)).toBe("Which biome?");
     expect(waitHref("ws", wait({ on: ["me"] }), mine)).toBe("/ws/people/room/?message=7");
+    expect(waitText(wait({ summary: "Need the spawn table." }), index())).toBe("Need the spawn table.");
+    expect(waitHref("ws", wait({ summary: "Need the spawn table." }), index())).toBe("/ws/browse/TEAM-1/");
   });
 
   it("links blockers to the prerequisite and QA waits to the review", () => {
     const blocker = wait({ id: "blocker:1", kind: "blocker", target: { identifier: "TEAM-2", name: "Model" } });
     expect(waitHref("ws", blocker, index())).toBe("/ws/browse/TEAM-2/");
     expect(nextAction(blocker)).toBe("Finish TEAM-2 · Model");
-    expect(waitText(blocker, index())).toBe("");
+    expect(waitText(blocker, index())).toBe("Model");
     expect(waitHref("ws", wait({ id: "qa_fix:1", qa: true }), index())).toBe("/ws/browse/TEAM-1/#qa");
   });
 
@@ -71,6 +73,15 @@ describe("work summary", () => {
     expect(waitingOn(wait({ on: ["me"] }), index(), "me")).toBe("your own work");
     expect(waitingOn(wait({ on: [] }), index(), "ada")).toMatch(/Reassign/);
     expect(waitingOn(wait({ on: [], kind: "qa_checks" }), index(), "ada")).toBe("an available QA tester");
+    const blocker = wait({
+      id: "blocker:1",
+      kind: "blocker",
+      on: [],
+      target: { identifier: "TEAM-2", name: "Model" },
+    });
+    expect(waitingOn(blocker, index(), "ada")).toBe("TEAM-2 · Model");
+    expect(nextAction(blocker)).toMatch(/Assign an owner/);
+    expect(waitText(blocker, index())).toBe("Model");
   });
 
   it("describes assigned work honestly for staff and agents", () => {
@@ -102,6 +113,26 @@ describe("work summary", () => {
     );
     expect(rows.waits.map((row) => row.wait.id)).toEqual(["mine", "old", "new"]);
     expect(rows.busy.map((row) => row.id)).toEqual(["me"]);
-    expect(rows.idle.map((row) => row.id)).toEqual(["ada"]);
+    expect(rows.idle).toEqual([]);
+  });
+
+  it("hides a task already shown as a wait and keeps distinct waits", () => {
+    const ada = person("ada", {
+      work: [
+        { id: "1", identifier: "ADDON-380" } as TeamTask,
+        { id: "2", identifier: "ADDON-381" } as TeamTask,
+      ],
+      waiting: [
+        wait({ id: "request:a", identifier: "ADDON-380", on: ["bea"] }),
+        wait({ id: "request:b", identifier: "ADDON-380", on: ["me"] }),
+      ],
+    });
+    expect(openTasks(ada).map((task) => task.identifier)).toEqual(["ADDON-381"]);
+    const rows = boardRows(index({ people: [ada, person("bea"), person("me")] }));
+    expect(rows.waits.map((row) => row.wait.id)).toEqual(["request:b", "request:a"]);
+    expect(rows.busy.map((row) => row.id)).toEqual(["ada"]);
+    const cards = groupWaits(rows.waits);
+    expect(cards).toHaveLength(1);
+    expect(cards[0].items.map((item) => item.id)).toEqual(["request:b", "request:a"]);
   });
 });

@@ -169,7 +169,7 @@ export function errorMessage(error: unknown) {
 }
 
 export function latestResult(entries: Entry[]) {
-  return entries.find(({ action }) => ["passed", "partial", "failed", "blocked", "exception"].includes(action));
+  return entries.find(({ action }) => ["passed", "carried", "partial", "failed", "blocked", "exception"].includes(action));
 }
 
 export function revisedSpec(item: TestCase, field: "setup" | "action" | "expected", value: string) {
