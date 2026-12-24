@@ -71,7 +71,18 @@ const modules: Module[] = [
     total_issues: 3,
   },
 ];
+const demoCycle = {
+  id: "10101010-1010-4010-8010-101010101010", name: "December sprint", status: "CURRENT",
+  total_issues: 1, completed_issues: 0, project_id: demoTeam.projects[0].id,
+};
+const demoFolder = { id: "20202020-2020-4020-8020-202020202020", name: "Design notes", node_type: "folder" };
+const demoPage = {
+  id: "30303030-3030-4030-8030-303030303030", name: "Welcome screen checklist", node_type: "page",
+  parent: demoFolder.id, access: 0, is_locked: false,
+  description_html: "<h2>What to test</h2><p>Open the <strong>welcome screen</strong> on your phone.</p><ul><li><p>Read the heading.</p></li><li><p>Check both buttons are visible.</p></li></ul>",
+};
 const issue: Issue = {
+  cycle_id: demoCycle.id,
   id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
   project_id: "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
   sequence_id: 24,
@@ -243,6 +254,15 @@ export function demoFixture<T>(path: string): T | undefined {
   if (qa) return (qa[1] === issue.id ? review : undefined) as T;
   const messages = route(pathname, team + "rooms/(" + uuid + ")/messages/");
   if (messages) return (messages[1] === roomId ? historyFor(query) : undefined) as T;
+  const root = project + projectId + "/";
+  if (route(pathname, root + "cycles/")) return [demoCycle] as T;
+  if (route(pathname, root + "archived-cycles/")) return [] as T;
+  if (route(pathname, root + "cycles/" + demoCycle.id + "/")) return demoCycle as T;
+  if (route(pathname, root + "cycles/" + demoCycle.id + "/cycle-issues/")) return issuePage(query) as T;
+  if (route(pathname, root + "pages/")) return (query.get("parent") === demoFolder.id ? [demoPage] : [demoFolder]) as T;
+  if (route(pathname, root + "pages/" + demoPage.id + "/")) return demoPage as T;
+  if (route(pathname, root + "issues/" + issue.id + "/issue-links/"))
+    return [{id: demoPage.id, title: demoPage.name, url: "/projects/" + projectId + "/pages/" + demoPage.id + "/"}] as T;
   const modulesPath = route(pathname, project + "(" + uuid + ")/modules/");
   if (modulesPath) return (modulesPath[1] === projectId ? modules : undefined) as T;
   const statesPath = route(pathname, project + "(" + uuid + ")/states/");

@@ -50,6 +50,9 @@ export default function Root() {
             <Stack.Screen name="chat" options={{ title: "Conversation" }} />
             <Stack.Screen name="group" options={{ title: "New group" }} />
             <Stack.Screen name="project" options={{ title: "Modules" }} />
+            <Stack.Screen name="pages" options={{ title: "Pages" }} />
+            <Stack.Screen name="page" options={{ title: "Page" }} />
+            <Stack.Screen name="cycles" options={{ title: "Cycles" }} />
             <Stack.Screen name="board" options={{ title: "Work items" }} />
             <Stack.Screen name="browse" options={{ title: "Work item" }} />
             <Stack.Screen name="item" options={{ title: "Work item" }} />

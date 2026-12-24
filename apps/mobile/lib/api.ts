@@ -45,7 +45,7 @@ function errorMessage(data: unknown, status: number) {
   return "Plane couldn’t save that change. Check the details and try again.";
 }
 
-type RequestOptions = { method?: "POST" | "PATCH" | "GET"; body?: object; signal?: AbortSignal; form?: boolean };
+type RequestOptions = { method?: "POST" | "PATCH" | "GET" | "DELETE"; body?: object; signal?: AbortSignal; form?: boolean };
 export async function request<T>(path: string, { method, body, signal, form }: RequestOptions = {}): Promise<T> {
   if (isDemoMode()) {
     if (!body && (method || "GET") === "GET") {
@@ -69,7 +69,7 @@ export async function request<T>(path: string, { method, body, signal, form }: R
   const timeout = setTimeout(cancel, multipart ? 120_000 : 20_000);
   try {
     const headers: Record<string, string> = { Accept: "application/json", "Cache-Control": "no-store" };
-    if (body) {
+    if (body || method === "DELETE") {
       headers.Origin = origin;
       headers.Referer = origin + "/";
       if (sessionCsrf) headers["X-CSRFToken"] = sessionCsrf;

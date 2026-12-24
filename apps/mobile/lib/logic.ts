@@ -65,6 +65,9 @@ function workspaceWebPath(parts: string[], url: URL): string | null {
   if (parts[0] === "projects" && isId(parts[1])) {
     if (parts[2] === "issues" && isId(parts[3])) return issueRoute(parts[1], parts[3], url.hash === "#qa");
     if (parts[2] === "issues") return "/board?project=" + parts[1];
+    if (parts[2] === "pages" && isId(parts[3])) return "/page?project=" + parts[1] + "&page=" + parts[3];
+    if (parts[2] === "pages") return "/pages?project=" + parts[1];
+    if (parts[2] === "cycles") return "/cycles?project=" + parts[1] + (isId(parts[3]) ? "&cycle=" + parts[3] : "");
     if (parts[2] === "modules" && isId(parts[3])) return "/board?project=" + parts[1] + "&module=" + parts[3];
     return "/project?project=" + parts[1];
   }

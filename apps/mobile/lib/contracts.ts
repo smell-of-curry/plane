@@ -128,6 +128,7 @@ export type Issue = {
   description_html?: string;
   state_id: string | null;
   module_ids: string[] | null;
+  cycle_id?: string | null;
   assignee_ids: string[];
   priority: string;
   target_date?: string;
