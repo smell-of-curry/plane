@@ -15,11 +15,11 @@ from django.utils.timezone import now
 from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
-from plane.db.models import Issue, Project
+from plane.db.models import Issue, ModuleIssue, Project
 from plane.db.models.project import ROLE
 from plane.settings.redis import redis_instance
 
-from .access import TeamView, active, audience, channel, item, project_ids, projects, refresh, uid, visible_rooms
+from .access import STAGE_TITLES, TeamView, active, audience, channel, item, project_ids, projects, refresh, uid, visible_rooms
 from .models import Agent, Alert, Audit, Job, Message, Participant, Profile, Request, Room
 
 
@@ -140,6 +140,19 @@ def serialize_rooms(ws, user, rooms, profile=None):
         any(r.purpose and r.creator_id == user for r in rooms)
         and active(ws).filter(member_id=user, role=ROLE.ADMIN.value, member__is_bot=False).exists()
     )
+    # Match item()'s newest active module, without querying once per stage room.
+    stage_ids = {r.issue_id for r in rooms if r.kind == "issue" and r.issue.name in STAGE_TITLES}
+    module_names = dict(
+        ModuleIssue.objects.filter(
+            issue_id__in=stage_ids,
+            module__deleted_at=None,
+            module__archived_at=None,
+            module__project_id=F("issue__project_id"),
+        )
+        .order_by("issue_id", "-created_at")
+        .distinct("issue_id")
+        .values_list("issue_id", "module__name")
+    )
     keys = [r.pk for r in rooms]
     users = dict(active(ws).values_list("member_id", "member__display_name"))
     for pid, mid in (
@@ -185,7 +198,7 @@ def serialize_rooms(ws, user, rooms, profile=None):
         if room.kind == "project":
             name = room.project.name
         if room.kind == "issue":
-            name = item(room.issue)["name"]
+            name = item(room.issue, module_name=module_names.get(room.issue_id, ""))["name"]
         result.append(
             {
                 "id": room.id,

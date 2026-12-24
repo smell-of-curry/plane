@@ -824,21 +824,31 @@ class DeviceView(TeamView):
         token = token.strip()
         if len(token) > 256 or not EXPO.match(token):
             raise ValidationError({"detail": "Invalid Expo token."})
-        profile = _profile(self.workspace, request.user)
         remove = request.data.get("remove") is True
+        # A foreground check or native token callback may repeat a registration.
+        # Skip the row lock and avoid notifying every open session for a no-op.
+        owned = Device.objects.filter(token=token, profile__workspace=self.workspace, profile__user=request.user)
+        already_registered = owned.exists()
+        if (remove and not already_registered) or (not remove and already_registered):
+            return Response({"ok": True})
+        profile = _profile(self.workspace, request.user)
         with transaction.atomic():
             existing = Device.objects.select_for_update().filter(token=token).first()
             if remove:
-                if existing and existing.profile_id == profile.id:
-                    existing.delete()
+                if not existing or existing.profile_id != profile.id:
+                    return Response({"ok": True})
+                existing.delete()
             elif existing is None:
                 try:
                     with transaction.atomic():
                         Device.objects.create(profile=profile, token=token)
                 except IntegrityError:
-                    Device.objects.filter(token=token).update(profile=profile)
+                    if not Device.objects.filter(token=token).exclude(profile=profile).update(profile=profile):
+                        return Response({"ok": True})
             elif existing.profile_id != profile.id:
                 existing.profile = profile
                 existing.save(update_fields=["profile"])
+            else:
+                return Response({"ok": True})
         refresh(self.workspace.id, [request.user.id])
         return Response({"ok": True})
