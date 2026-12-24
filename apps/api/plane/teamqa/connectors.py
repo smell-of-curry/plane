@@ -61,11 +61,31 @@ def beta_review(config, issue_id):
     return entry
 
 
+def beta_anchor(config, entry):
+    """Bind a verified moving deployment to the operator-selected project and starting pair."""
+    return digest([config["owner"], config["repositories"], entry["beh"], entry["res"]])
+
+
 def beta_matches(config, issue_id, evidence):
     entry = beta_review(config, issue_id)
     if entry is None:
         return evidence.get("server") != "BETA"
-    return evidence.get("server") == "BETA" and all(evidence.get(role) == entry[role] for role in ("beh", "res"))
+    if evidence.get("server") != "BETA":
+        return False
+    if all(evidence.get(role) == entry[role] for role in ("beh", "res")):
+        return True
+    if entry.get("follow_main") is not True or evidence.get("beta_anchor") != beta_anchor(config, entry):
+        return False
+    return all(
+        SHA.fullmatch(evidence.get(role) or "")
+        and any(
+            pr.get("role") == role and pr.get("repo") == config["repositories"].get(role)
+            and pr.get("state") == "merged" and pr.get("base_branch") == "main"
+            and pr.get("merge_sha") == evidence[role]
+            for pr in evidence.get("prs", [])
+        )
+        for role in ("beh", "res")
+    )
 
 
 def origin(service):
@@ -204,6 +224,7 @@ def _record_pr(client, config, role, number, previous, quick=False):
         "repo": repo,
         "number": number,
         "branch": clean(branch, 250),
+        "base_branch": clean(data["base"].get("ref"), 250),
         "head": head,
         "author": clean(data["user"].get("login"), 100),
         "url": f"{origin('FORGEJO')}/{config['owner']}/{repo}/pulls/{number}",

@@ -18,6 +18,7 @@ from .connectors import (
     _pins,
     _record_pr,
     _run_receipt,
+    beta_anchor,
     clean,
     digest,
 )
@@ -92,17 +93,57 @@ def _match_beta_server(servers, prs, beta):
         pr = prs.get(role, {})
         if pr.get("state") != "merged" or pr.get("merge_sha") != beta[role]:
             raise Unavailable(f"Link the merged {role.upper()} pull request for the approved BETA revision.")
+        if beta.get("follow_main") is True and pr.get("base_branch") != "main":
+            raise Unavailable("The installed BETA pull request must have merged into main.")
+    server = beta_server(servers)
+    if server.get("behRevision") != beta["beh"]:
+        raise Unavailable("The installed BETA BEH differs from the approved merge revision.")
+    return server
+
+
+def beta_server(servers):
     matches = [row for row in servers if row.get("type") == "beta" and row.get("name") == "BETA"]
     if len(matches) != 1 or matches[0].get("status") != "running":
         raise Unavailable("BETA is offline or starting.")
     server = matches[0]
     if server.get("branch") != "main" or server.get("resBranch") != "main":
         raise Unavailable("BETA must be serving both packs from main.")
-    if server.get("behRevision") != beta["beh"]:
-        raise Unavailable("The installed BETA BEH differs from the approved merge revision.")
     if not server.get("updatedAt") or not datetime.fromisoformat(server["updatedAt"]).tzinfo:
         raise Unavailable("The manager did not return a BETA deployment timestamp.")
     return server
+
+
+def installed_beta(client, config, refs, entry, previous):
+    """Resolve installed bytes first. A newer PR or main tip is never a deployment."""
+    row = beta_server(_json(client, "MANAGER", "/dev-servers")["servers"])
+    if not SHA.fullmatch(row.get("behRevision") or ""):
+        raise Unavailable("BETA has no complete installed behavior revision yet.")
+    stamp = row.get("resRevision") or ""
+    if not re.fullmatch(r"[a-f0-9]{7,40}", stamp):
+        raise Unavailable("BETA has no complete installed resource revision yet.")
+    res_repo = f"/api/v1/repos/{config['owner']}/{config['repositories']['res']}"
+    full = stamp if len(stamp) == 40 else _json(client, "FORGEJO", f"{res_repo}/git/commits/{stamp}")["sha"]
+    if not SHA.fullmatch(full) or not full.startswith(stamp):
+        raise Unavailable("The installed BETA resource stamp is ambiguous.")
+    candidate = {**entry, "beh": row["behRevision"], "res": full}
+    if previous:
+        deployment = datetime.fromisoformat(row["updatedAt"])
+        last = datetime.fromisoformat(previous["deployed"])
+        if deployment < last or (deployment == last and any(previous[k] != candidate[k] for k in ("beh", "res"))):
+            raise Unavailable("Waiting for a consistent BETA deployment timestamp.")
+    resolved = []
+    for role, number in refs:
+        if role in ("beh", "res") and candidate[role] != (previous or entry)[role]:
+            repo = f"/api/v1/repos/{config['owner']}/{config['repositories'][role]}"
+            pr = _json(client, "FORGEJO", f"{repo}/commits/{candidate[role]}/pull")
+            number = pr["number"]
+            if (
+                type(number) is not int or not 0 < number < 1_000_000_000 or pr.get("merged") is not True
+                or pr.get("merge_commit_sha") != candidate[role] or pr["base"]["ref"] != "main"
+            ):
+                raise Unavailable("The installed BETA commit is not a verified main merge.")
+        resolved.append((role, number))
+    return candidate, resolved
 
 
 def _validate_pins(config, prs, pins):
@@ -156,6 +197,9 @@ def observe(config, refs, previous, quick=False, beta=None):
     old = {(item["role"], item["number"]): item for item in previous.get("prs", [])}
     try:
         with httpx.Client(timeout=httpx.Timeout(6, connect=3), follow_redirects=False) as client:
+            if beta and beta.get("follow_main") is True:
+                data["beta_anchor"] = beta_anchor(config, beta)
+                beta, refs = installed_beta(client, config, refs, beta, previous)
             for role, number in refs:
                 item = _record_pr(client, config, role, number, old.get((role, number)), quick)
                 data["prs"].append(item)

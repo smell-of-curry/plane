@@ -3,13 +3,18 @@
 # See the LICENSE file for details.
 
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 
 from plane.teamqa.coverage import coverage_digest
 from plane.teamqa.lead_request import lead_copy
 from plane.teamqa.notices import (
+    _invite,
+    _remind,
+    _reminder_rows,
     coverage_copy,
     due_copy,
     failure_copy,
@@ -140,3 +145,86 @@ def test_generated_digests_drop_repeated_titles_and_hashes():
     assert "Where should testers spawn?" in lead
     assert "/browse/PB-12/#qa" in lead
     assert "Inventory" not in lead
+
+
+def _beta_row(signature, tester, action, platform="Any", status="retest"):
+    row = _row(action, platform, status=status)
+    row.signature = signature
+    row.pk = f"check-{signature}"
+    row.requested_tester_id = tester
+    return row
+
+
+def test_beta_retest_invites_only_affected_tester_once_across_refreshes():
+    build = _build(server="BETA", join="Hub → BETA", beta_impact={"retests": ["movement", "creative"]})
+    build.id = "build"
+    review = build.review
+    review.workspace_id, review.project_id, review.issue_id = "workspace", "project", "issue"
+    rows = [
+        _beta_row("unrelated", "alice", "Open the shop.", "Xbox"),
+        _beta_row("pending", "bob", "Repeat the race."),
+        _beta_row("open", "alice", "Collect an egg.", status="untested"),
+        _beta_row("movement", "alice", "Move once after joining.", "PC"),
+        _beta_row("creative", "alice", "Enter Creative.", "PlayStation"),
+    ]
+    testers = {"alice": _tester(), "bob": _tester()}
+    with (
+        patch("plane.teamqa.notices.Notice.objects.get_or_create", side_effect=[(None, True), (None, False)]) as once,
+        patch("plane.team.delivery.notify", return_value=True) as notify,
+        patch("plane.team.agents.post_group") as group,
+    ):
+        for _ in range(2):
+            assert _invite(review, build, rows, testers, {"qa"}, {}) == {"alice"}
+        group.assert_not_called()
+        notify.assert_called_once()
+        assert [c.kwargs["key"] for c in once.call_args_list] == ["qa:build:retest:alice"] * 2
+        assert notify.call_args.args[2] == "alice"
+        text = notify.call_args.args[4]
+        assert "Move once after joining." in text and "PC, PlayStation" in text and "Hub → BETA" in text
+        assert "Xbox" not in text and "shop" not in text and "egg" not in text
+
+
+def _tester():
+    return SimpleNamespace(user_timezone="UTC", display_name="Tester")
+
+
+def test_beta_restart_does_not_invite_or_remind_for_a_pending_retest():
+    build = _build(server="BETA", beta_impact={"retests": []})
+    build.records = Mock()
+    build.records.filter.return_value.values_list.return_value = []
+    review = build.review
+    review.issue.target_date = None
+    testers = {"alice": _tester(), "bob": _tester()}
+    rows = [_beta_row("pending", "alice", "Repeat the race."), _beta_row("fallback", None, "Open the shop.")]
+    now = datetime(2026, 12, 21, 15, tzinfo=timezone.utc)
+    starts = {uid: now - timedelta(hours=4) for uid in testers}
+    with (
+        patch("plane.teamqa.notices.timezone.now", return_value=now),
+        patch("plane.teamqa.notices._once") as invite,
+        patch("plane.teamqa.notices._follow_up") as follow_up,
+    ):
+        assert _invite(review, build, rows, testers, {"qa"}, {}) == set()
+        _remind(review, build, rows, testers, testers, {}, 120, starts)
+        invite.assert_not_called()
+        follow_up.assert_not_called()
+        rows.append(_beta_row("new", "bob", "Collect an egg.", status="untested"))
+        _remind(review, build, rows, testers, testers, {}, 120, starts)
+        follow_up.assert_called_once()
+        assert follow_up.call_args.args[2] == "bob"
+        assert "Collect an egg." in follow_up.call_args.args[3]
+        assert "shop" not in follow_up.call_args.args[3]
+
+
+def test_beta_reminders_keep_affected_and_human_work_and_leave_other_candidates_unchanged():
+    build = _build(server="BETA", beta_impact={"retests": ["movement"]})
+    rows = [
+        _beta_row("inherited", "alice", "Old retest."),
+        _beta_row("movement", "alice", "Move after joining."),
+        _beta_row("manual", "bob", "Follow a revised step."),
+        _beta_row("untested", "bob", "Try a new step.", status="untested"),
+    ]
+    build.records = Mock()
+    build.records.filter.return_value.values_list.return_value = [rows[2].pk]
+    assert _reminder_rows(build, rows) == rows[1:]
+    assert _reminder_rows(_build(), rows) == rows
+    assert _reminder_rows(_build(server="BETA"), rows) == rows

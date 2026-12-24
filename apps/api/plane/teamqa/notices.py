@@ -152,11 +152,11 @@ def request_copy(review, build, rows):
     )
 
 
-def retest_copy(review, build, devices, asked=None):
+def retest_copy(review, build, devices, asked=None, *, affected=None):
     extra = f" Untested checks also requested from you: {len(asked)}." if asked else ""
     return _copy(
         _label(review),
-        _action(asked or []),
+        _action(affected or asked or []),
         f"Ready for your {', '.join(sorted(devices))} retest.{extra}",
         _join_line(build),
         "Claim the retest in QA.",
@@ -245,10 +245,34 @@ def _report_failures(review, build, active, qa):
             _once(build, f"failure-{row.pk}", message, recipient)
 
 
-def _retests(rows, testers, profiles):
+def _beta_retests(build):
+    """An empty impact is a tracked deployment with nothing new to announce."""
+    impact = (getattr(build, "evidence", None) or {}).get("beta_impact")
+    return None if impact is None else set(impact.get("retests", []))
+
+
+def _reminder_rows(build, rows):
+    """Keep untested work and lead edits eligible without reviving unrelated inherited retests."""
+    available = [row for row in rows if row.status in OPEN]
+    affected = _beta_retests(build)
+    if affected is None:
+        return available
+    inherited = {row.pk for row in available if row.status == Check.Status.RETEST and row.signature not in affected}
+    if not inherited:
+        return available
+    # A lead can revise a check or explicitly reopen a result after this deployment.
+    inherited.difference_update(
+        build.records.filter(
+            test_case_id__in=inherited, actor__isnull=False, action__in=["add", "revise", "retest"]
+        ).values_list("test_case_id", flat=True)
+    )
+    return [row for row in available if row.pk not in inherited]
+
+
+def _retests(rows, testers, profiles, signatures=None):
     retests = {}
     for row in rows:
-        if row.status != Check.Status.RETEST:
+        if row.status != Check.Status.RETEST or (signatures is not None and row.signature not in signatures):
             continue
         recipient = row.requested_tester_id
         if recipient not in testers or not _available(profiles.get(recipient)):
@@ -264,7 +288,7 @@ def _retests(rows, testers, profiles):
             ]
             recipient = candidates[0] if len(candidates) == 1 else None
         if recipient:
-            retests.setdefault(recipient, set()).add(row.spec["platform"])
+            retests.setdefault(recipient, []).append(row)
     return retests
 
 
@@ -272,6 +296,14 @@ def _invite(review, build, rows, testers, qa, profiles):
     available = [row for row in rows if row.status in OPEN]
     if not available or not testers:
         return set()
+    affected = _beta_retests(build)
+    retests = _retests(available, testers, profiles, affected)
+    if affected is not None:
+        # The inherited checklist remains visible. Only invite people with affected work.
+        for recipient, checks in retests.items():
+            devices = {row.spec["platform"] for row in checks}
+            _once(build, "retest", retest_copy(review, build, devices, affected=checks), recipient)
+        return set(retests)
     # Compare with the last build testers were told about. A build nobody heard of must not hide new scope.
     old = (
         review.builds.exclude(pk=build.pk)
@@ -285,7 +317,6 @@ def _invite(review, build, rows, testers, qa, profiles):
     new_scope = (
         not old or any(c.spec["platform"] not in platforms for c in added) or len(added) * 3 >= max(len(prior), 1)
     )
-    retests = _retests(available, testers, profiles)
     requests = {}
     for row in available:
         if row.status == Check.Status.UNTESTED and row.requested_tester_id in testers:
@@ -310,7 +341,8 @@ def _invite(review, build, rows, testers, qa, profiles):
                 asked = requests.get(recipient)
                 _once(build, "initial", request_copy(review, build, asked) if asked else text, recipient)
         invited |= audience
-    for recipient, devices in retests.items():
+    for recipient, checks in retests.items():
+        devices = {row.spec["platform"] for row in checks}
         _once(build, "retest", retest_copy(review, build, devices, requests.get(recipient)), recipient)
     return invited
 
@@ -348,7 +380,7 @@ def _follow_up(build, purpose, uid, text, local):
 def _remind(review, build, rows, active, testers, profiles, delay, starts):
     current = timezone.now()
     assigned = {row.tester_id for row in rows if row.status == Check.Status.CLAIMED}
-    open_checks = [row for row in rows if row.status in OPEN]
+    open_checks = _reminder_rows(build, rows)
     milestone = review.issue.target_date
     ready = {uid for uid in testers if _available(profiles.get(uid))}
     for uid, person in testers.items():
@@ -443,7 +475,11 @@ def still_needed(alert):
     available = list(remaining.filter(status__in=OPEN))
     profiles = {p.user_id: p for p in Profile.objects.filter(workspace_id=review.workspace_id, user_id__in=active)}
     if purpose == "retest":
-        return uid in _retests(available, testers, profiles)
+        return uid in _retests(available, testers, profiles, _beta_retests(build))
+    if purpose == "initial" and _beta_retests(build) is not None:
+        return False
+    if purpose == "unclaimed":
+        available = _reminder_rows(build, available)
     todo = _for_tester(available, uid, {item for item in testers if _available(profiles.get(item))})
     if purpose == "unclaimed":
         return not claimed and _qualified(profile, todo)
