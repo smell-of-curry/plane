@@ -75,6 +75,7 @@ export const PageRoot = observer(function PageRoot(props: TPageRootProps) {
   } = page;
   // page fallback
   const { isFetchingFallbackBinary } = usePageFallback({
+    editorReady,
     editorRef,
     fetchPageDescription: handlers.fetchDescriptionBinary,
     page,

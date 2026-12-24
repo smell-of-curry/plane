@@ -5,14 +5,10 @@
  */
 
 // components
-import type { TPowerKCommandConfig, TPowerKContextType, TPowerKPageType } from "@/components/power-k/core/types";
+import type { TPowerKContextType, TPowerKPageType } from "@/components/power-k/core/types";
 // local imports
-import { usePowerKCycleContextBasedActions } from "./cycle/commands";
 import { PowerKModuleContextBasedPages } from "./module";
-import { usePowerKModuleContextBasedActions } from "./module/commands";
-import { usePowerKPageContextBasedActions } from "./page/commands";
 import { PowerKWorkItemContextBasedPages } from "./work-item";
-import { usePowerKWorkItemContextBasedCommands } from "./work-item/commands";
 
 export type ContextBasedActionsProps = {
   activePage: TPowerKPageType | null;
@@ -34,12 +30,3 @@ export function PowerKContextBasedPagesList(props: ContextBasedActionsProps) {
     </>
   );
 }
-
-export const usePowerKContextBasedActions = (): TPowerKCommandConfig[] => {
-  const workItemCommands = usePowerKWorkItemContextBasedCommands();
-  const cycleCommands = usePowerKCycleContextBasedActions();
-  const moduleCommands = usePowerKModuleContextBasedActions();
-  const pageCommands = usePowerKPageContextBasedActions();
-
-  return [...workItemCommands, ...cycleCommands, ...moduleCommands, ...pageCommands];
-};

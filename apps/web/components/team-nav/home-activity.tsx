@@ -27,7 +27,7 @@ export function TeamHomeActivity({ workspaceSlug }: Props) {
     teamFeedKey(workspaceSlug),
     () => teamNavService.getFeed(workspaceSlug),
     {
-      revalidateOnFocus: true,
+      revalidateOnFocus: false, // TeamLive coalesces focus and stream recovery.
       revalidateOnReconnect: true,
     }
   );
@@ -43,10 +43,8 @@ export function TeamHomeActivity({ workspaceSlug }: Props) {
       void mutate();
     };
     window.addEventListener(TEAM_REFRESH_EVENT, refresh);
-    window.addEventListener("focus", refresh);
     return () => {
       window.removeEventListener(TEAM_REFRESH_EVENT, refresh);
-      window.removeEventListener("focus", refresh);
     };
   }, [mutate]);
 

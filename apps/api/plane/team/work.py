@@ -106,8 +106,10 @@ def _cards(opened, workspace_id, requested):
         .only(
             "name",
             "sequence_id",
+            "project_id",
             "project__name",
             "project__identifier",
+            "state_id",
             "state__name",
             "state__group",
             "start_date",
@@ -125,7 +127,9 @@ def _agents(workspace_id, scopes):
             profile__workspace_id=workspace_id,
             profile__user_id__in=scopes.keys(),
             profile__user__is_bot=True,
-        ).prefetch_related("projects")
+        )
+        .select_related("profile")
+        .prefetch_related("projects")
     }
 
 
@@ -142,28 +146,7 @@ def _qa_agents(agents, scopes):
     }
 
 
-def _live_qa_jobs(workspace_id, user_ids, opened, current):
-    jobs = {}
-    for user, issue, status, due, updated in (
-        Job.objects.filter(
-            agent__profile__workspace_id=workspace_id,
-            agent__profile__user_id__in=user_ids,
-            kind="qa",
-            message_id=None,
-            project_id=F("issue__project_id"),
-            project__workspace_id=workspace_id,
-            issue__workspace_id=workspace_id,
-            issue_id__in=opened.values("pk"),
-            status__in=LIVE_JOBS,
-        )
-        .order_by("updated_at")
-        .values_list("agent__profile__user_id", "issue_id", "status", "due", "updated_at")
-    ):
-        jobs[user, issue] = (_job_status(status, due, current), updated)
-    return jobs
-
-
-def _qa_rows(workspace_id, scopes, opened, current):
+def _qa_rows(workspace_id, scopes, opened, jobs):
     agents = _qa_agents(_agents(workspace_id, scopes), scopes)
     if not agents:
         return {}
@@ -199,53 +182,56 @@ def _qa_rows(workspace_id, scopes, opened, current):
             open_checks[build_id].add(status)
             if status == Check.Status.BLOCKED:
                 blocked.add(build_id)
-    jobs = _live_qa_jobs(workspace_id, agents.keys(), opened, current)
+    by_project = defaultdict(list)
+    for review in reviews:
+        by_project[review.project_id].append(review)
     rows = defaultdict(list)
     for user_id, agent in agents.items():
         allowed = scopes.get(user_id, ())
         configured = {project.id for project in agent.projects.all()}
-        for review in reviews:
-            if review.project_id not in allowed or review.project_id not in configured:
+        for project_id in configured:
+            if project_id not in allowed:
                 continue
-            build = builds.get(review.pk)
-            job = jobs.get((user_id, review.issue_id))
-            if build and build.approved_at:
-                continue
-            wait = None
-            if review.paused or agent.paused:
-                status = "paused"
-            elif job:
-                status = job[0]
-            elif build is None:
-                status, wait = "waiting", "qa_build"
-            elif not build.prepared_at:
-                status = "queued"
-            elif build.questions:
-                status, wait = "waiting", "qa_answer"
-            elif build.id in blocked:
-                status, wait = "held", "qa_blocked"
-            elif open_checks.get(build.id):
-                status = "waiting"
-                # A failed check needs a corrected build. No tester can move it forward.
-                wait = "qa_fix" if open_checks[build.id] == {Check.Status.FAILED} else "qa_checks"
-            else:
-                status = "delivered"
-            stamp = (
-                (job[1] if job else None)
-                or (build.updated_at if build else None)
-                or review.checked_at
-                or review.created_at
-            )
-            rows[user_id].append(
-                {
-                    "issue_id": review.issue_id,
-                    "project_id": review.project_id,
-                    "identifier": f"{review.project.identifier}-{review.issue.sequence_id}",
-                    "updated_at": stamp,
-                    "status": status,
-                    "wait": wait,
-                }
-            )
+            for review in by_project.get(project_id, ()):
+                build = builds.get(review.pk)
+                job = jobs.get((user_id, review.issue_id))
+                if build and build.approved_at:
+                    continue
+                wait = None
+                if review.paused or agent.paused:
+                    status = "paused"
+                elif job:
+                    status = job[0]
+                elif build is None:
+                    status, wait = "waiting", "qa_build"
+                elif not build.prepared_at:
+                    status = "queued"
+                elif build.questions:
+                    status, wait = "waiting", "qa_answer"
+                elif build.id in blocked:
+                    status, wait = "held", "qa_blocked"
+                elif open_checks.get(build.id):
+                    status = "waiting"
+                    # A failed check needs a corrected build. No tester can move it forward.
+                    wait = "qa_fix" if open_checks[build.id] == {Check.Status.FAILED} else "qa_checks"
+                else:
+                    status = "delivered"
+                stamp = (
+                    (job[1] if job else None)
+                    or (build.updated_at if build else None)
+                    or review.checked_at
+                    or review.created_at
+                )
+                rows[user_id].append(
+                    {
+                        "issue_id": review.issue_id,
+                        "project_id": review.project_id,
+                        "identifier": f"{review.project.identifier}-{review.issue.sequence_id}",
+                        "updated_at": stamp,
+                        "status": status,
+                        "wait": wait,
+                    }
+                )
         rows[user_id].sort(key=lambda row: (PRIORITY[row["status"]], row["identifier"]))
         rows[user_id] = rows[user_id][:12]
     return rows
@@ -343,7 +329,7 @@ def _short(rows):
     return [{"identifier": row["identifier"], "updated_at": row["updated_at"], "status": row["status"]} for row in rows]
 
 
-def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset()):
+def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset(), opened=None):
     """Map user IDs to visible items. Scopes come from the directory or the DM membership intersection.
 
     An open question alone makes an item an agent's work. Staff also need an assignment.
@@ -351,7 +337,8 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset()):
     if not scopes:
         return {}
     project_ids = set().union(*scopes.values())
-    opened = _opened(workspace_id, project_ids)
+    if opened is None:
+        opened = _opened(workspace_id, project_ids)
     tasks = defaultdict(dict)
     summaries = {}
 
@@ -387,7 +374,8 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset()):
             summaries[user, issue] = summary
         _add(tasks, scopes, user, project, issue, status if status in PRIORITY else "assigned")
     current = now()
-    for user, project, issue, status, due in (
+    qa_jobs = {}
+    for user, project, issue, kind, status, due, updated in (
         Job.objects.filter(
             agent__profile__workspace_id=workspace_id,
             agent__profile__user_id__in=scopes.keys(),
@@ -400,10 +388,13 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset()):
             status__in=LIVE_JOBS,
         )
         .order_by("updated_at")
-        .values_list("agent__profile__user_id", "project_id", "issue_id", "status", "due")
+        .values_list("agent__profile__user_id", "project_id", "issue_id", "kind", "status", "due", "updated_at")
     ):
-        _add(tasks, scopes, user, project, issue, _job_status(status, due, current))
-    qa = _qa_rows(workspace_id, scopes, opened, current)
+        mapped = _job_status(status, due, current)
+        _add(tasks, scopes, user, project, issue, mapped)
+        if kind == "qa":
+            qa_jobs[user, issue] = (mapped, updated)
+    qa = _qa_rows(workspace_id, scopes, opened, qa_jobs)
     requests = _open_requests(workspace_id, scopes, opened)
     # Project-facing handoff notes are explicit, unlike private request messages.
     pending = {(req["author"], req["issue_id"]): req["created_at"] for req in requests}
@@ -442,6 +433,8 @@ def shared_work(workspace_id, scopes, *, activity=None, staff=frozenset()):
         ordered = sorted((PRIORITY[status], rank[key], key) for key, status in assigned.items() if key in rank)
         chosen[user] = [key for _, _, key in ordered[:TASK_LIMIT]]
     items = _cards(opened, workspace_id, {key for keys in chosen.values() for key in keys})
+    if activity is not None:
+        activity["cards"] = items
     return {
         user: [{**items[key], "status": tasks[user][key]} for key in keys if key in items]
         for user, keys in chosen.items()
@@ -824,16 +817,19 @@ def add_directory_work(workspace_id, directory, viewer_id=None):
         "summaries": {},
         "admin": _admin_viewer(workspace_id, viewer_id),
     }
-    work = shared_work(workspace_id, scopes, activity=activity, staff=scopes.keys() - agents)
+    opened = _opened(workspace_id, set().union(*scopes.values()) if scopes else set())
+    work = shared_work(workspace_id, scopes, activity=activity, staff=scopes.keys() - agents, opened=opened)
     runs = shared_runs(workspace_id, {user: scopes[user] for user in agents})
-    opened = _opened(workspace_id, set().union(*scopes.values()))
     checks = _assigned_checks(workspace_id, scopes, opened)
     blockers = _blockers(workspace_id, scopes, opened, {UUID(task["id"]) for tasks in work.values() for task in tasks})
     waits = _waits(scopes, work, activity, checks, blockers)
     needed = {row[key] for rows in waits.values() for row in rows for key in ("issue_id", "target_id")}
     needed.update(issue for rows in checks.values() for issue in rows)
     needed.discard(None)
-    cards = _cards(opened, workspace_id, needed) if needed else {}
+    cards = dict(activity.get("cards") or {})
+    missing = needed - cards.keys()
+    if missing:
+        cards.update(_cards(opened, workspace_id, missing))
     waiting, assigned = _with_cards(waits, checks, cards)
     latest = _last_activity(workspace_id, scopes)
     automation = enabled()

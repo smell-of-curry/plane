@@ -5,6 +5,8 @@
 import pytest
 from rest_framework import status
 import uuid
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from plane.db.models import (
@@ -14,6 +16,7 @@ from plane.db.models import (
     State,
     WorkspaceMember,
     User,
+    IssueSequence,
 )
 
 
@@ -322,6 +325,66 @@ class TestProjectAPIGet(TestProjectBase):
         assert len(data) == 1
         assert data[0]["name"] == "Detailed Project"
         assert data[0]["description"] == "A detailed test project"
+
+    @pytest.mark.django_db
+    def test_list_detail_next_work_item_sequence_empty_and_deleted(self, session_client, workspace, create_user):
+        """Empty and soft-deleted sequences keep the historical next value of 1."""
+        empty = Project.objects.create(name="Empty Seq", identifier="ES", workspace=workspace)
+        deleted_only = Project.objects.create(name="Deleted Seq", identifier="DS", workspace=workspace)
+        live = Project.objects.create(name="Live Seq", identifier="LS", workspace=workspace)
+        for project in (empty, deleted_only, live):
+            ProjectMember.objects.create(project=project, member=create_user, role=20, is_active=True)
+
+        gone = IssueSequence.objects.create(project=deleted_only, sequence=7)
+        gone.delete()
+        IssueSequence.objects.create(project=live, sequence=2)
+        stale = IssueSequence.objects.create(project=live, sequence=9)
+        stale.delete()
+
+        url = self.get_project_url(workspace.slug, details=True)
+        response = session_client.get(url)
+        assert response.status_code == status.HTTP_200_OK
+        by_id = {row["id"]: row["next_work_item_sequence"] for row in response.json()}
+        assert by_id[str(empty.id)] == 1
+        assert by_id[str(deleted_only.id)] == 1
+        assert by_id[str(live.id)] == 3
+
+        retrieve = session_client.get(self.get_project_url(workspace.slug, pk=live.id))
+        assert retrieve.status_code == status.HTTP_200_OK
+        assert retrieve.json()["next_work_item_sequence"] == 3
+
+    @pytest.mark.django_db
+    def test_list_detail_next_work_item_sequence_query_count_stable(self, session_client, workspace, create_user):
+        """list_detail must not run one IssueSequence aggregate per project."""
+
+        def _make_project(name, identifier, sequence):
+            project = Project.objects.create(name=name, identifier=identifier, workspace=workspace)
+            ProjectMember.objects.create(project=project, member=create_user, role=20, is_active=True)
+            IssueSequence.objects.create(project=project, sequence=sequence)
+            return project
+
+        _make_project("Seq One", "S1", 1)
+        url = self.get_project_url(workspace.slug, details=True)
+        with CaptureQueriesContext(connection) as first:
+            one = session_client.get(url)
+        assert one.status_code == status.HTTP_200_OK
+        assert len(one.json()) == 1
+
+        _make_project("Seq Two", "S2", 4)
+        _make_project("Seq Three", "S3", 8)
+        with CaptureQueriesContext(connection) as grown:
+            many = session_client.get(url)
+        assert many.status_code == status.HTTP_200_OK
+        data = many.json()
+        assert len(data) == 3
+        by_ident = {row["identifier"]: row["next_work_item_sequence"] for row in data}
+        assert by_ident == {"S1": 2, "S2": 5, "S3": 9}
+
+        def _sequence_query_count(ctx):
+            return sum(1 for query in ctx.captured_queries if "issue_sequences" in query["sql"].lower())
+
+        assert _sequence_query_count(grown) == _sequence_query_count(first)
+        assert _sequence_query_count(first) <= 1
 
     @pytest.mark.django_db
     def test_retrieve_project_success(self, session_client, workspace, create_user):

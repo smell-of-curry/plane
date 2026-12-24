@@ -4,8 +4,9 @@
  * See the LICENSE file for details.
  */
 
-import { useEffect } from "react";
+import { useContext, useEffect } from "react";
 import useSWR, { mutate } from "swr";
+import { LiveWorkspace } from "../team-nav/use-team-index";
 import { teamClient } from "./client";
 import { TEAM_REFRESH_EVENT, shouldRetryTeamError, teamIndexKey, teamMessagesKey, teamProfileKey } from "./helpers";
 
@@ -16,10 +17,11 @@ const TEAM_SWR = {
 };
 
 export const useTeamIndex = (workspaceSlug: string) => {
+  const live = useContext(LiveWorkspace);
   const swr = useSWR(
     workspaceSlug ? teamIndexKey(workspaceSlug) : null,
     () => teamClient.index(workspaceSlug),
-    TEAM_SWR
+    { ...TEAM_SWR, revalidateOnFocus: live !== workspaceSlug }
   );
 
   return swr;
