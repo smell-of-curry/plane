@@ -19,7 +19,9 @@ from plane.db.models import Issue, ModuleIssue, Project
 from plane.db.models.project import ROLE
 from plane.settings.redis import redis_instance
 
-from .access import STAGE_TITLES, TeamView, active, audience, channel, item, project_ids, projects, refresh, uid, visible_rooms
+from .access import (
+    STAGE_TITLES, TeamView, active, audience, channel, item, project_ids, projects, refresh, uid, visible_rooms,
+)
 from .models import Agent, Alert, Audit, Job, Message, Participant, Profile, Request, Room
 
 
@@ -131,6 +133,10 @@ def serialize_rooms(ws, user, rooms, profile=None):
     latest = Message.objects.filter(room=OuterRef("pk"), deleted=False).order_by("-id")
     rooms = list(
         rooms.select_related("project", "issue__project", "issue__state")
+        .only(
+            "id", "project__name", "issue__name", "issue__sequence_id", "issue__project__identifier",
+            "issue__state__name", "name", "purpose", "creator_id", "kind", "updated_at",
+        )
         .annotate(last_text=Subquery(latest.values("text")[:1]), last_message_id=Subquery(latest.values("id")[:1]))
         .order_by("-updated_at")
     )
@@ -256,14 +262,32 @@ class IndexView(TeamView):
         from .work import add_directory_work
 
         ws, user = self.workspace.id, request.user.id
+        view = request.query_params.get("view")
+        admin = self.membership.role == ROLE.ADMIN.value and not request.user.is_bot
+        directory = people(ws, user, work_only=view == "work")
+        if view != "core":
+            add_directory_work(ws, directory, user)
+        if view == "work":
+            # Only return the work extension. The client checks user, role and
+            # shared projects before joining it to the concurrently loaded index.
+            fields = (
+                "id", "projects", "automated", "permissions", "paused", "work", "waiting", "checks",
+                "last_activity", "idle", "runs", "qa", "questions",
+            )
+            return Response({
+                "me": user,
+                "admin": admin,
+                "people": [{key: person[key] for key in fields if key in person} for person in directory],
+            })
         profile = Profile.objects.filter(workspace_id=ws, user_id=user).first() or Profile()
         allowed = project_ids(ws, user)
         rooms = visible_rooms(ws, user)
         queries = Request.objects.filter(
             message__room__in=rooms, message__deleted=False, resolved_at=None, recipient_id=user
-        ).select_related("message", "issue")
-        directory = people(ws, user)
-        add_directory_work(ws, directory, user)
+        ).select_related("message", "issue").only(
+            "id", "kind", "message__room_id", "message__author_id", "message__text",
+            "recipient_id", "created_at", "issue__project_id", "issue__deleted_at",
+        )
         visible = serialize_rooms(ws, user, rooms, profile)
         positions = {room["id"]: room.pop("read_position") for room in visible}
         notices = (
@@ -287,7 +311,7 @@ class IndexView(TeamView):
         return Response(
             {
                 "me": user,
-                "admin": self.membership.role == ROLE.ADMIN.value and not request.user.is_bot,
+                "admin": admin,
                 "projects": list(Project.objects.filter(pk__in=allowed).values("id", "name", "identifier")),
                 "people": directory,
                 "rooms": visible,
@@ -318,6 +342,21 @@ class StreamView(TeamView):
         return Response({"channel": channel(self.workspace.id, request.user.id)})
 
 
+class TypingView(TeamView):
+    def get(self, request, slug, room_id):
+        ws, user = self.workspace.id, request.user.id
+        room = scope(ws, user, room_id)
+        allowed = projects(ws).filter(project_id=room.project_id) if room.project_id else active(ws)
+        typing = (
+            Participant.objects.filter(
+                room_id=room.id, typing_until__gt=now(), user_id__in=allowed.values("member_id")
+            )
+            .exclude(user_id=user)
+            .values_list("user_id", flat=True)
+        )
+        return Response({"typing": list(typing)})
+
+
 class RoomView(TeamView):
     @transaction.atomic
     def post(self, request, slug, room_id=None):
@@ -325,8 +364,10 @@ class RoomView(TeamView):
         if not room_id:
             return Response(one(create_room(ws, user, data), user))
         room = scope(ws, user, room_id, True)
-        previous = audience(room)
-        p, _ = Participant.objects.get_or_create(room=room, user_id=user)
+        previous = audience(room) if {"name", "members", "pinned"} & data.keys() else set()
+        # Mark-all advances the participant without taking the room lock.
+        # Serialize the snapshot here so a concurrent typing update cannot undo a read.
+        p, _ = Participant.objects.select_for_update().get_or_create(room=room, user_id=user)
         changed = False
         if "members" in data or "name" in data:
             admin = self.membership.role == ROLE.ADMIN.value and not request.user.is_bot
@@ -396,7 +437,14 @@ class RoomView(TeamView):
             changed = True
         if changed:
             p.save()
-            refresh(ws, previous | audience(room) if {"name", "members", "typing"} & data.keys() else [user])
+            if data.keys() == {"typing"}:
+                refresh(ws, audience(room) - {user}, signal="team:typing")
+            elif data.keys() == {"read"}:
+                refresh(ws, [user], signal="team:read")
+            else:
+                refresh(ws, previous | audience(room) if {"name", "members", "typing"} & data.keys() else [user])
+        if request.query_params.get("ack") == "1" and data.keys() == {"typing"}:
+            return Response({"ok": True})
         return Response(one(room, user))
 
 

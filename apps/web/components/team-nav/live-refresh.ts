@@ -4,12 +4,13 @@
  * See the LICENSE file for details.
  */
 
-export const TEAM_LIVE_REFRESH_MS = 100;
+export const TEAM_LIVE_REFRESH_MS = 48;
 
 type TimerId = number;
+type RefreshKind = "read" | "chat" | "full";
 
 export type TeamLiveRefresh = {
-  request: () => void;
+  request: (kind?: RefreshKind) => void;
   recover: () => void;
   dispose: () => void;
 };
@@ -18,6 +19,8 @@ export type TeamLiveRefresh = {
 export function createTeamLiveRefresh(opts: {
   hidden: () => boolean;
   refresh: () => void;
+  read?: () => void;
+  chat?: () => void;
   background?: () => void;
   canNotify?: () => boolean;
   setTimer: (fn: () => void, ms: number) => TimerId;
@@ -27,6 +30,8 @@ export function createTeamLiveRefresh(opts: {
   const delayMs = opts.delayMs ?? TEAM_LIVE_REFRESH_MS;
   let timer: TimerId | undefined;
   let stopped = false;
+  let full = false;
+  let chat = false;
 
   const clear = () => {
     if (timer === undefined) return;
@@ -37,11 +42,16 @@ export function createTeamLiveRefresh(opts: {
   const flush = () => {
     timer = undefined;
     if (stopped) return;
-    if (!opts.hidden()) opts.refresh();
+    const action = full ? opts.refresh : chat ? (opts.chat ?? opts.refresh) : (opts.read ?? opts.refresh);
+    chat = false;
+    full = false;
+    if (!opts.hidden()) action();
     else if (opts.canNotify?.()) opts.background?.();
   };
 
-  const schedule = () => {
+  const schedule = (kind: RefreshKind = "full") => {
+    if (kind === "full") full = true;
+    if (kind === "chat") chat = true;
     if (stopped) return;
     if (opts.hidden() && !opts.canNotify?.()) {
       clear();

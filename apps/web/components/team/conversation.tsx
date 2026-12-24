@@ -44,6 +44,7 @@ import { ConfirmDialog } from "@plane/blocks/dialog";
 import { setToast } from "@plane/blocks/toast";
 import { cn, convertBytesToSize, getFileURL } from "@plane/utils";
 import { teamClient } from "./client";
+import { useRoomTyping } from "./use-room-typing";
 import { TeamShareDialog } from "./dialogs";
 import {
   attachmentFiles,
@@ -76,7 +77,7 @@ import {
   threadReplies,
   topLevelMessages,
 } from "./helpers";
-import { refreshTeamIndex, refreshTeamRoom, useTeamMessages, useTeamRefresh } from "./hooks";
+import { refreshAfterWrite, refreshTeamIndex, useTeamMessages, useTeamRefresh } from "./hooks";
 import type { TeamDiscussionLink, TeamIndex, TeamMessage, TeamRoom } from "./types";
 
 const selectedExcerpt = () => window.getSelection()?.toString().trim() ?? "";
@@ -162,6 +163,7 @@ export function TeamConversation(props: ConversationProps) {
   useTeamRefresh(workspaceSlug, roomId);
 
   const room = data?.room?.id === roomId ? data.room : undefined;
+  const typingIds = useRoomTyping(workspaceSlug, roomId, room?.typing, data);
   const currentRoom = index.rooms.find((candidate) => candidate.id === roomId) ?? room;
   const messages = useMemo(() => {
     const current = redactRemoved(mergeMessages(older, data?.messages ?? []), data?.removed);
@@ -206,7 +208,7 @@ export function TeamConversation(props: ConversationProps) {
       try {
         const next = await teamClient.updateRoom(workspaceSlug, room.id, { read: lastId });
         onRoomChange?.(next);
-        void refreshTeamIndex(workspaceSlug);
+        refreshAfterWrite(workspaceSlug, room.id, "read");
       } catch {
         // Read receipts are best-effort while the conversation is visible.
       }
@@ -324,9 +326,19 @@ export function TeamConversation(props: ConversationProps) {
   };
 
   const afterWrite = async () => {
-    await mutate();
-    void refreshTeamRoom(workspaceSlug, roomId);
-    void refreshTeamIndex(workspaceSlug);
+    refreshAfterWrite(workspaceSlug, roomId, "chat");
+  };
+
+  const afterSend = (sent: TeamMessage) => {
+    // Show the server-confirmed message immediately. Never append to a
+    // search or history window or overwrite a newer edit or deletion.
+    if (!around && !appliedSearch && sent.room_id === roomId) {
+      void mutate((page) => {
+        if (!page || page.room.id !== roomId || page.messages.some((row) => row.id === sent.id)) return page;
+        return { ...page, messages: mergeMessages(page.messages, [sent]) };
+      }, { revalidate: false });
+    }
+    refreshAfterWrite(workspaceSlug, roomId, "chat");
   };
 
   const navigation = onBack && <RoomNavigation slug={workspaceSlug} />;
@@ -373,7 +385,7 @@ export function TeamConversation(props: ConversationProps) {
     }
   };
   const context = roomContextLabel(room, index.projects);
-  const typing = presenceLabel(index.people, room.typing, index.me, "typing");
+  const typing = presenceLabel(index.people, typingIds, index.me, "typing");
   const working = presenceLabel(index.people, room.working, index.me, "working");
   const docked = peer && actionsHost;
   const actions = (
@@ -678,9 +690,9 @@ export function TeamConversation(props: ConversationProps) {
                 room={room}
                 parentId={threadParent.id}
                 assetReply={threadParent.request?.kind === "asset" && threadParent.request.recipient_id === index.me}
-                onSent={() => {
+                onSent={(sent) => {
                   threadAtBottom.current = true;
-                  return afterWrite();
+                  return afterSend(sent);
                 }}
               />
             )}
@@ -700,9 +712,9 @@ export function TeamConversation(props: ConversationProps) {
           workspaceSlug={workspaceSlug}
           index={index}
           room={room}
-          onSent={() => {
+          onSent={(sent) => {
             stickToBottomRef.current = true;
-            return afterWrite();
+            return afterSend(sent);
           }}
         />
       )}
@@ -1270,7 +1282,7 @@ type ComposerProps = {
   room: TeamRoom;
   parentId?: number;
   assetReply?: boolean;
-  onSent: () => Promise<void> | void;
+  onSent: (sent: TeamMessage) => Promise<void> | void;
 };
 
 function Composer(props: ComposerProps) {
@@ -1328,10 +1340,11 @@ function Composer(props: ComposerProps) {
   }, []);
 
   const pingTyping = () => {
-    if (typingTimer.current) window.clearTimeout(typingTimer.current);
+    if (typingTimer.current) return;
+    void teamClient.pingTyping(workspaceSlug, room.id).catch(() => undefined);
     typingTimer.current = window.setTimeout(() => {
-      void teamClient.updateRoom(workspaceSlug, room.id, { typing: true }).catch(() => undefined);
-    }, 400);
+      typingTimer.current = null;
+    }, 3500);
   };
 
   const send = async () => {
@@ -1342,9 +1355,10 @@ function Composer(props: ComposerProps) {
       return;
     }
     if (typingTimer.current) window.clearTimeout(typingTimer.current);
+    typingTimer.current = null;
     setSending(true);
     try {
-      await teamClient.sendMessage(workspaceSlug, room.id, {
+      const sent = await teamClient.sendMessage(workspaceSlug, room.id, {
         text: body,
         client_id: uuidv4(),
         parent_id: parentId,
@@ -1358,7 +1372,7 @@ function Composer(props: ComposerProps) {
       setFiles([]);
       setRequest("");
       setRecipientId("");
-      await onSent();
+      await onSent(sent);
     } catch (error) {
       setToast({ type: "error", title: "Could not send", message: errorDetail(error) });
     } finally {

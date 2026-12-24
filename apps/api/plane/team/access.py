@@ -127,14 +127,17 @@ def channel(workspace_id, user_id):
     return f"team:{workspace_id}:{user_id}"
 
 
-def refresh(workspace_id, user_ids):
+def refresh(workspace_id, user_ids, *, signal="team:refresh"):
+    # Signals are invalidations only. Never publish room IDs or message data.
+    if signal not in ("team:read", "team:typing", "team:chat"):
+        signal = "team:refresh"
     recipients = set(user_ids)
 
     def publish():
         try:
             pipe = redis_instance().pipeline(transaction=False)
             for recipient in recipients:
-                pipe.publish(channel(workspace_id, recipient), "team:refresh")
+                pipe.publish(channel(workspace_id, recipient), signal)
             pipe.execute()
         except Exception:
             log.warning("Team refresh unavailable, data remains available on reconnect.")

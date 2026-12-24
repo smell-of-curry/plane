@@ -84,7 +84,9 @@ TRANSIENT = (SMTPException, OSError, TimeoutError, ConnectionError, requests.Req
 PENDING = ("queued", "sending")
 
 
-def notify(workspace_id, project_id, recipient_id, kind, text, issue_id, key, message=None):
+def notify(
+    workspace_id, project_id, recipient_id, kind, text, issue_id, key, message=None, *, refresh_recipient=True
+):
     workspace_id = _uuid(workspace_id)
     recipient_id = _uuid(recipient_id)
     project_id = _uuid(project_id)
@@ -111,7 +113,8 @@ def notify(workspace_id, project_id, recipient_id, kind, text, issue_id, key, me
             )
     except IntegrityError:
         return Alert.objects.filter(workspace_id=workspace_id, recipient_id=recipient_id, key=key).first()
-    refresh(workspace_id, [recipient_id])
+    if refresh_recipient:
+        refresh(workspace_id, [recipient_id])
     if _gated(recipient_id):
         alert_id = alert.id
         from .tasks import send_alert

@@ -79,7 +79,7 @@ export type TTeamRequest = {
   text: string;
   created_at: string;
   kind: string;
-  issue_id: string;
+  issue_id: string | null;
 };
 
 export type TTeamPreferences = {

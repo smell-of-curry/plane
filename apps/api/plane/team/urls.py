@@ -24,6 +24,7 @@ urlpatterns = [
     path("device/", feed.DeviceView.as_view()),
     path("rooms/", rooms.RoomView.as_view()),
     path("rooms/<uuid:room_id>/", rooms.RoomView.as_view()),
+    path("rooms/<uuid:room_id>/typing/", rooms.TypingView.as_view()),
     path("rooms/<uuid:room_id>/messages/", messages.MessagesView.as_view()),
     path("messages/<int:message_id>/", messages.MessageView.as_view()),
     path("files/<uuid:file_id>/", messages.FileView.as_view()),

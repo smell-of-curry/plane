@@ -9,7 +9,7 @@ import { IssuePeekOverview } from "@/components/issues/peek-overview";
 import { useIssueDetail } from "@/hooks/store/use-issue-detail";
 
 export const HomePeekOverviewsRoot = observer(function HomePeekOverviewsRoot() {
-  const { peekIssue } = useIssueDetail();
+  const { isPeekOpen } = useIssueDetail();
 
-  return peekIssue ? <IssuePeekOverview /> : null;
+  return isPeekOpen ? <IssuePeekOverview /> : null;
 });

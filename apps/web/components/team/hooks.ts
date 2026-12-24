@@ -4,9 +4,9 @@
  * See the LICENSE file for details.
  */
 
-import { useContext, useEffect } from "react";
+import { useEffect } from "react";
 import useSWR, { mutate } from "swr";
-import { LiveWorkspace } from "../team-nav/use-team-index";
+import { workKey } from "../team-nav/directory";
 import { teamClient } from "./client";
 import { TEAM_REFRESH_EVENT, shouldRetryTeamError, teamIndexKey, teamMessagesKey, teamProfileKey } from "./helpers";
 
@@ -16,16 +16,7 @@ const TEAM_SWR = {
   shouldRetryOnError: shouldRetryTeamError,
 };
 
-export const useTeamIndex = (workspaceSlug: string) => {
-  const live = useContext(LiveWorkspace);
-  const swr = useSWR(
-    workspaceSlug ? teamIndexKey(workspaceSlug) : null,
-    () => teamClient.index(workspaceSlug),
-    { ...TEAM_SWR, revalidateOnFocus: live !== workspaceSlug }
-  );
-
-  return swr;
-};
+export { useTeamIndex } from "../team-nav/use-team-index";
 
 export const useTeamProfile = (workspaceSlug: string, userId: string | null) =>
   useSWR(
@@ -45,7 +36,12 @@ export const useTeamMessages = (
     { ...TEAM_SWR, keepPreviousData: false }
   );
 
-export const refreshTeamIndex = (workspaceSlug: string) => mutate(teamIndexKey(workspaceSlug));
+export const refreshTeamIndex = async (workspaceSlug: string) => {
+  await Promise.all([
+    mutate(teamIndexKey(workspaceSlug)),
+    mutate((key) => Array.isArray(key) && key[0] === workKey(workspaceSlug)),
+  ]);
+};
 
 export const refreshTeamRoom = (workspaceSlug: string, roomId: string) =>
   mutate((key) => typeof key === "string" && key.startsWith(`/api/workspaces/${workspaceSlug}/team/rooms/${roomId}/`));
@@ -60,7 +56,20 @@ export const useTeamRefresh = (workspaceSlug: string, roomId?: string | null, pr
       if (roomId) void refreshTeamRoom(workspaceSlug, roomId);
       if (profileId) void refreshTeamProfile(workspaceSlug, profileId);
     };
+    if (roomId) window.addEventListener("team:chat", onRefresh);
     window.addEventListener(TEAM_REFRESH_EVENT, onRefresh);
-    return () => window.removeEventListener(TEAM_REFRESH_EVENT, onRefresh);
+    return () => {
+      if (roomId) window.removeEventListener("team:chat", onRefresh);
+      window.removeEventListener(TEAM_REFRESH_EVENT, onRefresh);
+    };
   }, [workspaceSlug, roomId, profileId]);
 };
+
+export function refreshAfterWrite(slug: string, roomId: string, kind: "chat" | "read") {
+  const event = new CustomEvent("team:local", { cancelable: true, detail: { slug, kind } });
+  if (window.dispatchEvent(event)) {
+    // TeamLive is only mounted inside the workspace shell.
+    if (kind === "chat") void refreshTeamRoom(slug, roomId);
+    void refreshTeamIndex(slug);
+  }
+}

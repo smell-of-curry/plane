@@ -132,7 +132,7 @@ function SidebarContactRow({
           <ChatOutline className="size-4 shrink-0" />
         )}
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        {person?.automated && <AgentStatus person={person} compact />}
+        {person?.automated && person.work && <AgentStatus person={person} compact />}
         <UnreadBadge count={room && !room.muted ? room.unread : 0} />
       </Link>
       <PinButton

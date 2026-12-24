@@ -20,6 +20,23 @@ export default defineConfig(() => ({
   },
   build: {
     assetsInlineLimit: 0,
+    // Keep commonly shared primitives together without pulling feature-only
+    // dependencies into startup or changing React Router's route boundaries.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: (id) => "locale-" + id.split("/").at(-2),
+              test: /i18n\/(?:src\/)?locales\/[^/]+\/[^/]+\.json$/,
+            },
+            { name: "workspace-ui", test: /\/@makeplane\/propel\//, minShareCount: 27 },
+            { name: "workspace-hooks", test: /\/apps\/web\/hooks\//, minShareCount: 40 },
+            { name: "workspace-shared", test: /\/node_modules\//, minShareCount: 38, maxModuleSize: 16000 },
+          ],
+        },
+      },
+    },
   },
   plugins: [reactRouter(), tsconfigPaths({ projects: [path.resolve(__dirname, "tsconfig.json")] })],
   resolve: {

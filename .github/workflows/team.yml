@@ -96,12 +96,12 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - run: corepack enable && pnpm install --frozen-lockfile
-      - run: node --test packages/utils/tests/workspace-path.test.mjs apps/web/hooks/page-fallback-sync.test.mjs apps/web/components/team-nav/*.test.mjs apps/web/components/team-qa/*.test.mjs apps/web/components/issues/issue-detail/qa-review-layout.test.mjs
+      - run: node --test apps/web/components/team/typing-state.test.mjs packages/utils/tests/workspace-path.test.mjs apps/web/hooks/page-fallback-sync.test.mjs apps/web/components/team-nav/*.test.mjs apps/web/components/team-qa/*.test.mjs apps/web/components/issues/issue-detail/qa-review-layout.test.mjs
       - run: pnpm turbo run build --filter=web^... --filter=live^... --concurrency=2
       - run: |
           echo "export default {}" > "$RUNNER_TEMP/team.mjs"
           pnpm --filter @plane/editor exec vitest run src/extensions/__tests__/enter-key.test.ts
-          pnpm --filter web exec vitest run --config "$RUNNER_TEMP/team.mjs" components/team/helpers.test.ts components/team/work-summary.test.ts components/team-flow/templates.test.ts
+          pnpm --filter web exec vitest run --config "$RUNNER_TEMP/team.mjs" components/home/peek-mount.test.ts components/stickies/sticky/sticky-editor-lazy.test.ts components/team/helpers.test.ts components/team/work-summary.test.ts components/team-flow/templates.test.ts
           pnpm --filter live exec vitest run tests/extensions/database.test.ts tests/lib/team-events-compression.test.ts tests/controllers/team-events.test.ts tests/services/team-stream.service.test.ts
       - run: pnpm --filter live check:types
       - run: pnpm --filter web check:types

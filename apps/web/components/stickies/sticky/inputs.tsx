@@ -11,13 +11,10 @@ import { Controller, useForm } from "react-hook-form";
 import type { EditorRefApi } from "@plane/editor";
 import type { TSticky } from "@plane/types";
 import { cn, isCommentEmpty } from "@plane/utils";
-import { StickyEditor } from "@/components/editor/sticky-editor";
 // hooks
 import { useWorkspace } from "@/hooks/store/use-workspace";
-
-// const StickyEditor = dynamic(() => import("../../editor/sticky-editor").then((mod) => mod.StickyEditor), {
-//   ssr: false,
-// });
+// local imports
+import { StickyEditor } from "./sticky-editor-lazy";
 
 type TProps = {
   stickyData: Partial<TSticky> | undefined;
