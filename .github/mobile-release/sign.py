@@ -33,8 +33,10 @@ def run(*argv, data=None):
 def android(base, credentials, identity, source, dest, build):
     key = credentials["android"]["keystore"]
     signer = ["java", "-jar", os.environ["APKSIGNER_JAR"]] if "APKSIGNER_JAR" in os.environ else ["apksigner"]
-    package = run("apkanalyzer", "manifest", "application-id", source).decode().strip()
-    version = run("apkanalyzer", "manifest", "version-code", source).decode().strip()
+    badging = run("aapt", "dump", "badging", source).decode()
+    header = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)'", badging, re.MULTILINE)
+    require(header, "Unreadable Android manifest")
+    package, version = header.groups()
     require(package == identity["identifier"] and version == build, "APK identifier or build number mismatch")
     passwords = [key["keystorePassword"], key.get("keyPassword") or key["keystorePassword"]]
     run(*signer, "sign", "--ks", base / key["keystorePath"], "--ks-key-alias", key["keyAlias"],
