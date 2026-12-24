@@ -635,3 +635,34 @@ def test_review_recovers_counts_only_patch_at_pinned_revisions(env, forge):
     forge.branch_files["src/app.py"] = ("password = hidden\n", BLOB2)
     hidden = read_repository(env, {"repo": "beh", "pr": 3}, allow)["files"][0]
     assert hidden["truncated"] and not hidden["patch"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"type": "submodule", "sha": BLOB},
+        {"type": "symlink", "target": "private"},
+        [{"type": "file", "name": "private"}],
+        {"type": "file", "sha": BLOB, "encoding": "base64", "content": "AA=="},
+    ],
+)
+def test_review_continues_past_non_text_changes_without_following_targets(env, forge, monkeypatch, entry):
+    original = forge._contents
+
+    def mixed(path, query):
+        if path.endswith("src/data"):
+            return Reply(200, entry)
+        return original(path, query)
+
+    monkeypatch.setattr(forge, "_contents", mixed)
+    forge.pr_files = [
+        {"filename": "src/data", "status": "changed"},
+        {"filename": "src/app.py", "status": "changed"},
+    ]
+    forge.branch = "feature/sample"
+    forge.branch_sha = HEAD
+    forge.branch_files = {"src/app.py": ("print('verified')\n", BLOB2)}
+    missing, code = read_repository(env, {"repo": "beh", "pr": 3}, allow)["files"]
+    assert missing["truncated"] and not missing["patch"]
+    assert "+print('verified')" in code["patch"]
+    assert not any("private" in call["path"] for call in forge.calls)
