@@ -92,10 +92,12 @@ def staff_copy(review, build, rows):
     label = f"{review.project.identifier}-{review.issue.sequence_id}"
     devices = sorted({c.spec["platform"] for c in rows if c.spec["platform"] != "Any"})
     coverage = ", ".join(devices) or "Any device"
+    example = clean(rows[0].spec["action"], 1000)
+    highlight = f"{example}\n\n" if len(example) <= 140 else ""
     return (
         f"{label} · {clean(feature(review.issue), 100)}\n"
         f"{build.evidence['join']}\n\n"
-        f"{len(rows)} open · {coverage}\n"
+        f"{len(rows)} open · {coverage}\n{highlight}"
         "Open Review → QA and start a check for your device. "
         "Report problems with the version, steps and what happened. Hide account details in clips."
     )
